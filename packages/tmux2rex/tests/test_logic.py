@@ -333,3 +333,71 @@ class TestConfig:
 def test_tail_strips_trailing_blank_lines():
     assert tail("a\nb\n\x1b[0m\n\n", 1) == ["b"]
     assert tail("a\nb\n", 0) == []
+
+
+class TestReviewFixes:
+    def test_hint_only_at_the_end_after_exit_message(self):
+        cfg = Config()
+        mention = ["notes: run claude --resume other-session later", "❯ ls", "a", "❯"]
+        assert agents.scrollback_hint(mention, "/w", cfg) is None
+        old = ["Resume this session with:", 'claude --resume "old"'] + [
+            f"output {i}" for i in range(20)
+        ]
+        assert agents.scrollback_hint(old + ["❯"], "/w", cfg) is None
+        codex = ["To continue this session, run:", "  codex resume 01a024d0-e517", "❯"]
+        assert agents.scrollback_hint(codex, "/w", cfg).endswith("resume 01a024d0-e517")
+
+    def test_submitted_queued_command_is_not_pending(self):
+        cmd = "cd /w && claude --resume abc"
+        q = "".join(quote(cmd).split())
+        tails = {
+            "pending": "❯" + q + "10:01",
+            "answered": "❯" + q + "zsh:commandnotfound:cd/w&&claude--resumeabc❯",
+            "typed-over": "❯" + q + "commandnotfound❯ls" + "x" * 60,
+        }
+        assert find_blocks(tails, cmd) == ["pending"]
+
+    def test_codex_cwd_and_status_disagree_fails_closed(self, tmp_path):
+        home = tmp_path / ".codex"
+        a = agents.rollout_info(
+            _rollout(home, "in-cwd", "/repo", moved=False),
+            {"id": "in-cwd", "cwd": "/repo"},
+        )
+        b = agents.rollout_info(
+            _rollout(home, "moved", "/repo", moved=True),
+            {"id": "moved", "cwd": "/repo"},
+        )
+        procs = ProcessTable({}, {1: "codex"}, {})
+        e = {
+            "agent": "codex",
+            "agent_pid": 1,
+            "session_id": None,
+            "pane_current_path": "/repo",
+            "tail_plain": ["gpt · sub · ctx"],
+            "key": "k",
+        }
+        agents.assign_daemon_threads([e], procs, [a, b])
+        assert e["session_id"] is None and "error" in e
+
+    def test_program_command_uses_exact_argv(self):
+        import shlex
+        from tmux2rex.build import exact_command
+
+        e = {
+            "processes": ["python3 -c x a; printf X"],
+            "pane_current_path": "/w",
+            "program_argv": ["python3", "-c", "x", "a; printf X"],
+        }
+        cmd = pending_command(e)
+        assert shlex.split(cmd.split(" && ", 1)[1])[-1] == "a; printf X"
+        assert exact_command(e)
+        assert not exact_command(
+            {"processes": ["python3 x"], "pane_current_path": "/w"}
+        )
+
+    def test_original_agent_process_counts_as_running(self):
+        procs = ProcessTable({}, {42: "claude"}, {})
+        e = {"agent_pid": 42, "agent_cmdline": "claude", "session_id": "sid-1"}
+        assert still_running(e, procs) == 42
+        assert still_running(e, procs, {}) == 42
+        assert still_running({"session_id": "sid-1"}, procs, {"sid-1": [7]}) == 7

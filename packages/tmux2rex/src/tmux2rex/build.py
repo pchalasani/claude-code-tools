@@ -40,8 +40,20 @@ def pending_command(e: dict) -> str | None:
         why = e.get("error") or "session id not found"
         return f"# {e['agent']} was running here, but it cannot be resumed: {why}"
     if e.get("processes"):
-        return f"cd {shlex.quote(e['pane_current_path'])} && {e['processes'][0]}"
+        cd = f"cd {shlex.quote(e['pane_current_path'])} && "
+        if e.get("program_argv"):
+            return cd + shlex.join(e["program_argv"])
+        # Only ps's space-joined form is known: quoting may be lost, so this
+        # is shown for the user to check, and `start` never runs it.
+        return cd + e["processes"][0]
     return None
+
+
+def exact_command(e: dict) -> bool:
+    """True if ``pending_command(e)`` reproduces what ran, so it may be run."""
+    if e.get("resume"):
+        return True
+    return bool(e.get("processes")) and bool(e.get("program_argv"))
 
 
 def block_label(e: dict) -> str | None:

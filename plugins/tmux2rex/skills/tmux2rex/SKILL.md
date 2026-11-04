@@ -77,11 +77,14 @@ ln -s "$R/Versions/Current/Rex Server.app/Contents/MacOS/rex" ~/.local/bin/rex
 - Permission flags carry over (`--dangerously-skip-permissions`,
   `--permission-mode`, `--yolo`, `-s`, `-a`, `--full-auto`).
 - **Exited sessions**: an idle pane whose scrollback ends with Claude's
-  "Resume this session with: claude --resume NAME" (or Codex's
-  `codex resume ID`) gets that resume queued, by name, with the flags of
-  the command that started it.
-- **Other programs** (servers, watchers, `ssh host`): their exact command
-  line from `ps`, run from the pane's folder. Environment variables set
+  "Resume this session with: claude --resume NAME" (or Codex's "To
+  continue this session, run codex resume ID") gets that resume queued,
+  with the flags of the command that started it. Only the exit message in
+  the last few lines counts, never a command mentioned elsewhere.
+- **Other programs** (servers, watchers, `ssh host`): their exact
+  arguments (read from the OS, quoting intact), run from the pane's folder.
+  If the exact arguments cannot be read, the `ps` form is shown for the
+  user to check and `start` will not run it. Environment variables set
   only for that command are not captured; say so for servers.
 - Shells that only ever showed empty prompts keep just their folder.
 
@@ -94,14 +97,14 @@ home. If the user has wrapper commands for accounts, put them in
 `~/.config/tmux2rex/config.toml`:
 
 ```toml
+tail_lines = 100                    # scrollback lines replayed per pane
+
 [accounts]
 "~/.claude-work" = "claude-work"   # resume this home's sessions with it
 "~/.codex-work"  = "codex-work"
 
 [scrollback]                        # command for hints of exited sessions
 claude = "claude-work"
-
-tail_lines = 100                    # scrollback lines replayed per pane
 ```
 
 ## Another machine

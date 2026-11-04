@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 SEP = "\x1f"
 PANE_FIELDS = [
@@ -112,3 +114,57 @@ def tail(text: str, n: int) -> list[str]:
     while lines and not strip_ansi(lines[-1]).strip():
         lines.pop()
     return lines[-n:] if n else []
+
+
+def exact_argv(pid: int) -> list[str] | None:
+    """A process's arguments exactly as passed, or None if unreadable.
+
+    ``ps`` joins arguments with spaces, losing their quoting, so a command
+    rebuilt from it can mean something else. Linux exposes the real argv
+    in /proc; macOS through the KERN_PROCARGS2 sysctl.
+    """
+    proc = Path(f"/proc/{pid}/cmdline")
+    if proc.exists():
+        try:
+            raw = proc.read_bytes()
+        except OSError:
+            return None
+        args = raw.split(b"\0")
+        if args and args[-1] == b"":
+            args.pop()
+        return [a.decode(errors="surrogateescape") for a in args] or None
+    if sys.platform != "darwin":
+        return None
+    return _darwin_argv(pid)
+
+
+def _darwin_argv(pid: int) -> list[str] | None:
+    import ctypes
+    import ctypes.util
+    import struct
+
+    libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+
+    def sysctl(mib: list[int], size: int) -> bytes | None:
+        arr = (ctypes.c_int * len(mib))(*mib)
+        buf = ctypes.create_string_buffer(size)
+        sz = ctypes.c_size_t(size)
+        if libc.sysctl(arr, len(mib), buf, ctypes.byref(sz), None, 0) != 0:
+            return None
+        return buf.raw[: sz.value]
+
+    argmax = sysctl([1, 8], 4)  # CTL_KERN, KERN_ARGMAX
+    if not argmax:
+        return None
+    raw = sysctl([1, 49, pid], struct.unpack("i", argmax)[0])  # KERN_PROCARGS2
+    if not raw or len(raw) < 4:
+        return None
+    argc = struct.unpack("i", raw[:4])[0]
+    rest = raw[4:]
+    end = rest.find(b"\0")  # the executable path, then NUL padding
+    if end < 0:
+        return None
+    args = rest[end:].lstrip(b"\0").split(b"\0")[:argc]
+    if len(args) != argc:
+        return None
+    return [a.decode(errors="surrogateescape") for a in args]

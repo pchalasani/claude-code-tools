@@ -244,7 +244,9 @@ def assign_daemon_threads(
             if t["cwd"]
             and re.search(r"(?<![\w.-])" + re.escape(Path(t["cwd"]).name[:12]), status)
         ]
-        if len(same) == 1:
+        # The two signals must not disagree: a TUI that moved to a subfolder
+        # shows that folder, while another thread may sit in the pane's cwd.
+        if len(same) == 1 and (not shown or shown == same):
             take(e, same[0], "server: only open thread in pane cwd")
         elif not same and len(shown) == 1:
             take(e, shown[0], "server: thread folder shown in status line")
@@ -300,26 +302,47 @@ def resume_cmd(
     return f"cd {shlex.quote(cwd)} && {prog}{flags} {verb}"
 
 
+# The messages Claude Code and Codex print when they exit; the resume
+# command must follow the message closely.
 _HINTS = [
-    ("claude", re.compile(r'claude (?:--resume|-r) ("[^"\n]+"|[A-Za-z0-9_.-]{4,})')),
-    ("codex", re.compile(r"codex resume ([0-9a-f-]{8,})")),
+    (
+        "claude",
+        re.compile(
+            r"Resume this session with:?\s*\n?\s*claude (?:--resume|-r) "
+            r'("[^"\n]+"|[A-Za-z0-9_.-]{4,})'
+        ),
+    ),
+    (
+        "codex",
+        re.compile(r"To continue this session, run:?\s+codex resume ([0-9a-f-]{8,})"),
+    ),
 ]
+HINT_WINDOW = 8  # the hint must be within this many non-blank final lines
 
 
 def scrollback_hint(plain_tail: list[str], cwd: str, cfg: Config) -> str | None:
     """Resume command for an exited session whose hint ends the scrollback.
 
-    Claude prints ``claude --resume NAME`` and Codex ``codex resume ID``
-    when they exit; the last hint in the tail counts. The caller only asks
+    Claude prints "Resume this session with: claude --resume NAME" and
+    Codex "To continue this session, run codex resume ID" when they exit.
+    Only such a message near the very end counts (within ``HINT_WINDOW``
+    non-blank lines, i.e. only prompts follow it), so a resume command that
+    merely appears in a pane's output is never queued. The caller only asks
     for panes with nothing running in them.
     """
-    text = "\n".join(plain_tail)
+    lines = [x for x in plain_tail if x.strip()]
+    text = "\n".join(lines[-(HINT_WINDOW + 15) :])
+    window_start = (
+        len("\n".join(lines[-(HINT_WINDOW + 15) : -HINT_WINDOW]))
+        if len(lines) > HINT_WINDOW
+        else 0
+    )
     best: tuple[int, str, str] | None = None
     for kind, pat in _HINTS:
         for m in pat.finditer(text):
             if best is None or m.start() > best[0]:
                 best = (m.start(), kind, m.group(1).strip('"'))
-    if best is None:
+    if best is None or best[0] < window_start:
         return None
     at, kind, ref = best
     # The command that started it, typed a few lines up: its permission

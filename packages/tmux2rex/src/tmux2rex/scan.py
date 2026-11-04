@@ -15,7 +15,14 @@ from pathlib import Path
 
 from tmux2rex import agents
 from tmux2rex.config import Config
-from tmux2rex.procs import ProcessTable, capture, list_panes, strip_ansi, tail
+from tmux2rex.procs import (
+    ProcessTable,
+    capture,
+    exact_argv,
+    list_panes,
+    strip_ansi,
+    tail,
+)
 
 SHELLS = {"zsh", "bash", "sh", "fish", "dash", "ksh", "tcsh", "nu", "login"}
 
@@ -48,13 +55,13 @@ def prompt_only(plain: str) -> bool:
     return False
 
 
-def _foreground(p: dict, procs: ProcessTable, pids: list[int]) -> list[str]:
-    """Command lines running on top of the pane's shell (or in its place)."""
+def _foreground(p: dict, procs: ProcessTable, pids: list[int]) -> list[int]:
+    """Pids running on top of the pane's shell (or in its place)."""
     root = int(p["pane_pid"])
     argv = procs.cmd.get(root, "").split()
     root_is_shell = not argv or Path(argv[0]).name.lstrip("-") in SHELLS
     top = pids[1:] if root_is_shell else pids
-    return [procs.cmd[x] for x in top if x in procs.cmd]
+    return [x for x in top if x in procs.cmd]
 
 
 def _agent(
@@ -113,9 +120,11 @@ def scan(out_dir: Path, cfg: Config, sessions: set[str] | None = None) -> list[d
         root = int(p["pane_pid"])
         pids = [root] + procs.descendants(root)  # `exec claude` replaces the shell
         kind, apid, nested = _agent(p, procs, pids)
-        fg = _foreground(p, procs, pids)
+        fg_pids = _foreground(p, procs, pids)
+        fg = [procs.cmd[x] for x in fg_pids]
+        # The pane id keeps keys unique even when sanitized names collide.
         key = f"{p['session_name']}__w{p['window_index']}__p{p['pane_index']}"
-        key = re.sub(r"[^A-Za-z0-9_.-]", "_", key)
+        key = re.sub(r"[^A-Za-z0-9_.-]", "_", key) + "__" + p["pane_id"].lstrip("%")
         colored = capture(p["pane_id"], colors=True)
         plain = capture(p["pane_id"], colors=False)
         e = {
@@ -124,6 +133,9 @@ def scan(out_dir: Path, cfg: Config, sessions: set[str] | None = None) -> list[d
             "agent": kind,
             "agent_pid": apid,
             "processes": fg[:6],
+            # The first program's real argv (ps loses quoting); None if unreadable.
+            "program_argv": exact_argv(fg_pids[0]) if fg_pids and not kind else None,
+            "agent_cmdline": procs.cmd.get(apid) if apid else None,
             "nested_agents": nested,
             "session_id": None,
             "name": None,

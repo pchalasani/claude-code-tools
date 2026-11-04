@@ -109,7 +109,9 @@ def cmd_start(a: argparse.Namespace) -> int:
     if not entries:
         print(f"no tmux session {a.session!r} in {a.archive}", file=sys.stderr)
         return 2
-    res = start(entries, a.session, a.only or [], a.server, a.dry_run, a.rex)
+    res = start(
+        entries, a.session, a.only or [], a.server, a.dry_run, a.rex, load(a.config)
+    )
     verb = "would start" if a.dry_run else "started"
     lines = [f"{verb}: {s['command']}" for s in res["started"]]
     lines += [f"skipped ({s['why']}): {s['command']}" for s in res["skipped"]]
@@ -162,6 +164,7 @@ def main(argv: list[str] | None = None) -> None:
             )
             p.add_argument("--dry-run", action="store_true", help="report, run nothing")
         p.add_argument("--server", help="Rex server (as for rex -S)")
+        p.add_argument("--config", help="config file")
         p.add_argument("--rex", default="rex", help="rex executable (default: rex)")
         p.add_argument("--json", action="store_true", help="print the result as JSON")
         p.set_defaults(func=func)

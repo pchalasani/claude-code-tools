@@ -82,8 +82,10 @@ Delete the two quotes and press Enter to resume it, or use `start`.
 - **Exited sessions**: when an idle pane's scrollback ends with "Resume
   this session with: claude --resume NAME" (or `codex resume ID`), that
   resume is queued.
-- **Other programs** (servers, watchers, `ssh host`): their exact command
-  line, run from the pane's folder. Environment variables set only for that
+- **Other programs** (servers, watchers, `ssh host`): their exact
+  arguments, read from the OS with quoting intact, run from the pane's
+  folder. If they cannot be read, the `ps` form is shown for you to check
+  and `start` leaves it alone. Environment variables set only for that
   command are not captured.
 - Panes that only ever showed empty prompts get no replay, just the folder.
 

@@ -11,26 +11,75 @@ one agent session conflict.
 from __future__ import annotations
 
 import json
+import os
+import shlex
 import subprocess
 
-from tmux2rex.build import Rex, pending_command, quote
+from tmux2rex.agents import claude_homes, classify
+from tmux2rex.build import Rex, exact_command, pending_command, quote
+from tmux2rex.config import Config
 from tmux2rex.procs import ProcessTable
 
+# Room for a right-hand prompt (clock, git state) after the queued command.
+RPROMPT_MAX = 48
 
-def still_running(e: dict, procs: ProcessTable) -> int | None:
-    """Pid of a process that is still doing this pane's work, if any."""
-    if e.get("session_id"):
-        needle = e["session_id"]
-    elif e.get("from_scrollback") and e.get("resume"):
-        needle = e["resume"].split()[-1].strip("'\"")  # the session name or id
-    elif e.get("processes"):
-        return next((p for p, c in procs.cmd.items() if c == e["processes"][0]), None)
-    else:
+
+def _claude_record_pids(cfg: Config, procs: ProcessTable) -> dict[str, list[int]]:
+    """Live Claude processes by session id and by session name."""
+    out: dict[str, list[int]] = {}
+    for home in claude_homes(cfg):
+        for rec in (home / "sessions").glob("*.json"):
+            if not rec.stem.isdigit() or int(rec.stem) not in procs.cmd:
+                continue
+            if classify(procs.cmd[int(rec.stem)]) != "claude":
+                continue
+            try:
+                data, _ = json.JSONDecoder().raw_decode(rec.read_text())
+            except (OSError, ValueError):
+                continue
+            for k in ("sessionId", "name"):
+                if data.get(k):
+                    out.setdefault(str(data[k]), []).append(int(rec.stem))
+    return out
+
+
+def _holders(path: str) -> list[int]:
+    """Pids that hold ``path`` open (lsof); empty if none or unknown."""
+    r = subprocess.run(["lsof", "-t", path], capture_output=True, text=True)
+    return [int(x) for x in r.stdout.split() if x.isdigit()]
+
+
+def still_running(
+    e: dict, procs: ProcessTable, claude_pids: dict[str, list[int]] | None = None
+) -> int | None:
+    """Pid of a process that is still doing this pane's work, if any.
+
+    Checks, in order: the original agent process (same pid, same command
+    line); a live Claude session record for the same id or name; a process
+    holding the Codex rollout open; any process whose arguments name the
+    session; for programs, the same command line.
+    """
+    claude_pids = claude_pids or {}
+    pid = e.get("agent_pid")
+    if pid and pid in procs.cmd and procs.cmd[pid] == e.get("agent_cmdline"):
+        return pid
+    ref = e.get("session_id")
+    if not ref and e.get("from_scrollback") and e.get("resume"):
+        ref = shlex.split(e["resume"])[-1]  # the session name or id
+    if ref:
+        if claude_pids.get(ref):
+            return claude_pids[ref][0]
+        if e.get("rollout"):
+            holders = [p for p in _holders(e["rollout"]) if p != os.getpid()]
+            if holders:
+                return holders[0]
+        for p, line in procs.cmd.items():
+            if ref in line.split() or (len(ref) > 20 and ref in line):
+                if "tmux2rex" not in line:
+                    return p
         return None
-    for pid, line in procs.cmd.items():
-        if needle in line.split() or (len(needle) > 20 and needle in line):
-            if "tmux2rex" not in line:
-                return pid
+    if e.get("processes"):
+        return next((p for p, c in procs.cmd.items() if c == e["processes"][0]), None)
     return None
 
 
@@ -40,9 +89,22 @@ def _squash(text: str) -> str:
 
 
 def find_blocks(tails: dict[str, str], cmd: str) -> list[str]:
-    """Blocks whose last lines (squashed) hold ``cmd``, quoted, at a prompt."""
+    """Blocks where ``cmd``, quoted, is still the pending input at the prompt.
+
+    The quoted text must be the last thing in the block, give or take a
+    right-hand prompt; one that was submitted and answered "command not
+    found", or followed by other input, no longer counts.
+    """
     q = _squash(quote(cmd))
-    return [b for b, t in tails.items() if q in t]
+    found = []
+    for b, t in tails.items():
+        i = t.rfind(q)
+        if i < 0:
+            continue
+        rest = t[i + len(q) :]
+        if len(rest) <= RPROMPT_MAX and "notfound" not in rest.lower():
+            found.append(b)
+    return found
 
 
 def session_blocks(rex: Rex, session: str) -> list[str]:
@@ -66,6 +128,7 @@ def start(
     server: str | None,
     dry_run: bool,
     rex_bin: str = "rex",
+    cfg: Config | None = None,
 ) -> dict:
     """Run the queued commands of one rebuilt session.
 
@@ -76,6 +139,7 @@ def start(
         server: Rex server (``rex -S``).
         dry_run: Report what would run, run nothing.
         rex_bin: The rex executable.
+        cfg: Settings (for the Claude homes to check); defaults if None.
 
     Returns:
         ``{"ran": True, "started": [...], "skipped": [...]}``; each skipped
@@ -87,12 +151,23 @@ def start(
         for b in session_blocks(rex, session)
     }
     procs = ProcessTable.read()
+    claude_pids = _claude_record_pids(cfg or Config(), procs)
     started, skipped = [], []
     for e in entries:
         cmd = pending_command(e)
         if not cmd or cmd.startswith("#"):
             continue
         if only and not any(o in cmd for o in only):
+            continue
+        if not exact_command(e):
+            skipped.append(
+                {
+                    "pane": e["key"],
+                    "command": cmd,
+                    "why": "its exact arguments are unknown; check it and "
+                    "run it by hand",
+                }
+            )
             continue
         where = find_blocks(tails, cmd)
         if len(where) != 1:
@@ -103,7 +178,7 @@ def start(
             )
             skipped.append({"pane": e["key"], "command": cmd, "why": why})
             continue
-        pid = still_running(e, procs)
+        pid = still_running(e, procs, claude_pids)
         if pid:
             skipped.append(
                 {
