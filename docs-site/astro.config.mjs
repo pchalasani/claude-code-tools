@@ -111,6 +111,7 @@ export default defineConfig({
               label: "github-watch: wake on GitHub comment",
               slug: "tools/github-wake",
             },
+            { label: "tmux2rex", slug: "tools/tmux2rex" },
             {
               label: "voxtype",
               collapsed: false,

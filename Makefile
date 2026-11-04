@@ -1,4 +1,4 @@
-.PHONY: release-preflight install install-gdocs node-ui-deps release patch minor major dev-install help clean publish all-patch all-minor all-major release-github lmsh lmsh-install lmsh-publish aichat-search aichat-search-install aichat-search-release aichat-search-patch aichat-search-minor aichat-search-major aichat-search-publish fix-session-metadata fix-session-metadata-apply delete-helper-sessions delete-helper-sessions-apply update-homebrew docs-dev docs-build docs-preview voxtype-version voxtype-test voxtype-install voxtype-build voxtype-release voxtype-publish voxtype-all voxtype-all-patch voxtype-all-minor voxtype-all-major visual-brief-version visual-brief-frontend visual-brief-frontend-check visual-brief-test visual-brief-install visual-brief-build visual-brief-release visual-brief-publish visual-brief-all visual-brief-all-patch visual-brief-all-minor visual-brief-all-major
+.PHONY: release-preflight install install-gdocs node-ui-deps release patch minor major dev-install help clean publish all-patch all-minor all-major release-github lmsh lmsh-install lmsh-publish aichat-search aichat-search-install aichat-search-release aichat-search-patch aichat-search-minor aichat-search-major aichat-search-publish fix-session-metadata fix-session-metadata-apply delete-helper-sessions delete-helper-sessions-apply update-homebrew docs-dev docs-build docs-preview voxtype-version voxtype-test voxtype-install voxtype-build voxtype-release voxtype-publish voxtype-all voxtype-all-patch voxtype-all-minor voxtype-all-major tmux2rex-version tmux2rex-test tmux2rex-install tmux2rex-build tmux2rex-release tmux2rex-publish tmux2rex-all tmux2rex-all-patch tmux2rex-all-minor tmux2rex-all-major visual-brief-version visual-brief-frontend visual-brief-frontend-check visual-brief-test visual-brief-install visual-brief-build visual-brief-release visual-brief-publish visual-brief-all visual-brief-all-patch visual-brief-all-minor visual-brief-all-major
 
 GIT_PRIMARY_WORKTREE := $(realpath $(shell git rev-parse \
 	--path-format=absolute --git-common-dir)/..)
@@ -475,6 +475,107 @@ voxtype-all-minor:
 
 voxtype-all-major:
 	@$(MAKE) voxtype-release BUMP=major
+
+# ---------------------------------------------------------------------------
+# tmux2rex (packages/tmux2rex) — move tmux sessions into Rex
+# ---------------------------------------------------------------------------
+
+TMUX2REX_DIR := packages/tmux2rex
+TMUX2REX_PYPROJECT := $(TMUX2REX_DIR)/pyproject.toml
+
+define TMUX2REX_BUMP_PY
+import pathlib, re, sys
+
+part = sys.argv[1]
+path = pathlib.Path("packages/tmux2rex/pyproject.toml")
+text = path.read_text()
+m = re.search(r'^version = "(\d+)\.(\d+)\.(\d+)"', text, re.M)
+major, minor, patch = map(int, m.groups())
+if part == "major":
+    major, minor, patch = major + 1, 0, 0
+elif part == "minor":
+    minor, patch = minor + 1, 0
+else:
+    patch += 1
+new = f"{major}.{minor}.{patch}"
+path.write_text(text[: m.start()] + f'version = "{new}"' + text[m.end():])
+print(new)
+endef
+export TMUX2REX_BUMP_PY
+
+tmux2rex-version:
+	@grep '^version' $(TMUX2REX_PYPROJECT) | head -1 | cut -d'"' -f2
+
+tmux2rex-test:
+	uv run --package tmux2rex pytest $(TMUX2REX_DIR)/tests -q
+
+tmux2rex-install:
+	uv tool install --force -e $(TMUX2REX_DIR)
+
+tmux2rex-build:
+	@echo "Cleaning old tmux2rex builds..."
+	rm -f dist/tmux2rex-*
+	@echo "Building tmux2rex..."
+	uv build --package tmux2rex
+	@echo "Build complete! Ready for: make tmux2rex-publish"
+
+# Bump (BUMP=patch|minor|major, default patch), commit, tag tmux2rex-vX.Y.Z,
+# push, create GitHub release, build. Then: make tmux2rex-publish
+tmux2rex-release: release-preflight tmux2rex-test
+	@set -e; \
+	BUMP_TYPE=$${BUMP:-patch}; \
+	OLD=$$(grep '^version' $(TMUX2REX_PYPROJECT) | head -1 | cut -d'"' -f2); \
+	NEW=$$(python3 -c "$$TMUX2REX_BUMP_PY" $$BUMP_TYPE); \
+	echo "Bumping tmux2rex $$OLD -> $$NEW ($$BUMP_TYPE)..."; \
+	uv lock; \
+	git add $(TMUX2REX_PYPROJECT) uv.lock; \
+	git commit -m "bump: tmux2rex $$OLD → $$NEW"; \
+	git tag "tmux2rex-v$$NEW"; \
+	echo "Pushing to GitHub..."; \
+	git push; \
+	git push --tags; \
+	echo "Creating GitHub release..."; \
+	if gh release view "tmux2rex-v$$NEW" >/dev/null 2>&1; then \
+		echo "Release tmux2rex-v$$NEW already exists"; \
+	else \
+		gh release create "tmux2rex-v$$NEW" --title "tmux2rex v$$NEW" \
+			--notes "tmux2rex $$NEW — install with: uv tool install tmux2rex"; \
+	fi
+	$(MAKE) tmux2rex-build
+
+tmux2rex-publish:
+	@if ! ls dist/tmux2rex-*.whl dist/tmux2rex-*.tar.gz >/dev/null 2>&1; then \
+		echo "Error: dist/ must contain tmux2rex wheel and sdist (run make tmux2rex-build)" >&2; \
+		exit 1; \
+	fi
+	@if [ ! -f "$(PYPI_ENV_FILE)" ]; then \
+		echo "Error: PyPI environment file not found: $(PYPI_ENV_FILE)" >&2; \
+		exit 1; \
+	fi
+	@uv run --no-sync --env-file "$(PYPI_ENV_FILE)" -- sh -eu -c '\
+		if [ -z "$${PYPI_TOKEN:-}" ]; then \
+			echo "Error: PYPI_TOKEN is not defined in $(PYPI_ENV_FILE)" >&2; \
+			exit 1; \
+		fi; \
+		UV_PUBLISH_TOKEN="$$PYPI_TOKEN" uv publish dist/tmux2rex-*'
+
+# One-shot: bump + tag + push + GitHub release + build + publish to PyPI
+tmux2rex-all:
+	@$(MAKE) tmux2rex-release
+	@$(MAKE) tmux2rex-publish
+	@echo "tmux2rex released and published!"
+
+# Named bump aliases mirroring the umbrella's all-patch/minor/major:
+# bump that version part, tag, push, GitHub release, build — then run
+# `make tmux2rex-publish` to upload (matches `make all-patch && make publish`).
+tmux2rex-all-patch:
+	@$(MAKE) tmux2rex-release BUMP=patch
+
+tmux2rex-all-minor:
+	@$(MAKE) tmux2rex-release BUMP=minor
+
+tmux2rex-all-major:
+	@$(MAKE) tmux2rex-release BUMP=major
 
 # ---------------------------------------------------------------------------
 # visual-brief (packages/visual-brief) — local multi-session briefing server

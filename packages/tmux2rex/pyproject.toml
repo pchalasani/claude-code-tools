@@ -1,0 +1,35 @@
+[project]
+name = "tmux2rex"
+version = "0.1.0"
+description = "Move tmux sessions into Rex: same layout, recent scrollback, and resume commands for Claude Code and Codex queued at each prompt"
+readme = "README.md"
+license = { file = "LICENSE" }
+authors = [{ name = "Prasad Chalasani", email = "pchalasani@gmail.com" }]
+requires-python = ">=3.11"
+keywords = ["tmux", "rex", "terminal", "multiplexer", "claude-code", "codex", "migration"]
+classifiers = [
+    "Environment :: Console",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: Terminals",
+]
+# Standard library only: tmux, the rex CLI and lsof do the work.
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest>=9.0.1"]
+
+[project.urls]
+Homepage = "https://github.com/pchalasani/claude-code-tools"
+Documentation = "https://pchalasani.github.io/claude-code-tools/tools/tmux2rex/"
+
+[project.scripts]
+tmux2rex = "tmux2rex.cli:main"
+
+[build-system]
+requires = ["hatchling==1.28.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tmux2rex"]

@@ -41,6 +41,7 @@ alongside the skill:
 | Skill | What it does | Also install |
 |-------|--------------|--------------|
 | `voxtype-install` | Install and configure voxtype voice dictation | nothing (it installs voxtype) |
+| `tmux2rex` | Move tmux sessions into Rex ([tmux2rex][tmux2rex]) | `uv tool install tmux2rex`, `tmux`, the Rex app |
 | `agent-style` | Formal prose rules ([writing][writing]) | nothing (optional: `uv tool install agent-style` for a deterministic audit) |
 | `remove-ai-patterns` | De-AI casual prose ([writing][writing]) | Node.js |
 | `jev-prose` | Jev prose checks ([writing][writing]) | `uv tool install ./packages/jev-prose` from a checkout of this repo |
@@ -90,7 +91,7 @@ falls back to the `session-search` skill.
 
 This repo also hosts a Codex marketplace (`cctools-codex-plugins`, read
 from `.agents/plugins/marketplace.json`), currently offering the
-`visual-brief`, `dynamic-workflow`, `voxtype`, and `writing` plugins. Add it
+`visual-brief`, `dynamic-workflow`, `voxtype`, `tmux2rex`, and `writing` plugins. Add it
 once, then install with `codex plugin add`:
 
 ```bash
@@ -168,6 +169,7 @@ for its JavaScript API, state model, and safety boundaries.
 </Steps>
 
 [visual-brief]: /claude-code-tools/plugins-detail/visual-brief/
+[tmux2rex]: /claude-code-tools/tools/tmux2rex/
 
 ---
 

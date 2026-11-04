@@ -1,0 +1,132 @@
+---
+title: "tmux2rex — Move tmux sessions into Rex"
+description: >
+  Rebuild tmux sessions in Rex with the same layout and
+  folders, each pane's recent scrollback, and every
+  Claude Code / Codex session's resume command waiting
+  at its prompt. tmux is only read, never changed.
+---
+
+`tmux2rex` moves your tmux sessions into
+[Rex](https://www.superlogical.com/rex), the Superlogical terminal
+multiplexer, without losing your place. It recreates each session with the
+same windows, pane layout, proportions and folders, replays each pane's
+recent scrollback, and types each agent's resume command at its prompt
+**in single quotes, without running it**. You resume each agent when it
+suits you, at a quiet point, or let `tmux2rex start` do it once the tmux
+copies have exited.
+
+tmux is only read. Your tmux sessions keep running, so going back costs
+nothing.
+
+:::note[Standalone package]
+`tmux2rex` is its own package with no dependencies beyond the standard
+library. It needs Python 3.11+, tmux, `lsof`, and the `rex` CLI.
+:::
+
+## Install
+
+```bash
+uv tool install tmux2rex      # or: pipx install tmux2rex
+```
+
+The `rex` CLI comes with Rex. On macOS it lives inside the Rex server
+bundle. If `rex` is not on your PATH, link it:
+
+```bash
+ln -s "$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex" ~/.local/bin/rex
+```
+
+## Quick start
+
+```bash
+tmux2rex scan --sessions work        # read-only; writes ./tmux2rex-<time>/
+tmux2rex report ARCHIVE --open       # check every pane in a browser
+tmux2rex build ARCHIVE --plan        # print the rex commands it will run
+tmux2rex build ARCHIVE               # rebuild in Rex
+tmux2rex start ARCHIVE work          # later: run the queued commands
+```
+
+After `build`, a pane that ran Claude Code shows something like:
+
+```text
+❯ 'cd /Users/you/proj && claude --dangerously-skip-permissions --resume 9955c015-…'
+```
+
+Delete the two quotes and press Enter to resume it, or use `start`.
+
+## Commands
+
+| Command | What it does |
+|---------|--------------|
+| `scan [--sessions a,b] [--out DIR]` | Reads tmux into an archive. Never sends anything to tmux. Exit code 1 if some agent cannot be resumed (they are listed). |
+| `report ARCHIVE [--open]` | Writes `ARCHIVE/report.html`: each pane, what runs there, the command that will wait at its prompt, and its saved tail. |
+| `build ARCHIVE [--sessions a,b] [--plan]` | Recreates the sessions in Rex. Refuses if Rex already has a session with the same name. `--plan` prints the `rex` commands instead. |
+| `start ARCHIVE SESSION [--only TEXT] [--dry-run]` | Runs the queued commands of a rebuilt session. Skips any whose session or program is still running somewhere (the tmux copy). |
+
+`build` and `start` take `--server` (a Rex server, as for `rex -S`) and
+`--json`.
+
+## What gets queued
+
+- **Claude Code** sessions running in a pane: `claude --resume <id>`, found
+  from Claude's live-session records. Non-default config directories are
+  kept (`CLAUDE_CONFIG_DIR=…`).
+- **Codex** sessions: `codex resume <id>`. Newer Codex TUIs work through a
+  shared background server that holds the session files; tmux2rex matches
+  each TUI to its thread by its `resume`/`fork` argument, the pane's folder,
+  or the folder shown in Codex's status line. Anything ambiguous is
+  reported, never guessed. Subagent threads are never resumed.
+- Permission flags carry over: `--dangerously-skip-permissions`,
+  `--permission-mode`, `--yolo`, `-s`, `-a`, `--full-auto`.
+- **Exited sessions**: when an idle pane's scrollback ends with "Resume
+  this session with: claude --resume NAME" (or `codex resume ID`), that
+  resume is queued.
+- **Other programs** (servers, watchers, `ssh host`): their exact command
+  line, run from the pane's folder. Environment variables set only for that
+  command are not captured.
+- Panes that only ever showed empty prompts get no replay, just the folder.
+
+## Configuration
+
+Optional, in `~/.config/tmux2rex/config.toml`:
+
+```toml
+tail_lines = 100                    # scrollback lines replayed per pane
+
+[accounts]                          # resume a home's sessions with a wrapper
+"~/.claude-work" = "claude-work"
+"~/.codex-work"  = "codex-work"
+
+[scrollback]                        # command used for exited-session hints
+claude = "claude-work"
+```
+
+Without an `[accounts]` entry, a non-default home resumes as
+`CLAUDE_CONFIG_DIR=<home> command claude …` (`command` skips shell
+functions that would force another home).
+
+## Building on another machine
+
+Scan where tmux runs and build where the sessions should live: copy the
+archive over (`scp -r`) and run `tmux2rex build` there. The panes' folders
+and the agents' session files must exist on that machine.
+
+## Safety
+
+- tmux is never written to: no keys sent, nothing renamed or killed.
+- Nothing runs during `build`; commands wait in quotes.
+- `start` never runs a command whose session is still open elsewhere: two
+  copies of one agent session conflict.
+- The archive and report contain scrollback, which may include secrets.
+  Keep them local.
+
+## For coding agents
+
+The `tmux2rex` skill teaches an agent the whole procedure, including the
+common problems after a move (a stale Codex background server, macOS
+permissions for programs that now run under Rex):
+
+```bash
+npx skills add pchalasani/claude-code-tools -s tmux2rex
+```

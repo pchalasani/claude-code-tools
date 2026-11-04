@@ -1,0 +1,341 @@
+"""Find the Claude Code or Codex session running in a tmux pane.
+
+Claude: every interactive Claude process writes ``<home>/sessions/<pid>.json``
+naming its session id, so the pid alone identifies the session. Homes are
+``~/.claude``, any ``~/.claude-*`` directory, ``$CLAUDE_CONFIG_DIR`` and the
+config's ``[accounts]`` entries.
+
+Codex: older TUIs hold their rollout file open; newer ones talk to a shared
+per-home background server that holds the files instead. Both are handled.
+A Codex process also keeps its subagents' rollouts open, so only rollouts
+whose ``session_meta`` says ``thread_source: "user"`` count. Anything that
+cannot be matched with certainty is reported as an error, never guessed.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import subprocess
+from pathlib import Path
+
+from tmux2rex.config import Config
+from tmux2rex.procs import ProcessTable, run
+
+_ROLLOUT = re.compile(r"^n(.*/sessions/\d{4}/\d\d/\d\d/rollout-.*\.jsonl)$")
+# Flags carried from the original command into the resume command.
+_CLAUDE_FLAGS = {"--dangerously-skip-permissions": 0, "--permission-mode": 1}
+_CODEX_FLAGS = {
+    "--yolo": 0,
+    "--dangerously-bypass-approvals-and-sandbox": 0,
+    "--full-auto": 0,
+    "-a": 1,
+    "--ask-for-approval": 1,
+    "-s": 1,
+    "--sandbox": 1,
+}
+
+
+def classify(cmdline: str) -> str | None:
+    """``"claude"``, ``"codex"`` or None for a process command line."""
+    argv = cmdline.split()
+    if not argv:
+        return None
+    base = Path(argv[0]).name
+    if (
+        base == "claude"
+        or "/claude/versions/" in argv[0]
+        or re.search(r"/\.?claude[^/ ]*/.*/cli\.js", cmdline)
+    ):
+        return "claude"
+    # `node .../bin/codex` wraps a native `.../bin/codex`; helpers such as
+    # codex-code-mode-host are not agents.
+    if base == "codex" or (
+        base == "node" and len(argv) > 1 and Path(argv[1]).name == "codex"
+    ):
+        if " app-server" in f" {cmdline} " or " exec-server" in f" {cmdline} ":
+            return None
+        return "codex"
+    return None
+
+
+def claude_homes(cfg: Config) -> list[Path]:
+    """Claude config directories to look for live-session records in."""
+    home = Path.home()
+    homes = [home / ".claude", *sorted(home.glob(".claude-*"))]
+    if os.environ.get("CLAUDE_CONFIG_DIR"):
+        homes.append(Path(os.environ["CLAUDE_CONFIG_DIR"]).expanduser())
+    homes += [Path(h) for h in cfg.accounts]
+    seen, out = set(), []
+    for h in homes:
+        if h.is_dir() and h not in seen:
+            seen.add(h)
+            out.append(h)
+    return out
+
+
+def claude_session(pid: int, cfg: Config) -> dict | None:
+    """The live-session record of a Claude process, with ``_home`` added."""
+    for home in claude_homes(cfg):
+        rec = home / "sessions" / f"{pid}.json"
+        if rec.is_file():
+            # A concurrent rewrite can leave trailing bytes after the object.
+            data, _ = json.JSONDecoder().raw_decode(rec.read_text())
+            data["_home"] = str(home)
+            return data
+    return None
+
+
+def codex_name(home: Path, sid: str | None) -> str | None:
+    """Latest thread name recorded for a Codex session id."""
+    index = home / "session_index.jsonl"
+    name = None
+    if sid and index.is_file():
+        for raw in index.read_text().splitlines():
+            if sid in raw:
+                try:
+                    name = json.loads(raw).get("thread_name", name)
+                except ValueError:
+                    continue
+    return name
+
+
+def rollout_info(path: Path, meta: dict) -> dict:
+    """Session id, current cwd, name, home and lineage of a main rollout."""
+    sid, cwd = meta.get("id"), meta.get("cwd")
+    with path.open(errors="replace") as fh:
+        for raw in fh:
+            if '"turn_context"' not in raw:
+                continue
+            try:
+                rec = json.loads(raw)
+            except ValueError:
+                continue
+            if rec.get("type") == "turn_context" and rec.get("payload", {}).get("cwd"):
+                cwd = rec["payload"]["cwd"]
+    home = path.parents[4]
+    return {
+        "rollout": str(path),
+        "session_id": sid,
+        "cwd": cwd,
+        "name": codex_name(home, sid),
+        "home": str(home),
+        "forked_from": meta.get("forked_from_id"),
+    }
+
+
+def _open_rollouts(pid: int) -> list[tuple[Path, dict]]:
+    """Main (non-subagent) rollouts that process ``pid`` holds open."""
+    try:
+        out = run(["lsof", "-p", str(pid), "-Fn"])
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return []
+    found = []
+    for line in out.splitlines():
+        m = _ROLLOUT.search(line)
+        if not m:
+            continue
+        path = Path(m.group(1))
+        try:
+            with path.open() as fh:
+                meta = json.loads(fh.readline()).get("payload") or {}
+        except (OSError, ValueError):
+            continue
+        src = meta.get("thread_source")
+        if src == "subagent" or isinstance(meta.get("source"), dict):
+            continue
+        found.append((path, meta))
+    return found
+
+
+def codex_session(pid: int) -> dict:
+    """The rollout a Codex TUI holds open, or ``{"error": ...}``."""
+    mains = [
+        (p, m)
+        for p, m in _open_rollouts(pid)
+        if m.get("thread_source") in ("user", None)
+    ]
+    if len(mains) != 1:
+        return {"error": f"{len(mains)} user rollouts open"}
+    return rollout_info(*mains[0])
+
+
+def daemon_threads(procs: ProcessTable) -> list[dict]:
+    """Main threads held open by Codex background app-servers."""
+    threads = []
+    for pid, line in procs.cmd.items():
+        argv = line.split()
+        if (
+            not argv
+            or Path(argv[0]).name != "codex"
+            or "app-server" not in argv
+            or "unix://" not in line
+        ):
+            continue
+        threads += [rollout_info(p, m) for p, m in _open_rollouts(pid)]
+    return threads
+
+
+def assign_daemon_threads(
+    entries: list[dict], procs: ProcessTable, threads: list[dict] | None = None
+) -> None:
+    """Match Codex panes whose TUI holds no rollout to a server's threads.
+
+    From the TUI's command line: ``resume ID`` is that thread; ``fork ID``
+    is the one open thread forked from ID; a bare ``resume`` (or none) is
+    the one unclaimed thread whose current cwd is the pane's, else the one
+    whose folder the TUI's status line shows. Anything else stays an error.
+
+    Args:
+        entries: Scanned panes; Codex ones without a session are updated.
+        procs: The process table (for each TUI's command line).
+        threads: The servers' open threads; read with lsof when None.
+    """
+    pending = [e for e in entries if e["agent"] == "codex" and not e["session_id"]]
+    if not pending:
+        return
+    threads = daemon_threads(procs) if threads is None else threads
+    by_id = {t["session_id"]: t for t in threads}
+    claimed = {e["session_id"] for e in entries if e["session_id"]}
+
+    def take(e: dict, t: dict, how: str) -> None:
+        claimed.add(t["session_id"])
+        e.pop("error", None)
+        e.update(
+            session_id=t["session_id"],
+            agent_home=t["home"],
+            rollout=t["rollout"],
+            name=t["name"],
+            agent_cwd=t["cwd"],
+            match=how,
+        )
+
+    later = []
+    for e in pending:
+        argv = procs.cmd.get(e["agent_pid"] or -1, "").split()
+        sub = next((w for w in argv if w in ("resume", "fork")), None)
+        i = argv.index(sub) + 1 if sub else len(argv)
+        arg = argv[i] if i < len(argv) and not argv[i].startswith("-") else ""
+        if sub == "resume" and arg in by_id and arg not in claimed:
+            take(e, by_id[arg], "server: resume id")
+        elif sub == "fork" and arg:
+            kids = [
+                t
+                for t in threads
+                if t["forked_from"] == arg and t["session_id"] not in claimed
+            ]
+            if len(kids) == 1:
+                take(e, kids[0], "server: fork of id")
+            else:
+                e["error"] = f"fork of {arg}: {len(kids)} candidate threads"
+        elif sub == "resume" and arg:
+            e["error"] = f"resume {arg}: thread not open"
+        else:
+            later.append(e)
+    for e in later:
+        free = [t for t in threads if t["session_id"] not in claimed]
+        same = [t for t in free if t["cwd"] == e["pane_current_path"]]
+        status = "\n".join(e.get("tail_plain", [])[-5:])
+        shown = [
+            t
+            for t in free
+            if t["cwd"]
+            and re.search(r"(?<![\w.-])" + re.escape(Path(t["cwd"]).name[:12]), status)
+        ]
+        if len(same) == 1:
+            take(e, same[0], "server: only open thread in pane cwd")
+        elif not same and len(shown) == 1:
+            take(e, shown[0], "server: thread folder shown in status line")
+        else:
+            e["error"] = (
+                f"{len(same)} open threads in pane cwd, "
+                f"{len(shown)} shown in status line"
+            )
+
+
+def kept_flags(kind: str, argv: str) -> list[str]:
+    """Permission/sandbox flags of the original command, to resume with."""
+    table = _CLAUDE_FLAGS if kind == "claude" else _CODEX_FLAGS
+    words = argv.split()
+    out: list[str] = []
+    i = 0
+    while i < len(words):
+        w = words[i]
+        name, _, val = w.partition("=")
+        if name in table:
+            if table[name] and not val and i + 1 < len(words):
+                out += [w, words[i + 1]]
+                i += 1
+            else:
+                out.append(w)
+        i += 1
+    return out
+
+
+def resume_cmd(
+    kind: str, cwd: str, sid: str, home: str | None, argv: str, cfg: Config
+) -> str:
+    """The command that resumes session ``sid`` of ``kind`` in ``cwd``.
+
+    An ``[accounts]`` entry for the home supplies its command; another
+    non-default home is selected with CLAUDE_CONFIG_DIR / CODEX_HOME and
+    ``command`` (which skips shell functions that would override it).
+    """
+    default = str(Path.home() / (".claude" if kind == "claude" else ".codex"))
+    flags = "".join(f" {shlex.quote(f)}" for f in kept_flags(kind, argv))
+    verb = (
+        f"--resume {shlex.quote(sid)}"
+        if kind == "claude"
+        else f"resume {shlex.quote(sid)}"
+    )
+    if home and home in cfg.accounts:
+        prog = cfg.accounts[home]
+    elif home and home != default:
+        var = "CLAUDE_CONFIG_DIR" if kind == "claude" else "CODEX_HOME"
+        prog = f"{var}={shlex.quote(home)} command {kind}"
+    else:
+        prog = kind
+    return f"cd {shlex.quote(cwd)} && {prog}{flags} {verb}"
+
+
+_HINTS = [
+    ("claude", re.compile(r'claude (?:--resume|-r) ("[^"\n]+"|[A-Za-z0-9_.-]{4,})')),
+    ("codex", re.compile(r"codex resume ([0-9a-f-]{8,})")),
+]
+
+
+def scrollback_hint(plain_tail: list[str], cwd: str, cfg: Config) -> str | None:
+    """Resume command for an exited session whose hint ends the scrollback.
+
+    Claude prints ``claude --resume NAME`` and Codex ``codex resume ID``
+    when they exit; the last hint in the tail counts. The caller only asks
+    for panes with nothing running in them.
+    """
+    text = "\n".join(plain_tail)
+    best: tuple[int, str, str] | None = None
+    for kind, pat in _HINTS:
+        for m in pat.finditer(text):
+            if best is None or m.start() > best[0]:
+                best = (m.start(), kind, m.group(1).strip('"'))
+    if best is None:
+        return None
+    at, kind, ref = best
+    # The command that started it, typed a few lines up: its permission
+    # flags, and an [accounts] command (e.g. a work-account wrapper) if used.
+    before = text[:at].splitlines()[-15:]
+    flags = next((f for line in reversed(before) if (f := kept_flags(kind, line))), [])
+    words = {w for line in before for w in line.split()}
+    alias = next(
+        (
+            c
+            for h, c in cfg.accounts.items()
+            if c in words and f".{kind}" in Path(h).name
+        ),
+        None,
+    )
+    prog = alias or cfg.scrollback.get(kind) or kind
+    verb = "--resume" if kind == "claude" else "resume"
+    extra = "".join(f" {shlex.quote(f)}" for f in flags)
+    return f"cd {shlex.quote(cwd)} && {prog}{extra} {verb} {shlex.quote(ref)}"

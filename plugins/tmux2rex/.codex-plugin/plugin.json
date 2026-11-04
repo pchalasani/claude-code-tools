@@ -1,0 +1,22 @@
+{
+  "name": "tmux2rex",
+  "version": "0.1.0",
+  "description": "Move tmux sessions into Rex: same layout, recent scrollback, and Claude Code / Codex resume commands queued at each prompt",
+  "author": {
+    "name": "Prasad Chalasani"
+  },
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "tmux2rex",
+    "shortDescription": "Move tmux sessions into Rex",
+    "longDescription": "Uses the tmux2rex CLI to rebuild tmux sessions in Rex with the same layout and folders, each pane's recent scrollback, and every Claude Code or Codex session's resume command waiting at its prompt, without touching tmux.",
+    "developerName": "Prasad Chalasani",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Read-only tmux inventory",
+      "Passive rebuild in Rex",
+      "Resume agents later"
+    ],
+    "defaultPrompt": "Use $tmux2rex to move my tmux sessions into Rex."
+  }
+}
