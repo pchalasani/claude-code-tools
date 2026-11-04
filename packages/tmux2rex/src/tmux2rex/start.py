@@ -1,8 +1,10 @@
 """``tmux2rex start``: run queued commands in a rebuilt Rex session.
 
-A queued command is found by its exact quoted text at the end of a block,
-so it is only ever run where ``build`` typed it, and only once (afterwards
-the quotes are gone). Before running one, the machine's processes are
+``build`` records, per pane, the block it typed into and that block's last
+line right after typing. A command is run only in that block and only if
+the line is still exactly as left (digits aside, for clocks), so a queued
+command that was edited, commented out, submitted or cancelled is never
+run, and nothing runs twice. Before running one, the machine's processes are
 checked: a session that is still open in tmux (same session id, same name,
 or for a program the same command line) is skipped, because two copies of
 one agent session conflict.
@@ -12,16 +14,15 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import subprocess
+from pathlib import Path
 
 from tmux2rex.agents import claude_homes, classify
-from tmux2rex.build import Rex, exact_command, pending_command, quote
+from tmux2rex.build import Rex, _safe, exact_command, last_line, pending_command, quote
 from tmux2rex.config import Config
 from tmux2rex.procs import ProcessTable
-
-# Room for a right-hand prompt (clock, git state) after the queued command.
-RPROMPT_MAX = 48
 
 
 def _claude_record_pids(cfg: Config, procs: ProcessTable) -> dict[str, list[int]]:
@@ -41,6 +42,21 @@ def _claude_record_pids(cfg: Config, procs: ProcessTable) -> dict[str, list[int]
                 if data.get(k):
                     out.setdefault(str(data[k]), []).append(int(rec.stem))
     return out
+
+
+def _codex_rollouts(ref: str) -> list[str]:
+    """Rollout files of Codex session ``ref`` in any Codex home."""
+    if not re.fullmatch(r"[0-9a-f-]{8,}", ref):
+        return []
+    home = Path.home()
+    homes = [home / ".codex", *home.glob(".codex-*")]
+    if os.environ.get("CODEX_HOME"):
+        homes.append(Path(os.environ["CODEX_HOME"]).expanduser())
+    return [
+        str(f)
+        for h in homes
+        for f in (h / "sessions").glob(f"*/*/*/rollout-*{ref}*.jsonl")
+    ]
 
 
 def _holders(path: str) -> list[int]:
@@ -69,8 +85,9 @@ def still_running(
     if ref:
         if claude_pids.get(ref):
             return claude_pids[ref][0]
-        if e.get("rollout"):
-            holders = [p for p in _holders(e["rollout"]) if p != os.getpid()]
+        rollouts = [e["rollout"]] if e.get("rollout") else _codex_rollouts(ref)
+        for rollout in rollouts:
+            holders = [p for p in _holders(rollout) if p != os.getpid()]
             if holders:
                 return holders[0]
         for p, line in procs.cmd.items():
@@ -83,42 +100,20 @@ def still_running(
     return None
 
 
-def _last_line(rex: Rex, session: str, block: str) -> str:
-    """A block's last non-blank line, soft-wrapped lines joined."""
-    r = subprocess.run(
-        rex.argv("capture", "-s", session, "-b", block, "--trim", "--unwrap"),
-        capture_output=True,
-        text=True,
-    )
-    lines = [x for x in r.stdout.splitlines() if x.strip()] if r.returncode == 0 else []
-    return lines[-1] if lines else ""
+def _norm(line: str) -> str:
+    """A prompt line with digits blanked (clocks, timers change) and trimmed."""
+    return re.sub(r"\d", "0", line).rstrip()
 
 
-def find_blocks(tails: dict[str, str], cmd: str) -> list[str]:
-    """Blocks where ``cmd``, quoted, is still the pending input at the prompt.
+def still_pending(typed_line: str, current: str, cmd: str) -> bool:
+    """True if a block still shows exactly the line ``build`` left there.
 
-    ``tails`` holds each block's last non-blank line, with soft-wrapped
-    lines joined. The quoted command must be on that line and end it, give
-    or take a right-hand prompt set apart by spaces: a submitted, cancelled
-    (Ctrl-C) or edited line no longer counts, because the shell has moved
-    to a new line or the text changed.
+    ``typed_line`` is the block's last line right after build typed the
+    quoted command; ``current`` is its last line now. Any edit (a ``#``
+    put in front, text appended), a submission, or Ctrl-C changes or moves
+    past that line, so only an untouched queued command counts.
     """
-    q = quote(cmd)
-    found = []
-    for b, line in tails.items():
-        i = line.rfind(q)
-        if i < 0:
-            continue
-        rest = line[i + len(q) :]
-        # Nothing follows, or a right-hand prompt does, set apart by spaces.
-        # Text typed onto the line follows directly (or one space later).
-        if not rest.strip() or (
-            rest.startswith("  ")
-            and len(rest.strip()) <= RPROMPT_MAX
-            and "'" not in rest
-        ):
-            found.append(b)
-    return found
+    return quote(cmd) in typed_line and _norm(current) == _norm(typed_line)
 
 
 def session_blocks(rex: Rex, session: str) -> list[str]:
@@ -143,6 +138,7 @@ def start(
     dry_run: bool,
     rex_bin: str = "rex",
     cfg: Config | None = None,
+    archive: Path | None = None,
 ) -> dict:
     """Run the queued commands of one rebuilt session.
 
@@ -154,13 +150,21 @@ def start(
         dry_run: Report what would run, run nothing.
         rex_bin: The rex executable.
         cfg: Settings (for the Claude homes to check); defaults if None.
+        archive: The archive (holds what build typed where).
 
     Returns:
         ``{"ran": True, "started": [...], "skipped": [...]}``; each skipped
         item says why.
     """
     rex = Rex(server=server, rex=rex_bin)
-    tails = {b: _last_line(rex, session, b) for b in session_blocks(rex, session)}
+    archive = archive or Path(".")
+    record = archive / f"built-{_safe(session)}.json"
+    if not record.is_file():
+        raise RuntimeError(
+            f"{record.name} not found: run tmux2rex build with this archive"
+        )
+    built = json.loads(record.read_text())["panes"]
+    live = set(session_blocks(rex, session))
     procs = ProcessTable.read()
     claude_pids = _claude_record_pids(cfg or Config(), procs)
     started, skipped = [], []
@@ -189,15 +193,28 @@ def start(
                 }
             )
             continue
-        where = find_blocks(tails, cmd)
-        if len(where) != 1:
-            why = (
-                "not waiting at any prompt (already started, or edited)"
-                if not where
-                else f"queued in {len(where)} blocks"
+        rec = built.get(e["key"])
+        if not rec or rec["command"] != cmd or rec["block"] not in live:
+            skipped.append(
+                {
+                    "pane": e["key"],
+                    "command": cmd,
+                    "why": "not queued by the last build of this archive",
+                }
             )
-            skipped.append({"pane": e["key"], "command": cmd, "why": why})
             continue
+        block = rec["block"]
+        if not still_pending(rec["line"], last_line(rex, session, block), cmd):
+            skipped.append(
+                {
+                    "pane": e["key"],
+                    "command": cmd,
+                    "why": "no longer waiting untouched at its prompt "
+                    "(started, edited or cancelled)",
+                }
+            )
+            continue
+        where = [block]
         pid = still_running(e, procs, claude_pids)
         if pid:
             skipped.append(

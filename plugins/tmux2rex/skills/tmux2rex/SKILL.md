@@ -60,9 +60,13 @@ ln -s "$R/Versions/Current/Rex Server.app/Contents/MacOS/rex" ~/.local/bin/rex
    tmux2rex start ARCHIVE work --only voxtype   # just matching commands
    tmux2rex start ARCHIVE work                  # everything queued
    ```
-   `start` skips anything still running (same session id, session name, or
-   exact program command line) and says so. Two copies of one agent
-   session conflict - never work around that.
+   `start` runs a command only in the block `build` typed it into, and only
+   while that line is untouched (an edited, commented-out, submitted or
+   cancelled line is left alone). It skips anything still running (same
+   session id or name, an open Codex rollout, the same program command
+   line) and says why. Two copies of one agent session conflict - never
+   work around that. Commands with control characters are never typed;
+   the pane gets a comment pointing at the report instead.
 
 ## What gets queued
 

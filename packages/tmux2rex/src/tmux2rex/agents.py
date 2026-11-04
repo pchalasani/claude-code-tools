@@ -276,6 +276,8 @@ def kept_flags(kind: str, argv: str | list[str]) -> list[str]:
     i = 0
     while i < len(words):
         w = words[i]
+        if w == "--":  # everything after is a prompt or arguments, not flags
+            break
         name, _, val = w.partition("=")
         if name in table:
             if table[name] and not val and i + 1 < len(words):

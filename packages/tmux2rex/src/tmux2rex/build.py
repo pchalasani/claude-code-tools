@@ -32,8 +32,24 @@ def quote(cmd: str) -> str:
     return "'" + cmd.replace("'", "'\\''") + "'"
 
 
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
 def pending_command(e: dict) -> str | None:
-    """The command to leave at a pane's prompt, if any."""
+    """The command to leave at a pane's prompt, if any.
+
+    A command holding control characters (newline included) is never
+    typed: inside a terminal they act as keys (Ctrl-U, Return) even within
+    quotes. A comment pointing at the report is typed instead.
+    """
+    cmd = _pending(e)
+    if cmd and _CONTROL.search(cmd):
+        what = e.get("agent") or "a program"
+        return f"# {what} ran here; its command has control characters, see the report"
+    return cmd
+
+
+def _pending(e: dict) -> str | None:
     if e.get("resume"):
         return e["resume"]
     if e.get("agent"):
@@ -51,6 +67,8 @@ def pending_command(e: dict) -> str | None:
 
 def exact_command(e: dict) -> bool:
     """True if ``pending_command(e)`` reproduces what ran, so it may be run."""
+    if _CONTROL.search(_pending(e) or ""):
+        return False
     if e.get("resume"):
         return True
     return bool(e.get("processes")) and bool(e.get("program_argv"))
@@ -291,6 +309,7 @@ def build_session(
         "typed": 0,
         "prompt_timeouts": [],
     }
+    typed: dict[str, dict] = {}
     for pane_id, bid in blocks.items():
         cmd = pending_command(panes[pane_id])
         if not cmd:
@@ -304,7 +323,45 @@ def build_session(
             continue
         rex("send", "-s", name, "-b", bid, quote(cmd))
         report["typed"] += 1
+        typed[panes[pane_id]["key"]] = {
+            "block": bid,
+            "command": cmd,
+            "line": _typed_line(rex, name, bid, cmd),
+        }
+    if not rex.plan:
+        (archive / f"built-{_safe(name)}.json").write_text(
+            json.dumps(
+                {"session": name, "server": rex.server, "panes": typed}, indent=1
+            )
+        )
     return report
+
+
+def _safe(name: str) -> str:
+    """A session name usable in a file name."""
+    return re.sub(r"[^A-Za-z0-9_.-]", "_", name)
+
+
+def _typed_line(rex: Rex, sess: str, block: str, cmd: str, timeout: float = 5.0) -> str:
+    """The block's last line once the quoted command shows up on it."""
+    q, end, line = quote(cmd), time.time() + timeout, ""
+    while time.time() < end:
+        line = last_line(rex, sess, block)
+        if q in line:
+            return line
+        time.sleep(0.2)
+    return line
+
+
+def last_line(rex: Rex, sess: str, block: str) -> str:
+    """A block's last non-blank line, soft-wrapped lines joined."""
+    r = subprocess.run(
+        rex.argv("capture", "-s", sess, "-b", block, "--trim", "--unwrap"),
+        capture_output=True,
+        text=True,
+    )
+    lines = [x for x in r.stdout.splitlines() if x.strip()] if r.returncode == 0 else []
+    return lines[-1] if lines else ""
 
 
 def build(

@@ -13,7 +13,7 @@ from tmux2rex.config import Config, load
 from tmux2rex.layout import parse_layout, split_ratios
 from tmux2rex.procs import ProcessTable, tail
 from tmux2rex.scan import prompt_only
-from tmux2rex.start import find_blocks, still_running
+from tmux2rex.start import still_pending, still_running
 
 # Three side-by-side panes, the right one split top/bottom (real tmux shape).
 LAYOUT = (
@@ -285,16 +285,14 @@ class TestCommands:
 
 
 class TestStart:
-    def test_find_blocks_pending_only(self):
+    def test_still_pending_only_if_untouched(self):
         cmd = "cd /w && claude --resume abc"
-        q = quote(cmd)
-        tails = {
-            "plain": "❯ " + q,
-            "rprompt": "❯ " + q + "      ─╯ 10:01",
-            "edited": "❯ " + q + " --verbose",
-            "new-prompt": "❯",
-        }
-        assert sorted(find_blocks(tails, cmd)) == ["plain", "rprompt"]
+        typed = "~/w 10:01 ❯ " + quote(cmd)
+        assert still_pending(typed, "~/w 10:07 ❯ " + quote(cmd), cmd)  # clock moved
+        assert not still_pending(typed, "~/w 10:01 ❯ # " + quote(cmd), cmd)
+        assert not still_pending(typed, typed + " --verbose", cmd)
+        assert not still_pending(typed, "~/w 10:02 ❯", cmd)  # submitted/cancelled
+        assert not still_pending("❯", "❯", cmd)  # nothing was typed there
 
     def test_still_running(self):
         procs = ProcessTable(
@@ -347,6 +345,24 @@ class TestReviewFixes:
         assert agents.scrollback_hint(old + ["❯"], "/w", cfg) is None
         codex = ["To continue this session, run:", "  codex resume 01a024d0-e517", "❯"]
         assert agents.scrollback_hint(codex, "/w", cfg).endswith("resume 01a024d0-e517")
+
+    def test_control_characters_are_never_typed(self):
+        from tmux2rex.build import exact_command
+
+        e = {
+            "processes": ["x"],
+            "pane_current_path": "/w",
+            "program_argv": ["printf", "\x15echo BUILD_EXECUTED\r#"],
+        }
+        assert pending_command(e).startswith("#") and not exact_command(e)
+
+    def test_flags_stop_at_double_dash(self):
+        assert (
+            agents.kept_flags(
+                "codex", ["codex", "--", "--dangerously-bypass-approvals-and-sandbox"]
+            )
+            == []
+        )
 
     def test_flags_in_a_prompt_are_not_flags(self):
         assert (

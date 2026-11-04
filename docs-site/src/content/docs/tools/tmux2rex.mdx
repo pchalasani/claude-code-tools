@@ -62,7 +62,7 @@ Delete the two quotes and press Enter to resume it, or use `start`.
 | `scan [--sessions a,b] [--out DIR]` | Reads tmux into an archive. Never sends anything to tmux. Exit code 1 if some agent cannot be resumed (they are listed). |
 | `report ARCHIVE [--open]` | Writes `ARCHIVE/report.html`: each pane, what runs there, the command that will wait at its prompt, and its saved tail. |
 | `build ARCHIVE [--sessions a,b] [--plan]` | Recreates the sessions in Rex. Refuses if Rex already has a session with the same name. `--plan` prints the `rex` commands instead. |
-| `start ARCHIVE SESSION [--only TEXT] [--dry-run]` | Runs the queued commands of a rebuilt session. Skips any whose session or program is still running somewhere (the tmux copy). |
+| `start ARCHIVE SESSION [--only TEXT] [--dry-run]` | Runs the queued commands of a rebuilt session, each only in the pane `build` typed it into and only while that line is untouched. Skips any whose session or program is still running somewhere (the tmux copy). |
 
 `build` and `start` take `--server` (a Rex server, as for `rex -S`) and
 `--json`.

@@ -110,7 +110,14 @@ def cmd_start(a: argparse.Namespace) -> int:
         print(f"no tmux session {a.session!r} in {a.archive}", file=sys.stderr)
         return 2
     res = start(
-        entries, a.session, a.only or [], a.server, a.dry_run, a.rex, load(a.config)
+        entries,
+        a.session,
+        a.only or [],
+        a.server,
+        a.dry_run,
+        a.rex,
+        load(a.config),
+        Path(a.archive),
     )
     verb = "would start" if a.dry_run else "started"
     lines = [f"{verb}: {s['command']}" for s in res["started"]]

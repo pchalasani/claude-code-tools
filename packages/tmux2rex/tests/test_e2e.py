@@ -146,14 +146,18 @@ def test_scan_build_start(sandbox):
     assert _wait(lambda: any(queued in t.replace("\n", "") for t in texts().values()))
 
     # still running in tmux: refused
-    r = start(load_inventory(archive), "t2r", [], server, dry_run=False)
+    r = start(
+        load_inventory(archive), "t2r", [], server, dry_run=False, archive=archive
+    )
     assert not r["started"] and "still running" in r["skipped"][0]["why"]
 
     subprocess.run(["tmux", "kill-server"], capture_output=True)
     assert _wait(
         lambda: not subprocess.run(["pgrep", "-f", marker], capture_output=True).stdout
     )
-    r = start(load_inventory(archive), "t2r", [], server, dry_run=False)
+    r = start(
+        load_inventory(archive), "t2r", [], server, dry_run=False, archive=archive
+    )
     assert [s["command"].endswith(marker) for s in r["started"]] == [True]
     assert _wait(
         lambda: bool(
