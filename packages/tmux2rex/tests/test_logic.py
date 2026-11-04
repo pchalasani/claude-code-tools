@@ -133,9 +133,11 @@ class TestAgents:
             agents.scrollback_hint(tail_lines, "/w", cfg)
             == "cd /w && ccrja --dangerously-skip-permissions --resume drata-cmmc"
         )
+        # Without the config, ccrja is not known to run Claude: its flags are
+        # not trusted (the cautious direction).
         assert (
             agents.scrollback_hint(tail_lines, "/w", Config())
-            == "cd /w && claude --dangerously-skip-permissions --resume drata-cmmc"
+            == "cd /w && claude --resume drata-cmmc"
         )
 
     def test_scrollback_hint_codex_and_last_wins(self):
@@ -381,6 +383,18 @@ class TestReviewFixes:
 
     def test_repeated_command_and_output_is_not_empty(self):
         assert not prompt_only("$ echo hello\nhello\n$\n$ echo hello\nhello\n$\n")
+
+    def test_hint_flags_only_from_the_launch_command(self):
+        lines = [
+            "❯ claude",
+            "For safety, avoid --dangerously-skip-permissions",
+            "Resume this session with:",
+            'claude --resume "s1"',
+            "❯",
+        ]
+        assert agents.scrollback_hint(lines, "/w", Config()) == (
+            "cd /w && claude --resume s1"
+        )
 
     def test_flags_stop_at_double_dash(self):
         assert (

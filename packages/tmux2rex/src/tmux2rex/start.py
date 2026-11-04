@@ -72,6 +72,15 @@ def _holders(path: str) -> list[int]:
     return [int(x) for x in r.stdout.split() if x.isdigit()]
 
 
+def _session_ref(e: dict) -> str | None:
+    """The agent session a pane's command resumes (id or name), if any."""
+    if e.get("session_id"):
+        return e["session_id"]
+    if e.get("from_scrollback") and e.get("resume"):
+        return shlex.split(e["resume"])[-1]
+    return None
+
+
 def still_running(
     e: dict, procs: ProcessTable, claude_pids: dict[str, list[int]] | None = None
 ) -> int | None:
@@ -86,9 +95,7 @@ def still_running(
     pid = e.get("agent_pid")
     if pid and pid in procs.cmd and procs.cmd[pid] == e.get("agent_cmdline"):
         return pid
-    ref = e.get("session_id")
-    if not ref and e.get("from_scrollback") and e.get("resume"):
-        ref = shlex.split(e["resume"])[-1]  # the session name or id
+    ref = _session_ref(e)
     if ref:
         if claude_pids.get(ref):
             return claude_pids[ref][0]
@@ -186,6 +193,7 @@ def start(
     procs = ProcessTable.read()
     claude_pids = _claude_record_pids(cfg or Config(), procs)
     started, skipped = [], []
+    launched: set[str] = set()  # sessions started by this run
     for e in entries:
         cmd = pending_command(e)
         if not cmd or cmd.startswith("#"):
@@ -233,6 +241,16 @@ def start(
             )
             continue
         where = [block]
+        ref = _session_ref(e)
+        if ref and ref in launched:
+            skipped.append(
+                {
+                    "pane": e["key"],
+                    "command": cmd,
+                    "why": "the same session was just started in another pane",
+                }
+            )
+            continue
         pid = still_running(e, procs, claude_pids)
         if pid:
             skipped.append(
@@ -248,4 +266,6 @@ def start(
             # (bash's Ctrl-U only clears what is left of the cursor).
             rex("send", "-s", session, "-b", where[0], "\x05\x15" + cmd + "\r")
         started.append({"pane": e["key"], "command": cmd, "block": where[0]})
+        if ref:
+            launched.add(ref)
     return {"ran": True, "dry_run": dry_run, "started": started, "skipped": skipped}

@@ -374,19 +374,26 @@ def scrollback_hint(plain_tail: list[str], cwd: str, cfg: Config) -> str | None:
     if best is None or best[0] < window_start:
         return None
     at, kind, ref = best
-    # The command that started it, typed a few lines up: its permission
-    # flags, and an [accounts] command (e.g. a work-account wrapper) if used.
-    before = text[:at].splitlines()[-15:]
-    flags = next((f for line in reversed(before) if (f := kept_flags(kind, line))), [])
-    words = {w for line in before for w in line.split()}
-    alias = next(
-        (
-            c
-            for h, c in cfg.accounts.items()
-            if c in words and f".{kind}" in Path(h).name
-        ),
-        None,
-    )
+    # The command that started it, typed at a prompt a few lines up: the
+    # last line holding a word that runs this agent (its name or one of its
+    # [accounts] commands). Only that command's own flags count, never a
+    # flag merely mentioned in output.
+    aliases = {c for h, c in cfg.accounts.items() if f".{kind}" in Path(h).name}
+    flags: list[str] = []
+    alias = None
+    for line in reversed(text[:at].splitlines()[-15:]):
+        try:
+            words = shlex.split(line)
+        except ValueError:
+            continue
+        idx = next(
+            (i for i, w in enumerate(words) if w in aliases or Path(w).name == kind),
+            None,
+        )
+        if idx is not None:
+            flags = kept_flags(kind, words[idx:])
+            alias = words[idx] if words[idx] in aliases else None
+            break
     prog = alias or cfg.scrollback.get(kind) or kind
     verb = "--resume" if kind == "claude" else "resume"
     extra = "".join(f" {shlex.quote(f)}" for f in flags)
