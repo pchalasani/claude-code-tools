@@ -177,21 +177,25 @@ def _darwin_argv(pid: int) -> list[str] | None:
     return [a.decode(errors="surrogateescape") for a in args]
 
 
-def stdin_is_terminal(pid: int) -> bool | None:
-    """True if the process reads from a terminal; None if unknown.
+def on_terminal(pid: int) -> bool | None:
+    """True if stdin, stdout and stderr are all a terminal; None if unknown.
 
-    A process fed by a pipe (even one whose writer already exited) cannot
-    be restarted on its own: it would read the terminal instead.
+    A process fed by a pipe (even one whose writer already exited), or with
+    its output redirected to a file, cannot be restarted from its argv
+    alone: the redirection is part of the shell, not of the process.
     """
-    fd0 = Path(f"/proc/{pid}/fd/0")
-    if Path("/proc").is_dir() and fd0.parent.exists():
+    fds = Path(f"/proc/{pid}/fd")
+    if fds.is_dir():
         try:
-            return os.readlink(fd0).startswith(("/dev/pts/", "/dev/tty"))
+            return all(
+                os.readlink(fds / str(n)).startswith(("/dev/pts/", "/dev/tty"))
+                for n in (0, 1, 2)
+            )
         except OSError:
             return None
     try:
-        out = run(["lsof", "-a", "-p", str(pid), "-d", "0", "-Fn"])
+        out = run(["lsof", "-a", "-p", str(pid), "-d", "0,1,2", "-Fn"])
     except (subprocess.CalledProcessError, FileNotFoundError):
         return None
     names = [x[1:] for x in out.splitlines() if x.startswith("n")]
-    return bool(names) and names[0].startswith("/dev/tty")
+    return len(names) == 3 and all(n.startswith("/dev/tty") for n in names)

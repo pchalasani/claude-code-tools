@@ -518,15 +518,25 @@ def test_start_refuses_a_remote_server_from_the_environment(monkeypatch):
         start([], "s", [], None, dry_run=True)
 
 
-def test_piped_stdin_is_not_a_terminal():
+def test_piped_or_redirected_process_is_not_on_a_terminal():
     import subprocess
     import time
 
-    from tmux2rex.procs import stdin_is_terminal
+    from tmux2rex.procs import on_terminal
 
     p = subprocess.Popen(["sleep", "30"], stdin=subprocess.PIPE)
     time.sleep(0.3)
     try:
-        assert stdin_is_terminal(p.pid) is False
+        assert on_terminal(p.pid) is False
     finally:
         p.kill()
+
+
+def test_csh_history_bang_is_never_typed(monkeypatch):
+    from tmux2rex.build import exact_command
+
+    e = {"resume": "cd /w && printf '!!'"}
+    monkeypatch.setenv("SHELL", "/bin/tcsh")
+    assert pending_command(e).startswith("#") and not exact_command(e)
+    monkeypatch.setenv("SHELL", "/bin/zsh")
+    assert pending_command(e) == "cd /w && printf '!!'" and exact_command(e)

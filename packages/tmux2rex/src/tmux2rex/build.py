@@ -43,9 +43,13 @@ def pending_command(e: dict) -> str | None:
     quotes. A comment pointing at the report is typed instead.
     """
     cmd = _pending(e)
+    what = e.get("agent") or "a program"
     if cmd and _CONTROL.search(cmd):
-        what = e.get("agent") or "a program"
         return f"# {what} ran here; its command has control characters, see the report"
+    if cmd and _csh_history(cmd):
+        # csh/tcsh expand `!` even inside single quotes, so the quoted line
+        # would not be inert.
+        return f"# {what} ran here; its command has '!', see the report"
     return cmd
 
 
@@ -65,9 +69,15 @@ def _pending(e: dict) -> str | None:
     return None
 
 
+def _csh_history(cmd: str) -> bool:
+    """True if csh/tcsh would history-expand ``cmd`` (``!`` even in quotes)."""
+    shell = Path(os.environ.get("SHELL") or "/bin/sh").name
+    return shell in ("csh", "tcsh") and "!" in cmd
+
+
 def exact_command(e: dict) -> bool:
     """True if ``pending_command(e)`` reproduces what ran, so it may be run."""
-    if _CONTROL.search(_pending(e) or ""):
+    if _CONTROL.search(_pending(e) or "") or _csh_history(_pending(e) or ""):
         return False
     if e.get("resume"):
         return True
