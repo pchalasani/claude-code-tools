@@ -180,7 +180,13 @@ def shell_start(e: dict, archive: Path, shell: str, local: bool = True) -> list[
     for another server the folder is passed as recorded.
     """
     tail = (archive / "panes" / f"{e['key']}.tail.ansi").resolve()
-    script = f"cat {shlex.quote(str(tail))} 2>/dev/null; exec {shlex.quote(shell)} -il"
+    # bash, zsh, ksh, fish and dash take -il; tcsh and others only -i.
+    login = (
+        "-il" if Path(shell).name in ("bash", "zsh", "ksh", "fish", "dash") else "-i"
+    )
+    script = (
+        f"cat {shlex.quote(str(tail))} 2>/dev/null; exec {shlex.quote(shell)} {login}"
+    )
     cwd = e["pane_current_path"]
     if local and not Path(cwd).is_dir():
         cwd = str(Path.home())

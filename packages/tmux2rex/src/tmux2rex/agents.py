@@ -405,8 +405,16 @@ def scrollback_hint(plain_tail: list[str], cwd: str, cfg: Config) -> str | None:
             words = shlex.split(line)
         except ValueError:
             continue
+        # The agent must be the line's command: its first word, or right
+        # after a prompt symbol (`$`, `❯`, `%`...). A word inside output
+        # ("never run claude --dangerously-...") does not count.
         idx = next(
-            (i for i, w in enumerate(words) if w in aliases or Path(w).name == kind),
+            (
+                i
+                for i, w in enumerate(words)
+                if (w in aliases or Path(w).name == kind)
+                and (i == 0 or not re.search(r"\w", words[i - 1]))
+            ),
             None,
         )
         if idx is not None:

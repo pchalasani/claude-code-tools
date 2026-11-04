@@ -398,6 +398,23 @@ class TestReviewFixes:
             "cd /w && claude --resume s1"
         )
 
+    def test_hint_flags_ignore_output_naming_the_agent(self):
+        lines = [
+            "$ claude",
+            "Never run claude --dangerously-skip-permissions",
+            "Resume this session with:",
+            'claude --resume "s2"',
+            "$",
+        ]
+        assert agents.scrollback_hint(lines, "/w", Config()) == (
+            "cd /w && claude --resume s2"
+        )
+        lines[0] = "~/w main ❯ claude --dangerously-skip-permissions"
+        lines[1] = "working..."
+        assert "--dangerously-skip-permissions" in agents.scrollback_hint(
+            lines, "/w", Config()
+        )
+
     def test_flags_stop_at_double_dash(self):
         assert (
             agents.kept_flags(

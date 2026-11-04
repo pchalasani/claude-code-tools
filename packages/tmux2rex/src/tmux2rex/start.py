@@ -81,6 +81,14 @@ def _session_ref(e: dict) -> str | None:
     return None
 
 
+def _session_refs(e: dict) -> set[str]:
+    """Every name the pane's session goes by (id, and name if known)."""
+    refs = {
+        r for r in (_session_ref(e), e.get("name") if e.get("agent") else None) if r
+    }
+    return refs
+
+
 def still_running(
     e: dict, procs: ProcessTable, claude_pids: dict[str, list[int]] | None = None
 ) -> int | None:
@@ -241,8 +249,8 @@ def start(
             )
             continue
         where = [block]
-        ref = _session_ref(e)
-        if ref and ref in launched:
+        refs = _session_refs(e)
+        if refs & launched:
             skipped.append(
                 {
                     "pane": e["key"],
@@ -266,6 +274,5 @@ def start(
             # (bash's Ctrl-U only clears what is left of the cursor).
             rex("send", "-s", session, "-b", where[0], "\x05\x15" + cmd + "\r")
         started.append({"pane": e["key"], "command": cmd, "block": where[0]})
-        if ref:
-            launched.add(ref)
+        launched |= refs
     return {"ran": True, "dry_run": dry_run, "started": started, "skipped": skipped}
