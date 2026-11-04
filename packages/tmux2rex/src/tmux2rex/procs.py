@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -139,7 +140,11 @@ def exact_argv(pid: int) -> list[str] | None:
         args = raw.split(b"\0")
         if args and args[-1] == b"":
             args.pop()
-        return _plausible([a.decode(errors="surrogateescape") for a in args])
+        try:
+            exe = os.readlink(f"/proc/{pid}/exe")
+        except OSError:
+            return None
+        return _plausible([a.decode(errors="surrogateescape") for a in args], exe)
     if sys.platform != "darwin":
         return None
     return _darwin_argv(pid)
@@ -171,20 +176,30 @@ def _darwin_argv(pid: int) -> list[str] | None:
     end = rest.find(b"\0")  # the executable path, then NUL padding
     if end < 0:
         return None
+    exe = rest[:end].decode(errors="surrogateescape")
     args = rest[end:].lstrip(b"\0").split(b"\0")[:argc]
     if len(args) != argc:
         return None
-    return _plausible([a.decode(errors="surrogateescape") for a in args])
+    return _plausible([a.decode(errors="surrogateescape") for a in args], exe)
 
 
-def _plausible(argv: list[str]) -> list[str] | None:
-    """``argv``, unless the process rewrote it (as npm does: ``npm run dev``).
+def _plausible(argv: list[str], exe: str | None = None) -> list[str] | None:
+    """``argv``, unless rerunning it would not start the same program.
 
-    A rewritten title shows up as a first element holding spaces, or as
-    trailing empty strings where the overwritten arguments were.
+    Rejected: a rewritten title (npm shows ``npm run dev``: a first element
+    holding spaces, empty strings where arguments were), and an ``argv[0]``
+    that does not resolve to the executable actually running (``exec -a``,
+    or a name the PATH would map elsewhere).
     """
     if not argv or " " in argv[0] or (len(argv) > 1 and argv[-1] == ""):
         return None
+    if exe is not None:
+        found = shutil.which(argv[0]) if "/" not in argv[0] else argv[0]
+        try:
+            if not found or os.path.realpath(found) != os.path.realpath(exe):
+                return None
+        except OSError:
+            return None
     return argv
 
 

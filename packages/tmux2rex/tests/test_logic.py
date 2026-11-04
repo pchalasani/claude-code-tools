@@ -552,3 +552,17 @@ def test_rewritten_process_titles_are_not_exact():
 
     assert _plausible(["npm run dev", "", ""]) is None
     assert _plausible(["node", "server.js"]) == ["node", "server.js"]
+
+
+def test_argv0_must_be_the_running_executable():
+    import subprocess
+    import time
+
+    from tmux2rex.procs import exact_argv
+
+    p = subprocess.Popen(["bash", "-c", "exec -a rm /bin/sleep 30"])
+    time.sleep(0.5)
+    try:
+        assert exact_argv(p.pid) is None
+    finally:
+        p.kill()
