@@ -52,8 +52,15 @@ def prompt_only(plain: str) -> bool:
     for k in range(1, 3):
         if k > 1 and len(lines) <= k:
             break
-        prompt = set(lines[-k:])
-        if all(x in prompt for x in lines):
+        block = lines[-k:]
+        # The block's first line must not be its last line with something
+        # typed after it (`$ touch x` then `$`): that is a command, repeated.
+        if k == 2 and block[0] != block[1] and block[0].startswith(block[1]):
+            continue
+        # The scrollback must be the block repeated, in order (a partial
+        # block may start it, as the first prompt can be cut off).
+        rev = lines[::-1]
+        if all(x == block[::-1][i % k] for i, x in enumerate(rev)):
             return True
     return False
 

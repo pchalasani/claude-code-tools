@@ -139,7 +139,7 @@ def exact_argv(pid: int) -> list[str] | None:
         args = raw.split(b"\0")
         if args and args[-1] == b"":
             args.pop()
-        return [a.decode(errors="surrogateescape") for a in args] or None
+        return _plausible([a.decode(errors="surrogateescape") for a in args])
     if sys.platform != "darwin":
         return None
     return _darwin_argv(pid)
@@ -174,7 +174,18 @@ def _darwin_argv(pid: int) -> list[str] | None:
     args = rest[end:].lstrip(b"\0").split(b"\0")[:argc]
     if len(args) != argc:
         return None
-    return [a.decode(errors="surrogateescape") for a in args]
+    return _plausible([a.decode(errors="surrogateescape") for a in args])
+
+
+def _plausible(argv: list[str]) -> list[str] | None:
+    """``argv``, unless the process rewrote it (as npm does: ``npm run dev``).
+
+    A rewritten title shows up as a first element holding spaces, or as
+    trailing empty strings where the overwritten arguments were.
+    """
+    if not argv or " " in argv[0] or (len(argv) > 1 and argv[-1] == ""):
+        return None
+    return argv
 
 
 def on_terminal(pid: int) -> bool | None:

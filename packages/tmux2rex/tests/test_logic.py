@@ -540,3 +540,15 @@ def test_csh_history_bang_is_never_typed(monkeypatch):
     assert pending_command(e).startswith("#") and not exact_command(e)
     monkeypatch.setenv("SHELL", "/bin/zsh")
     assert pending_command(e) == "cd /w && printf '!!'" and exact_command(e)
+
+
+def test_repeated_typed_command_is_not_an_empty_prompt():
+    assert not prompt_only("$ touch important\n$\n$ touch important\n$\n")
+    assert prompt_only("~/w main\n❯\n~/w main\n❯\n")
+
+
+def test_rewritten_process_titles_are_not_exact():
+    from tmux2rex.procs import _plausible
+
+    assert _plausible(["npm run dev", "", ""]) is None
+    assert _plausible(["node", "server.js"]) == ["node", "server.js"]
