@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 SEP = "\x1f"
@@ -39,27 +39,33 @@ def run(cmd: list[str]) -> str:
 
 @dataclass
 class ProcessTable:
-    """Every process on the machine: children, command line and parent."""
+    """Every process on the machine: children, command line, parent, and the
+    process group / terminal foreground group (empty when unknown)."""
 
     kids: dict[int, list[int]]
     cmd: dict[int, str]
     parent: dict[int, int]
+    pgid: dict[int, int] = field(default_factory=dict)
+    tpgid: dict[int, int] = field(default_factory=dict)
 
     @classmethod
     def read(cls) -> "ProcessTable":
         """Snapshot the process table with ``ps``."""
-        out = run(["ps", "-ax", "-o", "pid=,ppid=,command="])
+        out = run(["ps", "-ax", "-o", "pid=,ppid=,pgid=,tpgid=,command="])
         kids: dict[int, list[int]] = {}
         cmd: dict[int, str] = {}
         parent: dict[int, int] = {}
+        pgid: dict[int, int] = {}
+        tpgid: dict[int, int] = {}
         for line in out.splitlines():
-            parts = line.split(None, 2)
-            if len(parts) < 3 or not parts[0].isdigit() or not parts[1].isdigit():
+            parts = line.split(None, 4)
+            if len(parts) < 5 or not all(x.lstrip("-").isdigit() for x in parts[:4]):
                 continue
             pid, ppid = int(parts[0]), int(parts[1])
             kids.setdefault(ppid, []).append(pid)
-            parent[pid], cmd[pid] = ppid, parts[2]
-        return cls(kids, cmd, parent)
+            parent[pid], cmd[pid] = ppid, parts[4]
+            pgid[pid], tpgid[pid] = int(parts[2]), int(parts[3])
+        return cls(kids, cmd, parent, pgid, tpgid)
 
     def descendants(self, pid: int) -> list[int]:
         """``pid``'s descendants, depth-first."""

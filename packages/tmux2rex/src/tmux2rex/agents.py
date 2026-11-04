@@ -257,10 +257,21 @@ def assign_daemon_threads(
             )
 
 
-def kept_flags(kind: str, argv: str) -> list[str]:
-    """Permission/sandbox flags of the original command, to resume with."""
+def kept_flags(kind: str, argv: str | list[str]) -> list[str]:
+    """Permission/sandbox flags of the original command, to resume with.
+
+    ``argv`` is the exact argument list when known; a string (a typed or
+    ``ps`` command line) is split like a shell would, so a flag mentioned
+    inside a quoted prompt is not mistaken for a real one.
+    """
     table = _CLAUDE_FLAGS if kind == "claude" else _CODEX_FLAGS
-    words = argv.split()
+    if isinstance(argv, list):
+        words = argv
+    else:
+        try:
+            words = shlex.split(argv)
+        except ValueError:
+            return []
     out: list[str] = []
     i = 0
     while i < len(words):
@@ -277,7 +288,12 @@ def kept_flags(kind: str, argv: str) -> list[str]:
 
 
 def resume_cmd(
-    kind: str, cwd: str, sid: str, home: str | None, argv: str, cfg: Config
+    kind: str,
+    cwd: str,
+    sid: str,
+    home: str | None,
+    argv: str | list[str],
+    cfg: Config,
 ) -> str:
     """The command that resumes session ``sid`` of ``kind`` in ``cwd``.
 

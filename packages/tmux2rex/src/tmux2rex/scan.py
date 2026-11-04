@@ -56,12 +56,19 @@ def prompt_only(plain: str) -> bool:
 
 
 def _foreground(p: dict, procs: ProcessTable, pids: list[int]) -> list[int]:
-    """Pids running on top of the pane's shell (or in its place)."""
+    """Pids of the pane's foreground job (on top of its shell, or in its place).
+
+    The terminal's foreground process group decides, so a background job
+    (``sleep 999 &``) is never taken for the pane's program.
+    """
     root = int(p["pane_pid"])
     argv = procs.cmd.get(root, "").split()
     root_is_shell = not argv or Path(argv[0]).name.lstrip("-") in SHELLS
-    top = pids[1:] if root_is_shell else pids
-    return [x for x in top if x in procs.cmd]
+    top = [x for x in (pids[1:] if root_is_shell else pids) if x in procs.cmd]
+    fg_group = procs.tpgid.get(root, -1)
+    if fg_group > 0 and procs.pgid:
+        top = [x for x in top if procs.pgid.get(x) == fg_group]
+    return top
 
 
 def _agent(
@@ -136,6 +143,8 @@ def scan(out_dir: Path, cfg: Config, sessions: set[str] | None = None) -> list[d
             # The first program's real argv (ps loses quoting); None if unreadable.
             "program_argv": exact_argv(fg_pids[0]) if fg_pids and not kind else None,
             "agent_cmdline": procs.cmd.get(apid) if apid else None,
+            # The launch command's real argv, for its permission flags.
+            "agent_argv": (exact_argv(fg_pids[0]) if fg_pids and kind else None),
             "nested_agents": nested,
             "session_id": None,
             "name": None,
@@ -191,7 +200,7 @@ def scan(out_dir: Path, cfg: Config, sessions: set[str] | None = None) -> list[d
                 e["agent_cwd"] or e["pane_current_path"],
                 e["session_id"],
                 e["agent_home"],
-                e["processes"][0] if e["processes"] else "",
+                e.get("agent_argv") or (e["processes"][0] if e["processes"] else ""),
                 cfg,
             )
     (out_dir / "inventory.json").write_text(

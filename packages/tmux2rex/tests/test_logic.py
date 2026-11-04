@@ -285,15 +285,16 @@ class TestCommands:
 
 
 class TestStart:
-    def test_find_blocks_wrapped(self):
+    def test_find_blocks_pending_only(self):
         cmd = "cd /w && claude --resume abc"
+        q = quote(cmd)
         tails = {
-            "b1": "".join("❯ " + quote(cmd)[:12] + "\n" + quote(cmd)[12:])
-            .replace("\n", "")
-            .replace(" ", ""),
-            "b2": "❯",
+            "plain": "❯ " + q,
+            "rprompt": "❯ " + q + "      ─╯ 10:01",
+            "edited": "❯ " + q + " --verbose",
+            "new-prompt": "❯",
         }
-        assert find_blocks(tails, cmd) == ["b1"]
+        assert sorted(find_blocks(tails, cmd)) == ["plain", "rprompt"]
 
     def test_still_running(self):
         procs = ProcessTable(
@@ -347,15 +348,32 @@ class TestReviewFixes:
         codex = ["To continue this session, run:", "  codex resume 01a024d0-e517", "❯"]
         assert agents.scrollback_hint(codex, "/w", cfg).endswith("resume 01a024d0-e517")
 
-    def test_submitted_queued_command_is_not_pending(self):
-        cmd = "cd /w && claude --resume abc"
-        q = "".join(quote(cmd).split())
-        tails = {
-            "pending": "❯" + q + "10:01",
-            "answered": "❯" + q + "zsh:commandnotfound:cd/w&&claude--resumeabc❯",
-            "typed-over": "❯" + q + "commandnotfound❯ls" + "x" * 60,
-        }
-        assert find_blocks(tails, cmd) == ["pending"]
+    def test_flags_in_a_prompt_are_not_flags(self):
+        assert (
+            agents.kept_flags(
+                "claude", ["claude", "Please explain --dangerously-skip-permissions"]
+            )
+            == []
+        )
+        assert (
+            agents.kept_flags(
+                "claude", 'claude "explain --dangerously-skip-permissions"'
+            )
+            == []
+        )
+        assert agents.kept_flags("claude", "claude 'unbalanced") == []
+
+    def test_background_job_is_not_the_program(self):
+        from tmux2rex.scan import _foreground
+
+        procs = ProcessTable(
+            {},
+            {10: "-zsh", 11: "sleep 999", 12: "python3 app.py"},
+            {},
+            pgid={10: 10, 11: 11, 12: 12},
+            tpgid={10: 12, 11: 12, 12: 12},
+        )
+        assert _foreground({"pane_pid": "10"}, procs, [10, 11, 12]) == [12]
 
     def test_codex_cwd_and_status_disagree_fails_closed(self, tmp_path):
         home = tmp_path / ".codex"

@@ -83,26 +83,40 @@ def still_running(
     return None
 
 
-def _squash(text: str) -> str:
-    """Text without whitespace, so a command wrapped across lines matches."""
-    return "".join(text.split())
+def _last_line(rex: Rex, session: str, block: str) -> str:
+    """A block's last non-blank line, soft-wrapped lines joined."""
+    r = subprocess.run(
+        rex.argv("capture", "-s", session, "-b", block, "--trim", "--unwrap"),
+        capture_output=True,
+        text=True,
+    )
+    lines = [x for x in r.stdout.splitlines() if x.strip()] if r.returncode == 0 else []
+    return lines[-1] if lines else ""
 
 
 def find_blocks(tails: dict[str, str], cmd: str) -> list[str]:
     """Blocks where ``cmd``, quoted, is still the pending input at the prompt.
 
-    The quoted text must be the last thing in the block, give or take a
-    right-hand prompt; one that was submitted and answered "command not
-    found", or followed by other input, no longer counts.
+    ``tails`` holds each block's last non-blank line, with soft-wrapped
+    lines joined. The quoted command must be on that line and end it, give
+    or take a right-hand prompt set apart by spaces: a submitted, cancelled
+    (Ctrl-C) or edited line no longer counts, because the shell has moved
+    to a new line or the text changed.
     """
-    q = _squash(quote(cmd))
+    q = quote(cmd)
     found = []
-    for b, t in tails.items():
-        i = t.rfind(q)
+    for b, line in tails.items():
+        i = line.rfind(q)
         if i < 0:
             continue
-        rest = t[i + len(q) :]
-        if len(rest) <= RPROMPT_MAX and "notfound" not in rest.lower():
+        rest = line[i + len(q) :]
+        # Nothing follows, or a right-hand prompt does, set apart by spaces.
+        # Text typed onto the line follows directly (or one space later).
+        if not rest.strip() or (
+            rest.startswith("  ")
+            and len(rest.strip()) <= RPROMPT_MAX
+            and "'" not in rest
+        ):
             found.append(b)
     return found
 
@@ -146,10 +160,7 @@ def start(
         item says why.
     """
     rex = Rex(server=server, rex=rex_bin)
-    tails = {
-        b: _squash("\n".join((rex.capture(session, b) or "").splitlines()[-8:]))
-        for b in session_blocks(rex, session)
-    }
+    tails = {b: _last_line(rex, session, b) for b in session_blocks(rex, session)}
     procs = ProcessTable.read()
     claude_pids = _claude_record_pids(cfg or Config(), procs)
     started, skipped = [], []
@@ -158,6 +169,15 @@ def start(
         if not cmd or cmd.startswith("#"):
             continue
         if only and not any(o in cmd for o in only):
+            continue
+        if "\n" in cmd:
+            skipped.append(
+                {
+                    "pane": e["key"],
+                    "command": cmd,
+                    "why": "multi-line command; check it and run it by hand",
+                }
+            )
             continue
         if not exact_command(e):
             skipped.append(
