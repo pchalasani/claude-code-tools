@@ -34,6 +34,10 @@ R="$HOME/Library/Application Support/com.superlogical.rex/RexServer"
 ln -s "$R/Versions/Current/Rex Server.app/Contents/MacOS/rex" ~/.local/bin/rex
 ```
 
+To run one by hand, the user can delete the outer quotes only when the
+command has no quotes of its own; otherwise point them at `tmux2rex start`
+or the command shown in the report (embedded quotes appear escaped).
+
 ## The workflow (always in this order)
 
 1. **Scan, read-only.** Ask which tmux sessions; scan only those.

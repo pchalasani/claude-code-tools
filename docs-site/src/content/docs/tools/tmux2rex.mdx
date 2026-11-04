@@ -53,7 +53,11 @@ After `build`, a pane that ran Claude Code shows something like:
 ❯ 'cd /Users/you/proj && env -u CLAUDE_CONFIG_DIR claude --dangerously-skip-permissions --resume 9955c015-…'
 ```
 
-Delete the two quotes and press Enter to resume it, or use `start`.
+To resume it, run `tmux2rex start` (all, or `--only TEXT` for some), or
+type the command shown for that pane in the report. For a simple command
+like this one, deleting the two outer quotes also works; a command with
+quotes of its own (a folder with spaces, say) shows them escaped, so use
+`start` or the report for those.
 
 ## Commands
 

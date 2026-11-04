@@ -200,7 +200,9 @@ def shell_start(e: dict, archive: Path, shell: str, local: bool = True) -> list[
     cwd = e["pane_current_path"]
     if local and not Path(cwd).is_dir():
         cwd = str(Path.home())
-    return ["-c", cwd, "--shell=none", "--", shell, "-c", script]
+    # /bin/sh runs the replay (its redirection syntax is the same everywhere;
+    # tcsh's is not), then hands the pane to the user's shell.
+    return ["-c", cwd, "--shell=none", "--", "/bin/sh", "-c", script]
 
 
 def _split(
