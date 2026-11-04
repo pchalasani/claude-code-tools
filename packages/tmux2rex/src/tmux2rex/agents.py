@@ -55,10 +55,29 @@ def classify(cmdline: str) -> str | None:
     if base == "codex" or (
         base == "node" and len(argv) > 1 and Path(argv[1]).name == "codex"
     ):
-        if " app-server" in f" {cmdline} " or " exec-server" in f" {cmdline} ":
+        # Background services are `codex [-c K=V ...] app-server ...`: the
+        # subcommand is the first non-option argument, never a prompt word.
+        if _codex_subcommand(argv[2:] if base == "node" else argv[1:]) in (
+            "app-server",
+            "exec-server",
+        ):
             return None
         return "codex"
     return None
+
+
+def _codex_subcommand(args: list[str]) -> str:
+    """First non-option argument of a codex command line ("" if none)."""
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("-c", "--config", "-p", "--profile", "-m", "--model"):
+            i += 2
+            continue
+        if not a.startswith("-"):
+            return a
+        i += 1
+    return ""
 
 
 def claude_homes(cfg: Config) -> list[Path]:

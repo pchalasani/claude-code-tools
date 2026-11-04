@@ -65,7 +65,12 @@ def _foreground(p: dict, procs: ProcessTable, pids: list[int]) -> list[int]:
     """
     root = int(p["pane_pid"])
     argv = procs.cmd.get(root, "").split()
-    root_is_shell = not argv or Path(argv[0]).name.lstrip("-") in SHELLS
+    # An interactive shell has only options (`-zsh`, `zsh -l`); a shell
+    # given a script or `-c CMD` is itself the pane's program.
+    root_is_shell = not argv or (
+        Path(argv[0]).name.lstrip("-") in SHELLS
+        and all(w.startswith("-") for w in argv[1:])
+    )
     top = [x for x in (pids[1:] if root_is_shell else pids) if x in procs.cmd]
     fg_group = procs.tpgid.get(root, -1)
     if fg_group > 0 and procs.pgid:
@@ -210,7 +215,9 @@ def scan(out_dir: Path, cfg: Config, sessions: set[str] | None = None) -> list[d
                 e["agent_cwd"] or e["pane_current_path"],
                 e["session_id"],
                 e["agent_home"],
-                e.get("agent_argv") or (e["processes"][0] if e["processes"] else ""),
+                # Without the exact argv the flags cannot be told from a
+                # prompt's words, so none are kept (the cautious direction).
+                e.get("agent_argv") or [],
                 cfg,
             )
     (out_dir / "inventory.json").write_text(

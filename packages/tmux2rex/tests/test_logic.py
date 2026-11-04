@@ -76,6 +76,8 @@ class TestAgents:
             ("node /opt/homebrew/bin/codex --yolo resume", "codex"),
             ("/x/bin/codex --yolo resume 01a1", "codex"),
             ("/x/bin/codex app-server --listen unix://", None),
+            ("/x/bin/codex -c features.code_mode_host=true app-server --listen", None),
+            ("codex Fix the app-server disconnect bug", "codex"),
             ("/x/bin/codex-code-mode-host", None),
             ("vim notes.md", None),
         ],
@@ -418,6 +420,20 @@ class TestReviewFixes:
             == []
         )
         assert agents.kept_flags("claude", "claude 'unbalanced") == []
+
+    def test_shell_running_a_script_is_the_program(self):
+        from tmux2rex.scan import _foreground
+
+        procs = ProcessTable(
+            {},
+            {10: "bash ./worker.sh", 11: "sleep 1"},
+            {},
+            pgid={10: 10, 11: 10},
+            tpgid={10: 10, 11: 10},
+        )
+        assert _foreground({"pane_pid": "10"}, procs, [10, 11]) == [10, 11]
+        procs.cmd[10] = "-zsh"
+        assert _foreground({"pane_pid": "10"}, procs, [10, 11]) == [11]
 
     def test_background_job_is_not_the_program(self):
         from tmux2rex.scan import _foreground
