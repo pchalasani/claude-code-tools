@@ -50,7 +50,7 @@ tmux2rex start ARCHIVE work          # later: run the queued commands
 After `build`, a pane that ran Claude Code shows something like:
 
 ```text
-❯ 'cd /Users/you/proj && claude --dangerously-skip-permissions --resume 9955c015-…'
+❯ 'cd /Users/you/proj && env -u CLAUDE_CONFIG_DIR claude --dangerously-skip-permissions --resume 9955c015-…'
 ```
 
 Delete the two quotes and press Enter to resume it, or use `start`.
@@ -106,7 +106,9 @@ claude = "claude-work"
 
 Without an `[accounts]` entry, a non-default home resumes as
 `CLAUDE_CONFIG_DIR=<home> command claude …` (`command` skips shell
-functions that would force another home).
+functions that would force another home), and the default home as
+`env -u CLAUDE_CONFIG_DIR claude …`, so neither an exported account
+variable nor a wrapper function picks a different account.
 
 ## Building on another machine
 

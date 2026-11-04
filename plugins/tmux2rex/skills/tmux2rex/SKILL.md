@@ -97,7 +97,8 @@ ln -s "$R/Versions/Current/Rex Server.app/Contents/MacOS/rex" ~/.local/bin/rex
 A non-default agent home resumes as
 `CLAUDE_CONFIG_DIR=<home> command claude ...` (or `CODEX_HOME=...
 command codex`); `command` skips shell functions that would force another
-home. If the user has wrapper commands for accounts, put them in
+home. The default home resumes as `env -u CLAUDE_CONFIG_DIR claude ...`
+(or `env -u CODEX_HOME codex`), for the same reason. If the user has wrapper commands for accounts, put them in
 `~/.config/tmux2rex/config.toml`:
 
 ```toml

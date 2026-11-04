@@ -316,7 +316,11 @@ def resume_cmd(
         var = "CLAUDE_CONFIG_DIR" if kind == "claude" else "CODEX_HOME"
         prog = f"{var}={shlex.quote(home)} command {kind}"
     else:
-        prog = kind
+        # The default home: drop any exported account variable, and run the
+        # program itself (`env` skips shell functions and aliases), so it is
+        # this home that resumes, not a wrapper's.
+        var = "CLAUDE_CONFIG_DIR" if kind == "claude" else "CODEX_HOME"
+        prog = f"env -u {var} {kind}"
     return f"cd {shlex.quote(cwd)} && {prog}{flags} {verb}"
 
 

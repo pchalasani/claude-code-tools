@@ -104,7 +104,10 @@ class TestAgents:
             "claude --dangerously-skip-permissions",
             Config(),
         )
-        assert cmd == "cd '/w x' && claude --dangerously-skip-permissions --resume abc"
+        assert cmd == (
+            "cd '/w x' && env -u CLAUDE_CONFIG_DIR claude "
+            "--dangerously-skip-permissions --resume abc"
+        )
 
     def test_resume_other_home_and_account(self):
         work = str(Path.home() / ".codex-work")
@@ -293,6 +296,14 @@ class TestStart:
         assert not still_pending(typed, typed + " --verbose", cmd)
         assert not still_pending(typed, "~/w 10:02 ❯", cmd)  # submitted/cancelled
         assert not still_pending("❯", "❯", cmd)  # nothing was typed there
+        port = "cd /w && serve --port 8000"
+        t2 = "❯ " + quote(port)
+        assert not still_pending(t2, "❯ " + quote(port).replace("8000", "9000"), port)
+
+    def test_record_names_never_collide(self):
+        from tmux2rex.build import record_name
+
+        assert record_name("work/foo") != record_name("work_foo")
 
     def test_still_running(self):
         procs = ProcessTable(

@@ -20,7 +20,14 @@ import subprocess
 from pathlib import Path
 
 from tmux2rex.agents import claude_homes, classify
-from tmux2rex.build import Rex, _safe, exact_command, last_line, pending_command, quote
+from tmux2rex.build import (
+    Rex,
+    exact_command,
+    last_line,
+    pending_command,
+    quote,
+    record_name,
+)
 from tmux2rex.config import Config
 from tmux2rex.procs import ProcessTable
 
@@ -100,20 +107,26 @@ def still_running(
     return None
 
 
-def _norm(line: str) -> str:
-    """A prompt line with digits blanked (clocks, timers change) and trimmed."""
-    return re.sub(r"\d", "0", line).rstrip()
+def _norm(text: str) -> str:
+    """Prompt text with digits blanked (clocks, timers change) and trimmed."""
+    return re.sub(r"\d", "0", text).strip()
 
 
 def still_pending(typed_line: str, current: str, cmd: str) -> bool:
     """True if a block still shows exactly the line ``build`` left there.
 
     ``typed_line`` is the block's last line right after build typed the
-    quoted command; ``current`` is its last line now. Any edit (a ``#``
-    put in front, text appended), a submission, or Ctrl-C changes or moves
-    past that line, so only an untouched queued command counts.
+    quoted command; ``current`` is its last line now. The quoted command
+    must be unchanged character for character; the prompt around it may
+    differ only in digits (a clock). Any edit, a ``#`` put in front, a
+    submission or Ctrl-C therefore stops it from counting.
     """
-    return quote(cmd) in typed_line and _norm(current) == _norm(typed_line)
+    q = quote(cmd)
+    if q not in typed_line or q not in current:
+        return False
+    t_pre, _, t_post = typed_line.rpartition(q)
+    c_pre, _, c_post = current.rpartition(q)
+    return _norm(t_pre) == _norm(c_pre) and _norm(t_post) == _norm(c_post)
 
 
 def session_blocks(rex: Rex, session: str) -> list[str]:
@@ -158,7 +171,7 @@ def start(
     """
     rex = Rex(server=server, rex=rex_bin)
     archive = archive or Path(".")
-    record = archive / f"built-{_safe(session)}.json"
+    record = archive / record_name(session)
     if not record.is_file():
         raise RuntimeError(
             f"{record.name} not found: run tmux2rex build with this archive"
@@ -226,7 +239,8 @@ def start(
             )
             continue
         if not dry_run:
-            # Ctrl-U clears the quoted line, then the real command runs.
-            rex("send", "-s", session, "-b", where[0], "\x15" + cmd + "\r")
+            # Ctrl-E moves to the end of the line and Ctrl-U clears all of it
+            # (bash's Ctrl-U only clears what is left of the cursor).
+            rex("send", "-s", session, "-b", where[0], "\x05\x15" + cmd + "\r")
         started.append({"pane": e["key"], "command": cmd, "block": where[0]})
     return {"ran": True, "dry_run": dry_run, "started": started, "skipped": skipped}

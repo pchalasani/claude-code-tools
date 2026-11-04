@@ -329,7 +329,7 @@ def build_session(
             "line": _typed_line(rex, name, bid, cmd),
         }
     if not rex.plan:
-        (archive / f"built-{_safe(name)}.json").write_text(
+        (archive / record_name(name)).write_text(
             json.dumps(
                 {"session": name, "server": rex.server, "panes": typed}, indent=1
             )
@@ -337,9 +337,15 @@ def build_session(
     return report
 
 
-def _safe(name: str) -> str:
-    """A session name usable in a file name."""
-    return re.sub(r"[^A-Za-z0-9_.-]", "_", name)
+def record_name(session: str) -> str:
+    """File (in the archive) recording what build typed for ``session``.
+
+    A hash of the name keeps distinct names apart after sanitizing.
+    """
+    import hashlib
+
+    digest = hashlib.sha1(session.encode()).hexdigest()[:8]
+    return f"built-{re.sub(r'[^A-Za-z0-9_.-]', '_', session)}-{digest}.json"
 
 
 def _typed_line(rex: Rex, sess: str, block: str, cmd: str, timeout: float = 5.0) -> str:
