@@ -87,8 +87,8 @@ ln -s "$R/Versions/Current/Rex Server.app/Contents/MacOS/rex" ~/.local/bin/rex
   the last few lines counts, never a command mentioned elsewhere.
 - **Other programs** (servers, watchers, `ssh host`): their exact
   arguments (read from the OS, quoting intact), run from the pane's folder.
-  If the exact arguments cannot be read, the `ps` form is shown for the
-  user to check and `start` will not run it. Environment variables set
+  If the exact arguments cannot be read, or the pane ran a pipeline, the
+  `ps` form is shown for the user to check and `start` will not run it. Environment variables set
   only for that command are not captured; say so for servers.
 - Shells that only ever showed empty prompts keep just their folder.
 
@@ -118,9 +118,11 @@ Scan where tmux runs, build where Rex should host the sessions:
 
 1. `tmux2rex scan --sessions X --out /tmp/x` on machine A.
 2. Copy the archive to machine B at any path (`scp -r /tmp/x B:/tmp/x`).
-3. On B: `tmux2rex build /tmp/x` (B's `rex`, or `--server` for another
-   Rex server). The panes' folders and the agent sessions must exist on B;
-   copying agent session files is a separate step. Check first.
+3. On B: `tmux2rex build /tmp/x`. The panes' folders and the agent
+   sessions must exist on B; copying agent session files is a separate
+   step. Check first.
+4. Run `tmux2rex start` on B too: its still-running checks look at the
+   local machine only, so it refuses a remote `--server`.
 
 ## Things that go wrong
 

@@ -113,8 +113,10 @@ variable nor a wrapper function picks a different account.
 ## Building on another machine
 
 Scan where tmux runs and build where the sessions should live: copy the
-archive over (`scp -r`) and run `tmux2rex build` there. The panes' folders
-and the agents' session files must exist on that machine.
+archive over (`scp -r`) and run `tmux2rex build` and `tmux2rex start`
+there. The panes' folders and the agents' session files must exist on that
+machine. `start` checks for running copies on its own machine only, so it
+refuses a remote `--server`.
 
 ## Safety
 

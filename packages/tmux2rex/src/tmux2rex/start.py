@@ -169,6 +169,11 @@ def start(
         ``{"ran": True, "started": [...], "skipped": [...]}``; each skipped
         item says why.
     """
+    if server and not server.startswith("unix://"):
+        raise RuntimeError(
+            "start checks for still-running copies on this machine only: run it on "
+            "the machine whose Rex server holds the session (without --server)"
+        )
     rex = Rex(server=server, rex=rex_bin)
     archive = archive or Path(".")
     record = archive / record_name(session)

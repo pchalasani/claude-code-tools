@@ -35,8 +35,8 @@ def _norm(line: str) -> str:
 def prompt_only(plain: str) -> bool:
     """True if the scrollback holds nothing but repeats of the idle prompt.
 
-    The current prompt is whatever ends the scrollback (its last one to
-    four non-blank lines). If the scrollback is that block repeated, digits
+    The current prompt is whatever ends the scrollback (its last one or
+    two non-blank lines). If the scrollback is that block repeated, digits
     aside, nothing but empty prompts was ever printed. A multi-line block
     must repeat at least once, so a single command and its output are never
     mistaken for a prompt. Works for any prompt; anything else (a command,
@@ -46,7 +46,9 @@ def prompt_only(plain: str) -> bool:
     lines = [x for x in lines if x]
     if not lines:
         return True
-    for k in range(1, 5):
+    # Up to two-line prompts: a longer repeated block could be a command and
+    # its output run again, which must not be thrown away.
+    for k in range(1, 3):
         if k > 1 and len(lines) <= k:
             break
         prompt = set(lines[-k:])
@@ -141,7 +143,15 @@ def scan(out_dir: Path, cfg: Config, sessions: set[str] | None = None) -> list[d
             "agent_pid": apid,
             "processes": fg[:6],
             # The first program's real argv (ps loses quoting); None if unreadable.
-            "program_argv": exact_argv(fg_pids[0]) if fg_pids and not kind else None,
+            # A pipeline (several jobs started by the shell) cannot be
+            # rebuilt from one process, so it is shown but never run.
+            "program_argv": (
+                exact_argv(fg_pids[0])
+                if fg_pids
+                and not kind
+                and sum(procs.parent.get(x) == root for x in fg_pids) <= 1
+                else None
+            ),
             "agent_cmdline": procs.cmd.get(apid) if apid else None,
             # The launch command's real argv, for its permission flags.
             "agent_argv": (exact_argv(fg_pids[0]) if fg_pids and kind else None),

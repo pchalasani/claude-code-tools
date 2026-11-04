@@ -279,7 +279,14 @@ def kept_flags(kind: str, argv: str | list[str]) -> list[str]:
         if w == "--":  # everything after is a prompt or arguments, not flags
             break
         name, _, val = w.partition("=")
-        if name in table:
+        prev = words[i - 1] if i else ""
+        # A word right after an option we do not know may be that option's
+        # value (`--system-prompt --dangerously-...`): never read it as a
+        # flag. Missing a flag only makes the resume more cautious.
+        after_unknown = (
+            prev.startswith("-") and "=" not in prev and prev not in table and i > 1
+        )
+        if name in table and not after_unknown:
             if table[name] and not val and i + 1 < len(words):
                 out += [w, words[i + 1]]
                 i += 1

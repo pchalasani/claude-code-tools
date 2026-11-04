@@ -367,6 +367,21 @@ class TestReviewFixes:
         }
         assert pending_command(e).startswith("#") and not exact_command(e)
 
+    def test_option_values_are_not_flags(self):
+        assert (
+            agents.kept_flags(
+                "claude",
+                ["claude", "--system-prompt", "--dangerously-skip-permissions"],
+            )
+            == []
+        )
+        assert agents.kept_flags(
+            "claude", ["claude", "--model", "opus", "--dangerously-skip-permissions"]
+        ) == ["--dangerously-skip-permissions"]
+
+    def test_repeated_command_and_output_is_not_empty(self):
+        assert not prompt_only("$ echo hello\nhello\n$\n$ echo hello\nhello\n$\n")
+
     def test_flags_stop_at_double_dash(self):
         assert (
             agents.kept_flags(
