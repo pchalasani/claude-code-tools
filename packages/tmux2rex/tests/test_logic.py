@@ -508,3 +508,11 @@ class TestReviewFixes:
         assert still_running(e, procs) == 42
         assert still_running(e, procs, {}) == 42
         assert still_running({"session_id": "sid-1"}, procs, {"sid-1": [7]}) == 7
+
+
+def test_start_refuses_a_remote_server_from_the_environment(monkeypatch):
+    from tmux2rex.start import start
+
+    monkeypatch.setenv("REX_SERVER", "https://other-host.example.ts.net")
+    with pytest.raises(RuntimeError, match="this machine only"):
+        start([], "s", [], None, dry_run=True)

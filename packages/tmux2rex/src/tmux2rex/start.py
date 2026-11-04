@@ -184,7 +184,9 @@ def start(
         ``{"ran": True, "started": [...], "skipped": [...]}``; each skipped
         item says why.
     """
-    if server and not server.startswith("unix://"):
+    # rex itself falls back to $REX_SERVER, so the same rule applies to it.
+    target = server or os.environ.get("REX_SERVER")
+    if target and not target.startswith("unix://"):
         raise RuntimeError(
             "start checks for still-running copies on this machine only: run it on "
             "the machine whose Rex server holds the session (without --server)"
