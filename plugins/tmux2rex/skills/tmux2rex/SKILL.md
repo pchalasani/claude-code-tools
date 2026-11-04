@@ -95,12 +95,12 @@ ln -s "$R/Versions/Current/Rex Server.app/Contents/MacOS/rex" ~/.local/bin/rex
 
 ## Accounts and wrappers
 
-A non-default agent home resumes as
-`CLAUDE_CONFIG_DIR=<home> command claude ...` (or `CODEX_HOME=...
-command codex`); `command` skips shell functions that would force another
-home. The default home resumes as `env -u CLAUDE_CONFIG_DIR claude ...`
-(or `env -u CODEX_HOME codex`), for the same reason. If the user has wrapper commands for accounts, put them in
-`~/.config/tmux2rex/config.toml`:
+A non-default agent home resumes as `env CLAUDE_CONFIG_DIR=<home> claude
+...` (or `env CODEX_HOME=<home> codex`), the default home as
+`env -u CLAUDE_CONFIG_DIR claude ...` (or `env -u CODEX_HOME codex`).
+`env` skips shell functions and aliases that would force another account,
+and works from any shell. If the user has wrapper commands for accounts,
+put them in `~/.config/tmux2rex/config.toml`:
 
 ```toml
 tail_lines = 100                    # scrollback lines replayed per pane

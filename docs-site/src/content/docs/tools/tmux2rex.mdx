@@ -105,10 +105,10 @@ claude = "claude-work"
 ```
 
 Without an `[accounts]` entry, a non-default home resumes as
-`CLAUDE_CONFIG_DIR=<home> command claude …` (`command` skips shell
-functions that would force another home), and the default home as
-`env -u CLAUDE_CONFIG_DIR claude …`, so neither an exported account
-variable nor a wrapper function picks a different account.
+`env CLAUDE_CONFIG_DIR=<home> claude …` and the default home as
+`env -u CLAUDE_CONFIG_DIR claude …` (likewise `CODEX_HOME` for Codex), so
+neither an exported account variable nor a wrapper function picks a
+different account, whatever the shell.
 
 ## Building on another machine
 

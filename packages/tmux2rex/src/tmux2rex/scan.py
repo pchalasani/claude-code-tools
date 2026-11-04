@@ -20,6 +20,7 @@ from tmux2rex.procs import (
     capture,
     exact_argv,
     list_panes,
+    stdin_is_terminal,
     strip_ansi,
     tail,
 )
@@ -148,13 +149,14 @@ def scan(out_dir: Path, cfg: Config, sessions: set[str] | None = None) -> list[d
             "agent_pid": apid,
             "processes": fg[:6],
             # The first program's real argv (ps loses quoting); None if unreadable.
-            # A pipeline (several jobs started by the shell) cannot be
-            # rebuilt from one process, so it is shown but never run.
+            # A pipeline (several jobs started by the shell, or a process fed
+            # by a pipe) cannot be rebuilt from one process: shown, never run.
             "program_argv": (
                 exact_argv(fg_pids[0])
                 if fg_pids
                 and not kind
                 and sum(procs.parent.get(x) == root for x in fg_pids) <= 1
+                and stdin_is_terminal(fg_pids[0]) is True
                 else None
             ),
             "agent_cmdline": procs.cmd.get(apid) if apid else None,

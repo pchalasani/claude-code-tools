@@ -115,7 +115,7 @@ class TestAgents:
         work = str(Path.home() / ".codex-work")
         assert (
             agents.resume_cmd("codex", "/w", "01a", work, "codex --yolo", Config())
-            == f"cd /w && CODEX_HOME={work} command codex --yolo resume 01a"
+            == f"cd /w && env CODEX_HOME={work} codex --yolo resume 01a"
         )
         cfg = Config(accounts={work: "codexw"})
         assert (
@@ -516,3 +516,17 @@ def test_start_refuses_a_remote_server_from_the_environment(monkeypatch):
     monkeypatch.setenv("REX_SERVER", "https://other-host.example.ts.net")
     with pytest.raises(RuntimeError, match="this machine only"):
         start([], "s", [], None, dry_run=True)
+
+
+def test_piped_stdin_is_not_a_terminal():
+    import subprocess
+    import time
+
+    from tmux2rex.procs import stdin_is_terminal
+
+    p = subprocess.Popen(["sleep", "30"], stdin=subprocess.PIPE)
+    time.sleep(0.3)
+    try:
+        assert stdin_is_terminal(p.pid) is False
+    finally:
+        p.kill()

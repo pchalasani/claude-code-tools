@@ -325,9 +325,10 @@ def resume_cmd(
 ) -> str:
     """The command that resumes session ``sid`` of ``kind`` in ``cwd``.
 
-    An ``[accounts]`` entry for the home supplies its command; another
-    non-default home is selected with CLAUDE_CONFIG_DIR / CODEX_HOME and
-    ``command`` (which skips shell functions that would override it).
+    An ``[accounts]`` entry for the home supplies its command; another home
+    is selected with ``env VAR=home`` (CLAUDE_CONFIG_DIR / CODEX_HOME) and
+    the default one with ``env -u VAR``, so neither an exported variable
+    nor a shell function picks a different account.
     """
     default = str(Path.home() / (".claude" if kind == "claude" else ".codex"))
     flags = "".join(f" {shlex.quote(f)}" for f in kept_flags(kind, argv))
@@ -339,8 +340,10 @@ def resume_cmd(
     if home and home in cfg.accounts:
         prog = cfg.accounts[home]
     elif home and home != default:
+        # `env` works from any shell (tcsh included) and skips shell
+        # functions that would force another home.
         var = "CLAUDE_CONFIG_DIR" if kind == "claude" else "CODEX_HOME"
-        prog = f"{var}={shlex.quote(home)} command {kind}"
+        prog = f"env {var}={shlex.quote(home)} {kind}"
     else:
         # The default home: drop any exported account variable, and run the
         # program itself (`env` skips shell functions and aliases), so it is

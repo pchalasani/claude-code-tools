@@ -51,12 +51,13 @@ def _claude_record_pids(cfg: Config, procs: ProcessTable) -> dict[str, list[int]
     return out
 
 
-def _codex_rollouts(ref: str) -> list[str]:
+def _codex_rollouts(ref: str, cfg: Config) -> list[str]:
     """Rollout files of Codex session ``ref`` in any Codex home."""
     if not re.fullmatch(r"[0-9a-f-]{8,}", ref):
         return []
     home = Path.home()
     homes = [home / ".codex", *home.glob(".codex-*")]
+    homes += [Path(h) for h in cfg.accounts if ".codex" in Path(h).name]
     if os.environ.get("CODEX_HOME"):
         homes.append(Path(os.environ["CODEX_HOME"]).expanduser())
     return [
@@ -90,7 +91,10 @@ def _session_refs(e: dict) -> set[str]:
 
 
 def still_running(
-    e: dict, procs: ProcessTable, claude_pids: dict[str, list[int]] | None = None
+    e: dict,
+    procs: ProcessTable,
+    claude_pids: dict[str, list[int]] | None = None,
+    cfg: Config | None = None,
 ) -> int | None:
     """Pid of a process that is still doing this pane's work, if any.
 
@@ -100,6 +104,7 @@ def still_running(
     session; for programs, the same command line.
     """
     claude_pids = claude_pids or {}
+    cfg = cfg or Config()
     pid = e.get("agent_pid")
     if pid and pid in procs.cmd and procs.cmd[pid] == e.get("agent_cmdline"):
         return pid
@@ -107,7 +112,7 @@ def still_running(
     if ref:
         if claude_pids.get(ref):
             return claude_pids[ref][0]
-        rollouts = [e["rollout"]] if e.get("rollout") else _codex_rollouts(ref)
+        rollouts = [e["rollout"]] if e.get("rollout") else _codex_rollouts(ref, cfg)
         for rollout in rollouts:
             holders = [p for p in _holders(rollout) if p != os.getpid()]
             if holders:
@@ -261,7 +266,7 @@ def start(
                 }
             )
             continue
-        pid = still_running(e, procs, claude_pids)
+        pid = still_running(e, procs, claude_pids, cfg)
         if pid:
             skipped.append(
                 {

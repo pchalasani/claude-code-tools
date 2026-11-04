@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -174,3 +175,23 @@ def _darwin_argv(pid: int) -> list[str] | None:
     if len(args) != argc:
         return None
     return [a.decode(errors="surrogateescape") for a in args]
+
+
+def stdin_is_terminal(pid: int) -> bool | None:
+    """True if the process reads from a terminal; None if unknown.
+
+    A process fed by a pipe (even one whose writer already exited) cannot
+    be restarted on its own: it would read the terminal instead.
+    """
+    fd0 = Path(f"/proc/{pid}/fd/0")
+    if Path("/proc").is_dir() and fd0.parent.exists():
+        try:
+            return os.readlink(fd0).startswith(("/dev/pts/", "/dev/tty"))
+        except OSError:
+            return None
+    try:
+        out = run(["lsof", "-a", "-p", str(pid), "-d", "0", "-Fn"])
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return None
+    names = [x[1:] for x in out.splitlines() if x.startswith("n")]
+    return bool(names) and names[0].startswith("/dev/tty")
