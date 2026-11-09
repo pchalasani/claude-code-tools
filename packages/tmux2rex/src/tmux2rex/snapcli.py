@@ -50,7 +50,7 @@ def cmd_save(a: argparse.Namespace, rex: Rex) -> int:
 
 
 def cmd_restore(a: argparse.Namespace, rex: Rex) -> int:
-    path = Path(a.snapshot) if a.snapshot else latest()
+    path = Path(a.snapshot) if a.snapshot else latest(rex)
     snap = json.loads(path.read_text())
     only = [s for s in (a.sessions or "").split(",") if s]
     res = restore(rex, snap, load(a.config), only, a.dry_run)
@@ -101,7 +101,9 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("list", help="list snapshots")
     p.add_argument("-n", type=int, default=10, help="how many (default 10)")
     a = ap.parse_args(argv)
-    rex = Rex(server=a.server, rex=a.rex)
+    # Never start a server: a scheduled save must not create one when Rex
+    # is not running.
+    rex = Rex(server=a.server, rex=a.rex, autostart=False)
     try:
         return {"save": cmd_save, "restore": cmd_restore, "list": cmd_list}[a.cmd](
             a, rex

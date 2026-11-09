@@ -157,7 +157,7 @@ class Sandbox:
         self.dir = Path(tempfile.mkdtemp(prefix="rxs", dir="/tmp")).resolve()
         self.server = f"unix://{self.dir}/rex.sock"
         self.state = str(self.dir / "state")
-        self.rex = Rex(server=self.server, rex=REX)
+        self.rex = Rex(server=self.server, rex=REX, autostart=False)
 
     def run(self, *args: str, check: bool = True) -> subprocess.CompletedProcess:
         return subprocess.run(
@@ -250,6 +250,15 @@ def test_save_crash_restore(sandbox):
 
     sb.crash()
     sb.start()
+    # A scheduled save after the crash must not hide the snapshot that
+    # knows the agents.
+    from tmux2rex import rexsnap
+
+    rexsnap.STATE_DIR.mkdir(parents=True, exist_ok=True)
+    before = rexsnap.STATE_DIR / "snap-20260101-000000.json"
+    before.write_text(path.read_text())
+    save(sb.rex, Config(), rexsnap.STATE_DIR / "snap-20260101-000100.json")
+    assert rexsnap.latest(sb.rex) == before
     res = restore(sb.rex, json.loads(path.read_text()), Config())
     assert [x["block"] for x in res["started"]] == [a], res["skipped"]
     assert _wait(lambda: sb.foreground("snap", a) == "sleep")
@@ -310,4 +319,29 @@ def test_only_one_restore_at_a_time(sandbox, monkeypatch, tmp_path):
         with pytest.raises(RuntimeError, match="another rexsnap restore"):
             restore(sandbox.rex, snap, Config())
     assert restore(sandbox.rex, snap, Config())["ran"]
+
+
+def test_save_never_starts_a_server(tmp_path):
+    from tmux2rex.snapcli import main
+
+    sock = Path(tempfile.mkdtemp(prefix="rxn", dir="/tmp")) / "none.sock"
+    code = main(["--server", f"unix://{sock}", "--rex", REX or "rex", "save",
+                 "--out", str(tmp_path / "s.json")])
+    assert code == 2 and not sock.exists()
+
+
+def test_prune_keeps_the_last_snapshot_of_each_server_start(monkeypatch, tmp_path):
+    from tmux2rex import rexsnap
+
+    monkeypatch.setattr(rexsnap, "STATE_DIR", tmp_path)
+    monkeypatch.setattr(rexsnap, "KEEP", 3)
+    for i in range(8):
+        inst = "old" if i < 4 else "new"
+        (tmp_path / f"snap-2026010{i}-000000.json").write_text(
+            json.dumps({"host": "h", "server": "s", "instance": inst})
+        )
+    rexsnap.prune()
+    left = sorted(p.name for p in tmp_path.glob("snap-*.json"))
+    # The newest three, and the last one taken before the restart.
+    assert left == [f"snap-2026010{i}-000000.json" for i in (3, 5, 6, 7)]
 

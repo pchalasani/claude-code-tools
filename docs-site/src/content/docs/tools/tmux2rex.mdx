@@ -144,6 +144,12 @@ with `--restore=false`), `restore` first rebuilds it from the saved layout.
 Floating panes are reported, not rebuilt. Run `rexsnap` on the machine whose
 Rex server holds the sessions.
 
+To cover crashes, run `rexsnap save` on a schedule (every 10 minutes is
+cheap: a save of 45 panes takes about two seconds). A scheduled save never
+starts a Rex server. `restore` picks the newest snapshot taken before the
+server last started, so saves made after a crash do not hide the agents,
+and pruning keeps that snapshot however many saves follow.
+
 ## Safety
 
 - tmux is never written to: no keys sent, nothing renamed or killed.

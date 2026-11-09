@@ -169,6 +169,8 @@ comes back as a fresh shell. Before a planned restart run `rexsnap save`
 (read-only). Afterwards run `rexsnap restore --dry-run`, show the user what
 would resume where, then `rexsnap restore`. It types each resume command only
 into an idle shell, skips sessions that still run, and rebuilds a session
-from the saved layout if the server lost it. Never restart a Rex server
+from the saved layout if the server lost it. A scheduled `rexsnap save` (launchd or a
+systemd timer) covers crashes; restore then picks the newest snapshot from
+before the server's last start. Never restart a Rex server
 yourself: a restart ends every program in it, so that is the user's call.
 

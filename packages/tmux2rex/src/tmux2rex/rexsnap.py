@@ -182,6 +182,7 @@ def save(rex: Rex, cfg: Config, out: Path | None = None) -> tuple[Path, dict]:
     Returns:
         The snapshot path and its contents.
     """
+    where, inst = server_info(rex)
     procs = ProcessTable.read()
     sessions, entries = [], []
     for s in _json(rex, "ls", "--json").get("sessions", []):
@@ -229,45 +230,78 @@ def save(rex: Rex, cfg: Config, out: Path | None = None) -> tuple[Path, dict]:
         "version": 1,
         "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "host": socket.gethostname(),
-        "server": endpoint(rex),
+        "server": where,
+        "instance": inst,
         "sessions": sessions,
     }
     if out is None:
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         out = STATE_DIR / f"snap-{time.strftime('%Y%m%d-%H%M%S')}.json"
-        for old in sorted(STATE_DIR.glob("snap-*.json"))[:-KEEP]:
-            old.unlink()
-    out.write_text(json.dumps(snap, indent=1))
+        out.write_text(json.dumps(snap, indent=1))
+        prune()
+    else:
+        out.write_text(json.dumps(snap, indent=1))
     return out, snap
 
 
-def endpoint(rex: Rex) -> str:
-    """The address the server answers on (``rex server status``), so the
-    default server has one name whether or not REX_SERVER is set.
+def prune() -> None:
+    """Keep the newest ``KEEP`` snapshots, plus the newest of each earlier
+    server start: after an unnoticed crash, scheduled saves must not push
+    out the last snapshot that knows the agents."""
+    snaps = sorted(STATE_DIR.glob("snap-*.json"))
+    last_of: dict[tuple, Path] = {}
+    for path in snaps:
+        try:
+            snap = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        last_of[(snap.get("host"), snap.get("server"), snap.get("instance"))] = path
+    keep = set(snaps[-KEEP:]) | set(last_of.values())
+    for path in snaps:
+        if path not in keep:
+            path.unlink()
+
+
+def server_info(rex: Rex) -> tuple[str, str]:
+    """The address the server answers on and its instance id (``rex server
+    status``), so the default server has one name whether or not REX_SERVER
+    is set, and each start of a server is told apart.
 
     Raises:
         RuntimeError: If the server does not answer.
     """
-    r = subprocess.run(
-        rex.argv("--autostart=false", "server", "status"),
-        capture_output=True, text=True,
-    )
+    r = subprocess.run(rex.argv("server", "status"), capture_output=True, text=True)
     m = re.search(r"^endpoint:\s*(\S+)", r.stdout, re.M)
     if r.returncode or not m:
         raise RuntimeError(f"no Rex server answers: {r.stderr.strip()}")
-    return unquote(m.group(1))
+    inst = re.search(r"^instance:\s*(\S+)", r.stdout, re.M)
+    return unquote(m.group(1)), inst.group(1) if inst else ""
 
 
-def latest() -> Path:
-    """The newest snapshot in ``STATE_DIR``.
+def latest(rex: Rex) -> Path:
+    """The snapshot to restore: the newest one of this server taken before
+    it last started, else (no restart since) the newest one.
+
+    A scheduled save keeps running after a crash, so the newest snapshot
+    may already show the restarted server, with its agents gone; the one
+    from before the restart is the one that knows them.
 
     Raises:
         RuntimeError: If there is none.
     """
-    snaps = sorted(STATE_DIR.glob("snap-*.json"))
-    if not snaps:
-        raise RuntimeError(f"no snapshots in {STATE_DIR}: run rexsnap save first")
-    return snaps[-1]
+    where, inst = server_info(rex)
+    mine = []
+    for path in sorted(STATE_DIR.glob("snap-*.json")):
+        try:
+            snap = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if snap.get("host") == socket.gethostname() and snap.get("server") == where:
+            mine.append((path, snap.get("instance")))
+    if not mine:
+        raise RuntimeError(f"no snapshots of {where} in {STATE_DIR}: run rexsnap save")
+    before = [path for path, i in mine if i != inst]
+    return before[-1] if before else mine[-1][0]
 
 
 def rebuild(rex: Rex, saved: dict) -> tuple[str, dict[str, str], list[str]]:
@@ -367,7 +401,7 @@ def _restore(
     target: str | None,
 ) -> dict:
     """``restore`` itself, run under its lock."""
-    here = endpoint(rex)
+    here, _ = server_info(rex)
     if snap.get("host") != socket.gethostname() or snap.get("server") != here:
         raise RuntimeError(
             f"this snapshot is of {snap.get('server')} on {snap.get('host')}, "

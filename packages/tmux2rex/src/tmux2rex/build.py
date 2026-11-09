@@ -107,18 +107,29 @@ class Rex:
         plan: Print the commands instead of running them.
         server: Rex server to target (``rex -S``), else the local one.
         rex: Path of the rex executable.
+        autostart: Let rex start a server when none is running.
     """
 
     def __init__(
-        self, plan: bool = False, server: str | None = None, rex: str = "rex"
+        self,
+        plan: bool = False,
+        server: str | None = None,
+        rex: str = "rex",
+        autostart: bool = True,
     ) -> None:
         self.plan, self.server, self.rex = plan, server, rex
+        self.autostart = autostart
         self.fake = 0
         self.printed: list[str] = []
 
     def argv(self, *args: str) -> list[str]:
         """Full command line for ``rex ARGS``."""
-        return [self.rex, *(["-S", self.server] if self.server else []), *args]
+        return [
+            self.rex,
+            *(["-S", self.server] if self.server else []),
+            *([] if self.autostart else ["--autostart=false"]),
+            *args,
+        ]
 
     def __call__(self, *args: str) -> dict:
         """Run ``rex ARGS``; the JSON result when ``--json`` is passed."""
