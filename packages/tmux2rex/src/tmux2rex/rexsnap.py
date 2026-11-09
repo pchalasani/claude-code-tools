@@ -22,6 +22,7 @@ import socket
 import subprocess
 import time
 from pathlib import Path
+from urllib.parse import unquote
 
 from tmux2rex.build import Rex, exact_command, pending_command, wait_ready
 from tmux2rex.config import Config
@@ -78,12 +79,22 @@ def idle_shell(proc: dict | None) -> bool:
     """True if the block's foreground process is its own top shell.
 
     A shell started from that shell (``bash script.sh`` waiting in
-    ``read``) has the top shell among its ancestors, so it does not count.
+    ``read``) has the top shell among its ancestors, and a shell given a
+    script or ``-c`` has arguments: neither counts.
     """
     fg = (proc or {}).get("foreground") or {}
     if Path(fg.get("name") or fg.get("path") or "").name.lstrip("-") not in SHELLS:
         return False
-    return all(a.get("name") == "login" for a in (proc or {}).get("ancestors") or [])
+    if not all(a.get("name") == "login" for a in (proc or {}).get("ancestors") or []):
+        return False
+    # `exec bash script.sh` is a program too: an interactive shell has only
+    # options after its name.
+    r = subprocess.run(
+        ["ps", "-o", "command=", "-p", str(fg.get("pid") or 0)],
+        capture_output=True, text=True,
+    )
+    argv = r.stdout.split()
+    return bool(argv) and all(w.startswith("-") for w in argv[1:])
 
 
 def settle(
@@ -211,7 +222,7 @@ def save(rex: Rex, cfg: Config, out: Path | None = None) -> tuple[Path, dict]:
         "version": 1,
         "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "host": socket.gethostname(),
-        "server": rex.server or os.environ.get("REX_SERVER") or "local",
+        "server": endpoint(rex),
         "sessions": sessions,
     }
     if out is None:
@@ -223,15 +234,21 @@ def save(rex: Rex, cfg: Config, out: Path | None = None) -> tuple[Path, dict]:
     return out, snap
 
 
-def server_key(target: str | None) -> str:
-    """``target`` with every name for this machine's default server as
-    ``local`` (a Rex pane sets REX_SERVER to it; other shells leave it out)."""
-    if not target or target == "local":
-        return "local"
-    parts = target.rstrip("/").split("/")
-    if target.startswith("unix://") and parts[-2:] == ["rex", "server.sock"]:
-        return "local"
-    return target
+def endpoint(rex: Rex) -> str:
+    """The address the server answers on (``rex server status``), so the
+    default server has one name whether or not REX_SERVER is set.
+
+    Raises:
+        RuntimeError: If the server does not answer.
+    """
+    r = subprocess.run(
+        rex.argv("--autostart=false", "server", "status"),
+        capture_output=True, text=True,
+    )
+    m = re.search(r"^endpoint:\s*(\S+)", r.stdout, re.M)
+    if r.returncode or not m:
+        raise RuntimeError(f"no Rex server answers: {r.stderr.strip()}")
+    return unquote(m.group(1))
 
 
 def latest() -> Path:
@@ -324,12 +341,11 @@ def restore(
             "restore checks for still-running agents on this machine only: "
             "run it on the machine whose Rex server holds the sessions"
         )
-    if snap.get("host") != socket.gethostname() or server_key(
-        snap.get("server")
-    ) != server_key(target):
+    here = endpoint(rex)
+    if snap.get("host") != socket.gethostname() or snap.get("server") != here:
         raise RuntimeError(
             f"this snapshot is of {snap.get('server')} on {snap.get('host')}, "
-            f"not of {target or 'local'} on {socket.gethostname()}"
+            f"not of {here} on {socket.gethostname()}"
         )
     live = {s["session_id"]: s["label"] for s in _json(rex, "ls", "--json")["sessions"]}
     procs = ProcessTable.read()
@@ -370,7 +386,7 @@ def restore(
         for b in todo:
             item = {"pane": b["key"], "command": b["command"]}
             bid = mapping.get(b["block_id"])
-            refs = _session_refs(b)
+            refs = {b["session_id"]} if b.get("session_id") else _session_refs(b)
             proc = found.get(bid) if bid else None
             if not b.get("exact"):
                 why = "its exact command is unknown; run it by hand"
@@ -393,6 +409,10 @@ def restore(
                 now = settle(rex, sid, [bid]).get(bid)
                 if not idle_shell(now) or (now or {}).get("unsettled"):
                     skipped.append({**item, "why": "its pane became busy"})
+                    continue
+                fresh = ProcessTable.read()
+                if pid := still_running(b, fresh, _claude_record_pids(cfg, fresh), cfg):
+                    skipped.append({**item, "why": f"started elsewhere (pid {pid})"})
                     continue
                 # Ctrl-E then Ctrl-U clears anything already typed.
                 rex("send", "-s", sid, "-b", bid, "\x05\x15" + b["command"] + "\r")

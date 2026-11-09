@@ -29,7 +29,6 @@ from tmux2rex.rexsnap import (
     leaves,
     restore,
     save,
-    server_key,
     shell_pid,
     split_plan,
 )
@@ -86,15 +85,23 @@ class TestPlan:
 
 class TestChecks:
     def test_idle_shell(self):
-        assert idle_shell({"foreground": {"name": "zsh"}})
-        assert idle_shell({"foreground": {"name": "-bash"}})
+        login = [{"pid": 1, "name": "login"}]
+        shell = subprocess.Popen(["/bin/sh", "-s"], stdin=subprocess.PIPE)
+        script = subprocess.Popen(["/bin/sh", "-c", "sleep 30"])
+        try:
+            fg = {"name": "sh", "pid": shell.pid}
+            assert idle_shell({"foreground": fg, "ancestors": login})
+            # `bash script.sh` started from the pane's zsh is a program.
+            nested = [{"pid": 2, "name": "zsh"}, *login]
+            assert not idle_shell({"foreground": fg, "ancestors": nested})
+            # So is a top-level shell given a script (`exec sh -c ...`).
+            fg = {"name": "sh", "pid": script.pid}
+            assert not idle_shell({"foreground": fg, "ancestors": login})
+        finally:
+            shell.kill()
+            script.kill()
         assert not idle_shell({"foreground": {"name": "claude"}})
         assert not idle_shell(None)
-        login = [{"pid": 1, "name": "login"}]
-        assert idle_shell({"foreground": {"name": "zsh"}, "ancestors": login})
-        # `bash script.sh` started from the pane's zsh is a program, not idle.
-        nested = [{"pid": 2, "name": "zsh"}, *login]
-        assert not idle_shell({"foreground": {"name": "bash"}, "ancestors": nested})
 
     def test_shell_under_macos_login(self):
         procs = ProcessTable({10: [11]}, {10: "login", 11: "-zsh"}, {11: 10})
@@ -110,17 +117,6 @@ class TestChecks:
         assert not _named("shell")
         assert not _named(None)
         assert _named("second")
-
-    def test_default_server_names_match(self):
-        sock = "unix:///Users/x/Library/Application%20Support/rex/server.sock"
-        assert server_key(None) == server_key("local") == server_key(sock)
-        assert server_key("unix:///tmp/rxs1/rex.sock") != "local"
-
-    def test_restore_refuses_another_machines_snapshot(self, monkeypatch):
-        monkeypatch.delenv("REX_SERVER", raising=False)
-        snap = {"host": "elsewhere", "server": "local", "sessions": []}
-        with pytest.raises(RuntimeError, match="elsewhere"):
-            restore(Rex(), snap, Config())
 
     def test_restore_refuses_a_remote_server(self):
         with pytest.raises(RuntimeError, match="this machine"):
@@ -283,3 +279,13 @@ def test_restore_rebuilds_a_lost_session(sandbox):
     # Restoring again finds the session by name and starts nothing twice.
     again = restore(sb.rex, snap, Config())
     assert not again["started"] and not again["rebuilt"]
+
+
+@e2e
+def test_restore_refuses_another_machines_snapshot(sandbox):
+    path, snap = save(sandbox.rex, Config(), sandbox.dir / "snap.json")
+    with pytest.raises(RuntimeError, match="elsewhere"):
+        restore(sandbox.rex, {**snap, "host": "elsewhere"}, Config())
+    with pytest.raises(RuntimeError, match="other.sock"):
+        restore(sandbox.rex, {**snap, "server": "unix:///tmp/other.sock"}, Config())
+
