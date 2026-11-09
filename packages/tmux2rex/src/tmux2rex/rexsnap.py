@@ -415,6 +415,12 @@ def _restore(
             f"not of {here} on {socket.gethostname()}"
         )
     live = {s["session_id"]: s["label"] for s in _json(rex, "ls", "--json")["sessions"]}
+    # Sessions an earlier restore rebuilt: saved session id -> new ids.
+    record = STATE_DIR / "rebuilt.json"
+    try:
+        moved = json.loads(record.read_text())
+    except (OSError, ValueError):
+        moved = {}
     procs = ProcessTable.read()
     claude_pids = _claude_record_pids(cfg, procs)
     started, skipped, rebuilt, notes = [], [], [], []
@@ -423,9 +429,12 @@ def _restore(
         if only and saved["label"] not in only:
             continue
         todo = [b for b in saved["blocks"] if b.get("command")]
+        again = moved.get(saved["session_id"]) or {}
         if saved["session_id"] in live:
             sid = saved["session_id"]
             mapping = {b["block_id"]: b["block_id"] for b in saved["blocks"]}
+        elif again.get("session") in live:
+            sid, mapping = again["session"], again["blocks"]
         elif saved["label"] in live.values():
             skipped += [
                 {"pane": b["key"], "command": b["command"],
@@ -440,6 +449,8 @@ def _restore(
             mapping = {x: x for w in saved["windows"] for x in leaves(_tiled(w))}
         else:
             sid, mapping, more = rebuild(rex, saved)
+            moved[saved["session_id"]] = {"session": sid, "blocks": mapping}
+            record.write_text(json.dumps(moved, indent=1))
             rebuilt.append(saved["label"])
             notes += [f"{saved['label']}: {n}" for n in more]
             for b in todo:

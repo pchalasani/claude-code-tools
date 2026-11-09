@@ -289,8 +289,12 @@ def test_restore_rebuilds_a_lost_session(sandbox):
     assert plan["rebuilt"] == ["snap"] and len(plan["started"]) == 1
     assert "snap" not in sb.run("ls").stdout
 
-    res = restore(sb.rex, snap, Config())
+    # Queue first: the rebuilt session is remembered, so a plain restore
+    # afterwards finds it and runs the queued command.
+    res = restore(sb.rex, snap, Config(), queue=True)
     assert res["rebuilt"] == ["snap"] and len(res["started"]) == 1
+    res = restore(sb.rex, snap, Config())
+    assert not res["rebuilt"] and len(res["started"]) == 1, res["skipped"]
     view = json.loads(sb.run("session", "inspect", "snap", "--json").stdout)
     (win,) = view["windows"]
     assert win["label"] == "main"
