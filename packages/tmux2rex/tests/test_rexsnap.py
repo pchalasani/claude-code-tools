@@ -263,6 +263,10 @@ def test_restore_rebuilds_a_lost_session(sandbox):
     sb.start("--restore=false")
     assert "snap" not in sb.run("ls").stdout
 
+    plan = restore(sb.rex, snap, Config(), dry_run=True)
+    assert plan["rebuilt"] == ["snap"] and len(plan["started"]) == 1
+    assert "snap" not in sb.run("ls").stdout
+
     res = restore(sb.rex, snap, Config())
     assert res["rebuilt"] == ["snap"] and len(res["started"]) == 1
     view = json.loads(sb.run("session", "inspect", "snap", "--json").stdout)

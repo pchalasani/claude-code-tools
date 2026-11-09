@@ -26,7 +26,7 @@ from urllib.parse import unquote
 
 from tmux2rex.build import Rex, exact_command, pending_command, wait_ready
 from tmux2rex.config import Config
-from tmux2rex.procs import ProcessTable
+from tmux2rex.procs import ProcessTable, strip_ansi, tail
 from tmux2rex.scan import SHELLS, add_resume, describe
 from tmux2rex.start import _claude_record_pids, _session_refs, still_running
 
@@ -202,6 +202,11 @@ def save(rex: Rex, cfg: Config, out: Path | None = None) -> tuple[Path, dict]:
                     root = shell_pid(proc, procs) if proc else None
                     if e["terminal"] and root:
                         e.update(describe(root, procs, cfg))
+                        if e["agent"] == "codex" and not e["session_id"]:
+                            # The status line names the TUI's folder, which
+                            # tells apart threads of a shared Codex server.
+                            text = rex.capture(s["session_id"], b["block_id"])
+                            e["tail_plain"] = tail(strip_ansi(text or ""), 40)
                     else:
                         e.update(agent=None, processes=[], resume=None)
                     blocks.append(e)
@@ -216,6 +221,7 @@ def save(rex: Rex, cfg: Config, out: Path | None = None) -> tuple[Path, dict]:
         )
     add_resume([e for e in entries if e.get("agent")], procs, cfg)
     for e in entries:
+        e.pop("tail_plain", None)  # screen text can hold secrets
         e["command"] = pending_command(e) if e.get("terminal") else None
         e["exact"] = bool(e["command"]) and exact_command(e)
     snap = {
@@ -380,7 +386,7 @@ def restore(
                     wait_ready(rex, sid, mapping[b["block_id"]], None)
         bids = [x for b in todo if b.get("exact") and (x := mapping.get(b["block_id"]))]
         if sid is None:
-            found: dict[str, dict | None] = {x: {"foreground": {"name": "sh"}} for x in bids}
+            found: dict[str, dict | None] = {x: {"planned": True} for x in bids}
         else:
             found = settle(rex, sid, bids)
         for b in todo:
@@ -394,7 +400,9 @@ def restore(
                 why = "its pane is gone"
             elif refs & launched:
                 why = "the same session was just resumed in another pane"
-            elif not idle_shell(proc) or proc.get("unsettled"):
+            elif not proc.get("planned") and (
+                not idle_shell(proc) or proc.get("unsettled")
+            ):
                 name = (proc.get("foreground") or {}).get("name") or "?"
                 why = f"its pane is busy ({name})"
             elif pid := still_running(b, procs, claude_pids, cfg):
