@@ -32,6 +32,7 @@ from tmux2rex.start import _claude_record_pids, _session_refs, still_running
 STATE_DIR = Path.home() / ".local" / "state" / "rexsnap"
 KEEP = 50  # snapshots kept; older ones are deleted by save
 SETTLE_S = 10.0  # how long restore waits for busy-looking shells
+IDLE_CHECKS = 3  # checks in a row a shell must look idle
 TERMINAL = "com.superlogical.terminal"
 # Labels Rex makes up for unnamed windows and blocks: not worth copying.
 DEFAULT_LABEL = re.compile(r"^((Window|Block) [0-9a-f]{8}|shell)$")
@@ -74,9 +75,15 @@ def shell_pid(proc: dict, procs: ProcessTable) -> int | None:
 
 
 def idle_shell(proc: dict | None) -> bool:
-    """True if the block's foreground process is its interactive shell."""
+    """True if the block's foreground process is its own top shell.
+
+    A shell started from that shell (``bash script.sh`` waiting in
+    ``read``) has the top shell among its ancestors, so it does not count.
+    """
     fg = (proc or {}).get("foreground") or {}
-    return Path(fg.get("name") or fg.get("path") or "").name.lstrip("-") in SHELLS
+    if Path(fg.get("name") or fg.get("path") or "").name.lstrip("-") not in SHELLS:
+        return False
+    return all(a.get("name") == "login" for a in (proc or {}).get("ancestors") or [])
 
 
 def settle(
@@ -85,18 +92,24 @@ def settle(
     """Each block's process info, once its shell is idle or time runs out.
 
     Right after a server starts, restored shells are still running their
-    startup files, so a block can look busy for a few seconds.
+    startup files, so a block can look busy, then idle between two startup
+    commands, then busy again. A shell counts as idle once it has looked
+    idle for ``IDLE_CHECKS`` checks in a row.
     """
     found: dict[str, dict | None] = {}
+    calm = dict.fromkeys(blocks, 0)
     waiting, end = list(blocks), time.time() + timeout
     while waiting:
         for b in waiting:
             found[b] = block_process(rex, sess, b)
-        waiting = [b for b in waiting if found[b] and not idle_shell(found[b])]
+            calm[b] = calm[b] + 1 if idle_shell(found[b]) else 0
+        waiting = [b for b in waiting if found[b] and calm[b] < IDLE_CHECKS]
         if not waiting or time.time() > end:
             break
-        time.sleep(0.5)
-    return found
+        time.sleep(0.4)
+    # A shell that never stayed idle long enough counts as busy.
+    return {b: (p if calm[b] >= IDLE_CHECKS or not p else {**p, "unsettled": True})
+            for b, p in found.items()}
 
 
 def leaves(node: dict) -> list[str]:
@@ -210,6 +223,17 @@ def save(rex: Rex, cfg: Config, out: Path | None = None) -> tuple[Path, dict]:
     return out, snap
 
 
+def server_key(target: str | None) -> str:
+    """``target`` with every name for this machine's default server as
+    ``local`` (a Rex pane sets REX_SERVER to it; other shells leave it out)."""
+    if not target or target == "local":
+        return "local"
+    parts = target.rstrip("/").split("/")
+    if target.startswith("unix://") and parts[-2:] == ["rex", "server.sock"]:
+        return "local"
+    return target
+
+
 def latest() -> Path:
     """The newest snapshot in ``STATE_DIR``.
 
@@ -300,6 +324,13 @@ def restore(
             "restore checks for still-running agents on this machine only: "
             "run it on the machine whose Rex server holds the sessions"
         )
+    if snap.get("host") != socket.gethostname() or server_key(
+        snap.get("server")
+    ) != server_key(target):
+        raise RuntimeError(
+            f"this snapshot is of {snap.get('server')} on {snap.get('host')}, "
+            f"not of {target or 'local'} on {socket.gethostname()}"
+        )
     live = {s["session_id"]: s["label"] for s in _json(rex, "ls", "--json")["sessions"]}
     procs = ProcessTable.read()
     claude_pids = _claude_record_pids(cfg, procs)
@@ -320,12 +351,10 @@ def restore(
             ]
             continue
         elif dry_run:
+            # As if rebuilt: tiled panes come back as idle shells.
             rebuilt.append(saved["label"])
-            started += [
-                {"pane": b["key"], "command": b["command"], "block": None}
-                for b in todo if b.get("exact")
-            ]
-            continue
+            sid = None
+            mapping = {x: x for w in saved["windows"] for x in leaves(_tiled(w))}
         else:
             sid, mapping, more = rebuild(rex, saved)
             rebuilt.append(saved["label"])
@@ -333,8 +362,11 @@ def restore(
             for b in todo:
                 if b["block_id"] in mapping:
                     wait_ready(rex, sid, mapping[b["block_id"]], None)
-        bids = [mapping.get(b["block_id"]) for b in todo if b.get("exact")]
-        found = settle(rex, sid, [x for x in bids if x])
+        bids = [x for b in todo if b.get("exact") and (x := mapping.get(b["block_id"]))]
+        if sid is None:
+            found: dict[str, dict | None] = {x: {"foreground": {"name": "sh"}} for x in bids}
+        else:
+            found = settle(rex, sid, bids)
         for b in todo:
             item = {"pane": b["key"], "command": b["command"]}
             bid = mapping.get(b["block_id"])
@@ -346,7 +378,7 @@ def restore(
                 why = "its pane is gone"
             elif refs & launched:
                 why = "the same session was just resumed in another pane"
-            elif not idle_shell(proc):
+            elif not idle_shell(proc) or proc.get("unsettled"):
                 name = (proc.get("foreground") or {}).get("name") or "?"
                 why = f"its pane is busy ({name})"
             elif pid := still_running(b, procs, claude_pids, cfg):
@@ -357,6 +389,11 @@ def restore(
                 skipped.append({**item, "why": why})
                 continue
             if not dry_run:
+                # Look again: the pane may have started something meanwhile.
+                now = settle(rex, sid, [bid]).get(bid)
+                if not idle_shell(now) or (now or {}).get("unsettled"):
+                    skipped.append({**item, "why": "its pane became busy"})
+                    continue
                 # Ctrl-E then Ctrl-U clears anything already typed.
                 rex("send", "-s", sid, "-b", bid, "\x05\x15" + b["command"] + "\r")
             started.append({**item, "block": bid})
