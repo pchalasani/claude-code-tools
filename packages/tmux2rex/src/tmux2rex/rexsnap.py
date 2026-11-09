@@ -226,6 +226,8 @@ def save(rex: Rex, cfg: Config, out: Path | None = None) -> tuple[Path, dict]:
         e.pop("tail_plain", None)  # screen text can hold secrets
         e["command"] = pending_command(e) if e.get("terminal") else None
         e["exact"] = bool(e["command"]) and exact_command(e)
+    if server_info(rex)[1] != inst:
+        raise RuntimeError("the Rex server restarted during the save; nothing saved")
     snap = {
         "version": 1,
         "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
@@ -300,7 +302,8 @@ def latest(rex: Rex) -> Path:
             mine.append((path, snap.get("instance")))
     if not mine:
         raise RuntimeError(f"no snapshots of {where} in {STATE_DIR}: run rexsnap save")
-    before = [path for path, i in mine if i != inst]
+    # A snapshot without an instance id (older rexsnap) cannot be placed.
+    before = [path for path, i in mine if i and i != inst]
     return before[-1] if before else mine[-1][0]
 
 
