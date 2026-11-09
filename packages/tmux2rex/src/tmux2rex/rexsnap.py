@@ -15,6 +15,7 @@ runs somewhere on this machine.
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
@@ -347,6 +348,25 @@ def restore(
             "restore checks for still-running agents on this machine only: "
             "run it on the machine whose Rex server holds the sessions"
         )
+    # Two restores at once could both find a pane idle and both type into it.
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    lock = (STATE_DIR / ".restore.lock").open("w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock.close()
+        raise RuntimeError("another rexsnap restore is running") from None
+    try:
+        return _restore(rex, snap, cfg, only or [], dry_run, target)
+    finally:
+        lock.close()
+
+
+def _restore(
+    rex: Rex, snap: dict, cfg: Config, only: list[str], dry_run: bool,
+    target: str | None,
+) -> dict:
+    """``restore`` itself, run under its lock."""
     here = endpoint(rex)
     if snap.get("host") != socket.gethostname() or snap.get("server") != here:
         raise RuntimeError(

@@ -205,6 +205,9 @@ def sandbox(monkeypatch):
     monkeypatch.delenv("REX_SESSION", raising=False)
     monkeypatch.delenv("REX_BLOCK", raising=False)
     sb = Sandbox()
+    from tmux2rex import rexsnap
+
+    monkeypatch.setattr(rexsnap, "STATE_DIR", sb.dir / "snaps")
     monkeypatch.setenv("REX_SERVER", sb.server)
     sb.start()
     yield sb
@@ -292,4 +295,19 @@ def test_restore_refuses_another_machines_snapshot(sandbox):
         restore(sandbox.rex, {**snap, "host": "elsewhere"}, Config())
     with pytest.raises(RuntimeError, match="other.sock"):
         restore(sandbox.rex, {**snap, "server": "unix:///tmp/other.sock"}, Config())
+
+
+@e2e
+def test_only_one_restore_at_a_time(sandbox, monkeypatch, tmp_path):
+    import fcntl
+
+    from tmux2rex import rexsnap
+
+    monkeypatch.setattr(rexsnap, "STATE_DIR", tmp_path)
+    path, snap = save(sandbox.rex, Config(), sandbox.dir / "snap.json")
+    with (tmp_path / ".restore.lock").open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        with pytest.raises(RuntimeError, match="another rexsnap restore"):
+            restore(sandbox.rex, snap, Config())
+    assert restore(sandbox.rex, snap, Config())["ran"]
 
