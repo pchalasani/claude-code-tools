@@ -6,7 +6,9 @@ description: Move tmux sessions into Rex (the Superlogical terminal multiplexer)
   waiting, unsubmitted, at its prompt. Use when the user wants to migrate,
   move, port or copy tmux sessions to Rex, rebuild a tmux layout in Rex, or
   resume tmux agents in Rex panes; also for building on another machine's
-  Rex and for starting the queued commands afterwards.
+  Rex and for starting the queued commands afterwards. Also covers rexsnap:
+  saving which agent runs in each Rex pane and resuming them after a Rex
+  server restart or crash.
 ---
 
 # tmux2rex: tmux sessions into Rex, passively
@@ -159,3 +161,14 @@ Scan where tmux runs, build where Rex should host the sessions:
 - Never run a queued agent command while its tmux copy is open.
 - Resume agents at quiet points: resuming restores the conversation, not
   in-flight subagents or background jobs.
+
+## rexsnap: resume agents after a Rex server restart or crash
+
+Rex restores tabs, splits and folders after a server restart, but each pane
+comes back as a fresh shell. Before a planned restart run `rexsnap save`
+(read-only). Afterwards run `rexsnap restore --dry-run`, show the user what
+would resume where, then `rexsnap restore`. It types each resume command only
+into an idle shell, skips sessions that still run, and rebuilds a session
+from the saved layout if the server lost it. Never restart a Rex server
+yourself: a restart ends every program in it, so that is the user's call.
+

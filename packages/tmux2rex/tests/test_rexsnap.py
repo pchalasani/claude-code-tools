@@ -1,0 +1,268 @@
+"""rexsnap: layout planning, safety checks, and a real save/crash/restore.
+
+The end-to-end tests run a throwaway Rex server on its own socket and state
+dir, so nothing the user runs is touched. They need a rex build that saves
+sessions (``rex server run --restore``); set REXSNAP_TEST_REX to its path if
+the rex on PATH is older.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+import pytest
+
+from tmux2rex.build import Rex
+from tmux2rex.config import Config
+from tmux2rex.procs import ProcessTable
+from tmux2rex.rexsnap import (
+    _named,
+    idle_shell,
+    leaves,
+    restore,
+    save,
+    shell_pid,
+    split_plan,
+)
+
+
+def _leaf(b: str) -> dict:
+    return {"block_id": b}
+
+
+def _split(direction: str, ratio: float, before: dict, after: dict) -> dict:
+    return {
+        "split": {
+            "direction": direction,
+            "ratio": ratio,
+            "before": before,
+            "after": after,
+        }
+    }
+
+
+class TestPlan:
+    def test_single_pane_needs_no_splits(self):
+        assert split_plan(_leaf("a")) == []
+
+    def test_side_by_side(self):
+        tree = _split("horizontal", 0.7, _leaf("a"), _leaf("b"))
+        assert split_plan(tree) == [("a", "b", "right", 30)]
+
+    def test_nested_splits_split_inside_their_cell(self):
+        # a | (b over c)
+        tree = _split(
+            "horizontal",
+            0.5,
+            _leaf("a"),
+            _split("vertical", 0.25, _leaf("b"), _leaf("c")),
+        )
+        assert leaves(tree) == ["a", "b", "c"]
+        assert split_plan(tree) == [("a", "b", "right", 50), ("b", "c", "below", 75)]
+
+    def test_left_subtree_is_split_after_the_top_split(self):
+        # (a over b) | c: c is split off a first, then b off a.
+        tree = _split(
+            "horizontal",
+            0.6,
+            _split("vertical", 0.5, _leaf("a"), _leaf("b")),
+            _leaf("c"),
+        )
+        assert split_plan(tree) == [("a", "c", "right", 40), ("a", "b", "below", 50)]
+
+    def test_percent_stays_in_range(self):
+        tree = _split("horizontal", 0.999, _leaf("a"), _leaf("b"))
+        assert split_plan(tree) == [("a", "b", "right", 1)]
+
+
+class TestChecks:
+    def test_idle_shell(self):
+        assert idle_shell({"foreground": {"name": "zsh"}})
+        assert idle_shell({"foreground": {"name": "-bash"}})
+        assert not idle_shell({"foreground": {"name": "claude"}})
+        assert not idle_shell(None)
+
+    def test_shell_under_macos_login(self):
+        procs = ProcessTable({10: [11]}, {10: "login", 11: "-zsh"}, {11: 10})
+        proc = {"child": {"pid": 10, "name": "login"}}
+        assert shell_pid(proc, procs) == 11
+
+    def test_shell_without_login(self):
+        procs = ProcessTable({}, {20: "-zsh"}, {})
+        assert shell_pid({"child": {"pid": 20, "name": "zsh"}}, procs) == 20
+
+    def test_made_up_labels_are_not_copied(self):
+        assert not _named("Window 43fc8181")
+        assert not _named("shell")
+        assert not _named(None)
+        assert _named("second")
+
+    def test_restore_refuses_a_remote_server(self):
+        with pytest.raises(RuntimeError, match="this machine"):
+            restore(Rex(server="https://far.example"), {"sessions": []}, Config())
+
+
+def _rex_bin() -> str | None:
+    """A rex executable whose server saves and restores sessions."""
+    for cand in (os.environ.get("REXSNAP_TEST_REX"), shutil.which("rex")):
+        if not cand:
+            continue
+        r = subprocess.run(
+            [cand, "server", "run", "--help"], capture_output=True, text=True
+        )
+        if "--restore" in r.stdout:
+            return cand
+    return None
+
+
+REX = _rex_bin() or ""
+e2e = pytest.mark.skipif(not REX, reason="needs a rex that restores sessions")
+
+
+def _wait(pred, timeout: float = 15.0) -> bool:
+    end = time.time() + timeout
+    while time.time() < end:
+        if pred():
+            return True
+        time.sleep(0.3)
+    return False
+
+
+class Sandbox:
+    """A throwaway Rex server on a short /tmp path (socket paths are limited
+    to about 104 bytes)."""
+
+    def __init__(self) -> None:
+        self.dir = Path(tempfile.mkdtemp(prefix="rxs", dir="/tmp")).resolve()
+        self.server = f"unix://{self.dir}/rex.sock"
+        self.state = str(self.dir / "state")
+        self.rex = Rex(server=self.server, rex=REX)
+
+    def run(self, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [REX, "-S", self.server, "--autostart=false", *args],
+            capture_output=True,
+            text=True,
+            check=check,
+        )
+
+    def start(self, *extra: str) -> None:
+        subprocess.run(
+            [REX, "-S", self.server, "server", "start", "--state-dir", self.state,
+             *extra],
+            check=True,
+            capture_output=True,
+        )
+        assert _wait(lambda: self.run("ls", check=False).returncode == 0)
+
+    def crash(self) -> None:
+        out = self.run("server", "status").stdout
+        m = re.search(r"pid: (\d+)", out)
+        assert m, out
+        pid = int(m.group(1))
+        os.kill(pid, signal.SIGKILL)
+        assert _wait(lambda: self.run("ls", check=False).returncode != 0)
+
+    def foreground(self, sess: str, block: str) -> str:
+        r = self.run("block", "call", "-s", sess, "-b", block, "process", check=False)
+        if r.returncode:
+            return ""
+        return (json.loads(r.stdout).get("foreground") or {}).get("name", "")
+
+    def close(self) -> None:
+        subprocess.run(
+            [REX, "-S", self.server, "server", "stop", "--discard", "--state-dir",
+             self.state],
+            capture_output=True,
+        )
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+
+@pytest.fixture
+def sandbox(monkeypatch):
+    monkeypatch.setenv("SHELL", "/bin/sh")
+    monkeypatch.delenv("REX_SESSION", raising=False)
+    monkeypatch.delenv("REX_BLOCK", raising=False)
+    sb = Sandbox()
+    monkeypatch.setenv("REX_SERVER", sb.server)
+    sb.start()
+    yield sb
+    sb.close()
+
+
+def _setup(sb: Sandbox) -> tuple[str, str, str]:
+    """Session ``snap`` with a running program beside an idle shell."""
+    work = sb.dir / "work dir"
+    work.mkdir()
+    res = json.loads(
+        sb.run("new", "snap", "-c", str(work), "--window", "main", "--json").stdout
+    )
+    a = res["initial_windows"][0]["block_ids"][0]
+    b = json.loads(
+        sb.run(
+            "split", "-s", "snap", "-b", a, "-c", str(work), "--ratio", "30",
+            "--focus=false", "--json",
+        ).stdout
+    )["block_ids"][0]
+    marker = f"sleep {int(time.time()) % 1000 + 5001}"  # unique command line
+    assert _wait(lambda: sb.foreground("snap", a) in ("sh", "zsh", "bash"))
+    sb.run("send", "-s", "snap", "-b", a, marker + "\r")
+    assert _wait(lambda: sb.foreground("snap", a) == "sleep")
+    return a, b, marker
+
+
+@e2e
+def test_save_crash_restore(sandbox):
+    sb = sandbox
+    a, b, marker = _setup(sb)
+    path, snap = save(sb.rex, Config(), sb.dir / "snap.json")
+    blocks = {x["block_id"]: x for x in snap["sessions"][0]["blocks"]}
+    assert blocks[a]["exact"] and blocks[a]["command"].endswith(marker)
+    assert not blocks[b]["command"]
+
+    # Nothing was lost yet: restore must leave the running program alone.
+    res = restore(sb.rex, snap, Config())
+    assert not res["started"] and "busy" in res["skipped"][0]["why"]
+
+    sb.crash()
+    sb.start()
+    res = restore(sb.rex, json.loads(path.read_text()), Config())
+    assert [x["block"] for x in res["started"]] == [a], res["skipped"]
+    assert _wait(lambda: sb.foreground("snap", a) == "sleep")
+    assert sb.foreground("snap", b) in ("sh", "zsh", "bash")
+
+
+@e2e
+def test_restore_rebuilds_a_lost_session(sandbox):
+    sb = sandbox
+    a, b, marker = _setup(sb)
+    sb.run("block", "rename", "-s", "snap", b, "notes")
+    path, snap = save(sb.rex, Config(), sb.dir / "snap.json")
+    sb.crash()
+    sb.start("--restore=false")
+    assert "snap" not in sb.run("ls").stdout
+
+    res = restore(sb.rex, snap, Config())
+    assert res["rebuilt"] == ["snap"] and len(res["started"]) == 1
+    view = json.loads(sb.run("session", "inspect", "snap", "--json").stdout)
+    (win,) = view["windows"]
+    assert win["label"] == "main"
+    tiled = [layer for layer in win["layers"] if layer["kind"] == "tiled"][0]
+    split = tiled["layout"]["split"]
+    assert split["direction"] == "horizontal" and round(split["ratio"], 2) == 0.7
+    labels = {x["block_id"]: x["label"] for x in tiled["blocks"]}
+    new_a, new_b = split["before"]["block_id"], split["after"]["block_id"]
+    assert labels[new_b] == "notes"
+    assert _wait(lambda: sb.foreground("snap", new_a) == "sleep")
+
+    # Restoring again finds the session by name and starts nothing twice.
+    again = restore(sb.rex, snap, Config())
+    assert not again["started"] and not again["rebuilt"]

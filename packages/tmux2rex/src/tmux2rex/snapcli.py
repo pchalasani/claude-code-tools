@@ -1,0 +1,115 @@
+"""Command line: ``rexsnap save | restore | list``."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from tmux2rex import __version__
+from tmux2rex.build import Rex
+from tmux2rex.config import load
+from tmux2rex.rexsnap import STATE_DIR, latest, restore, save
+
+EPILOG = """\
+typical use:
+  rexsnap save                 # before restarting the Rex server (read-only)
+  rexsnap restore --dry-run    # after it: what would be resumed where
+  rexsnap restore              # resume each agent in its own pane
+
+Snapshots live in ~/.local/state/rexsnap/ (newest is used by default).
+Settings (agent accounts): ~/.config/tmux2rex/config.toml.
+"""
+
+
+def _summary(snap: dict) -> list[str]:
+    lines = []
+    for s in snap["sessions"]:
+        cmds = [b for b in s["blocks"] if b.get("command")]
+        lines.append(
+            f"  {s['label']}: {len(s['blocks'])} panes, "
+            f"{sum(1 for b in cmds if b.get('exact'))} to resume"
+            + (
+                f", {sum(1 for b in cmds if not b.get('exact'))} by hand"
+                if any(not b.get("exact") for b in cmds)
+                else ""
+            )
+        )
+    return lines
+
+
+def cmd_save(a: argparse.Namespace, rex: Rex) -> int:
+    path, snap = save(rex, load(a.config), Path(a.out) if a.out else None)
+    if a.json:
+        print(json.dumps({"ran": True, "ok": True, "snapshot": str(path)}, indent=1))
+    else:
+        print(f"saved {path}")
+        print("\n".join(_summary(snap)))
+    return 0
+
+
+def cmd_restore(a: argparse.Namespace, rex: Rex) -> int:
+    path = Path(a.snapshot) if a.snapshot else latest()
+    snap = json.loads(path.read_text())
+    only = [s for s in (a.sessions or "").split(",") if s]
+    res = restore(rex, snap, load(a.config), only, a.dry_run)
+    res["snapshot"] = str(path)
+    if a.json:
+        print(json.dumps(res, indent=1))
+        return 0
+    verb = "would resume" if a.dry_run else "resumed"
+    print(f"snapshot {path} ({snap['created']})")
+    for s in res["rebuilt"]:
+        print(f"  {'would rebuild' if a.dry_run else 'rebuilt'} session {s}")
+    for x in res["started"]:
+        print(f"  {verb} {x['pane']}: {x['command']}")
+    for x in res["skipped"]:
+        print(f"  SKIPPED {x['pane']}: {x['why']}\n      {x['command']}")
+    for n in res["notes"]:
+        print(f"  note: {n}")
+    return 0
+
+
+def cmd_list(a: argparse.Namespace, rex: Rex) -> int:
+    for p in sorted(STATE_DIR.glob("snap-*.json"))[-a.n :]:
+        snap = json.loads(p.read_text())
+        print(f"{p}  ({len(snap['sessions'])} sessions)")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(
+        prog="rexsnap",
+        description="Save which agent runs in each Rex pane, and resume them "
+        "after a Rex server restart or crash.",
+        epilog=EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    ap.add_argument("--version", action="version", version=__version__)
+    ap.add_argument("--server", help="Rex server (rex -S); default: the local one")
+    ap.add_argument("--rex", default="rex", help="rex executable")
+    ap.add_argument("--config", help="tmux2rex config file")
+    ap.add_argument("--json", action="store_true", help="JSON output")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("save", help="record layouts and agents (read-only)")
+    p.add_argument("--out", help="snapshot file (default: a new one in the state dir)")
+    p = sub.add_parser("restore", help="resume saved agents in their panes")
+    p.add_argument("snapshot", nargs="?", help="snapshot file (default: newest)")
+    p.add_argument("--sessions", help="only these session labels (comma-separated)")
+    p.add_argument("--dry-run", action="store_true", help="change nothing")
+    p = sub.add_parser("list", help="list snapshots")
+    p.add_argument("-n", type=int, default=10, help="how many (default 10)")
+    a = ap.parse_args(argv)
+    rex = Rex(server=a.server, rex=a.rex)
+    try:
+        return {"save": cmd_save, "restore": cmd_restore, "list": cmd_list}[a.cmd](
+            a, rex
+        )
+    except RuntimeError as e:
+        print(f"rexsnap: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -33,6 +33,10 @@ tmux2rex start ARCHIVE work          # later: run them (skips what still runs)
 
 The archive holds scrollback, which can contain secrets. Keep it local.
 
+`rexsnap`, installed alongside, resumes your agents in their panes after a
+Rex server restart or crash: `rexsnap save` before (or regularly), then
+`rexsnap restore`.
+
 To have a coding agent do it for you, install the `tmux2rex` skill
 (`npx skills add pchalasani/claude-code-tools -s tmux2rex`, or the
 `tmux2rex` plugin from this repo's marketplace) and ask it to move your

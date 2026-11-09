@@ -115,6 +115,91 @@ def _agent(
     return kind, pid, nested
 
 
+def describe(root: int, procs: ProcessTable, cfg: Config) -> dict:
+    """What runs in a terminal whose shell (or program) is ``root``.
+
+    Returns:
+        The entry fields that name the foreground job, the agent and the
+        agent session (``error`` set when the session cannot be found).
+    """
+    pids = [root] + procs.descendants(root)  # `exec claude` replaces the shell
+    p = {"pane_pid": str(root)}
+    kind, apid, nested = _agent(p, procs, pids)
+    fg_pids = _foreground(p, procs, pids)
+    fg = [procs.cmd[x] for x in fg_pids]
+    e = {
+        "agent": kind,
+        "agent_pid": apid,
+        "processes": fg[:6],
+        # The first program's real argv (ps loses quoting); None if unreadable.
+        # A pipeline (several jobs started by the shell), or a process
+        # whose input or output is redirected, cannot be rebuilt from
+        # its argv: shown, never run.
+        "program_argv": (
+            exact_argv(fg_pids[0])
+            if fg_pids
+            and not kind
+            and sum(procs.parent.get(x) == root for x in fg_pids) <= 1
+            and on_terminal(fg_pids[0]) is True
+            else None
+        ),
+        "agent_cmdline": procs.cmd.get(apid) if apid else None,
+        # The launch command's real argv, for its permission flags.
+        "agent_argv": (exact_argv(fg_pids[0]) if fg_pids and kind else None),
+        "nested_agents": nested,
+        "session_id": None,
+        "name": None,
+        "resume": None,
+        "agent_home": None,
+        "agent_cwd": None,
+    }
+    if kind == "claude" and apid:
+        rec = agents.claude_session(apid, cfg)
+        if rec is None:
+            e["error"] = "no live-session record for this claude process"
+        elif rec.get("kind") not in (None, "interactive"):
+            e["error"] = f"claude record kind={rec.get('kind')}"
+        else:
+            e.update(
+                session_id=rec.get("sessionId"),
+                name=rec.get("name"),
+                agent_home=rec["_home"],
+                agent_cwd=rec.get("cwd"),
+            )
+    elif kind == "codex" and apid:
+        rec = agents.codex_session(apid)
+        if "error" in rec:
+            e["error"] = rec["error"]
+        else:
+            e.update(
+                session_id=rec["session_id"],
+                agent_home=rec["home"],
+                rollout=rec["rollout"],
+                name=rec["name"],
+                agent_cwd=rec["cwd"],
+                match="tui holds rollout",
+            )
+    return e
+
+
+def add_resume(entries: list[dict], procs: ProcessTable, cfg: Config) -> None:
+    """Find Codex sessions held by background servers, then set each agent
+    entry's ``resume`` command (entries need ``pane_current_path``)."""
+    agents.assign_daemon_threads(entries, procs)
+    for e in entries:
+        if e["agent"] and e["session_id"] and not e["resume"]:
+            e["resume"] = agents.resume_cmd(
+                e["agent"],
+                e["agent_cwd"] or e["pane_current_path"],
+                e["session_id"],
+                e["agent_home"],
+                # Without the exact argv the flags cannot be told from a
+                # prompt's words, so none are kept (the cautious direction).
+                e.get("agent_argv") or [],
+                cfg,
+            )
+
+
 def scan(out_dir: Path, cfg: Config, sessions: set[str] | None = None) -> list[dict]:
     """Inventory tmux panes into ``out_dir``.
 
@@ -139,11 +224,6 @@ def scan(out_dir: Path, cfg: Config, sessions: set[str] | None = None) -> list[d
     procs = ProcessTable.read()
     entries = []
     for p in panes:
-        root = int(p["pane_pid"])
-        pids = [root] + procs.descendants(root)  # `exec claude` replaces the shell
-        kind, apid, nested = _agent(p, procs, pids)
-        fg_pids = _foreground(p, procs, pids)
-        fg = [procs.cmd[x] for x in fg_pids]
         # The pane id keeps keys unique even when sanitized names collide.
         key = f"{p['session_name']}__w{p['window_index']}__p{p['pane_index']}"
         key = re.sub(r"[^A-Za-z0-9_.-]", "_", key) + "__" + p["pane_id"].lstrip("%")
@@ -152,58 +232,10 @@ def scan(out_dir: Path, cfg: Config, sessions: set[str] | None = None) -> list[d
         e = {
             **p,
             "key": key,
-            "agent": kind,
-            "agent_pid": apid,
-            "processes": fg[:6],
-            # The first program's real argv (ps loses quoting); None if unreadable.
-            # A pipeline (several jobs started by the shell), or a process
-            # whose input or output is redirected, cannot be rebuilt from
-            # its argv: shown, never run.
-            "program_argv": (
-                exact_argv(fg_pids[0])
-                if fg_pids
-                and not kind
-                and sum(procs.parent.get(x) == root for x in fg_pids) <= 1
-                and on_terminal(fg_pids[0]) is True
-                else None
-            ),
-            "agent_cmdline": procs.cmd.get(apid) if apid else None,
-            # The launch command's real argv, for its permission flags.
-            "agent_argv": (exact_argv(fg_pids[0]) if fg_pids and kind else None),
-            "nested_agents": nested,
-            "session_id": None,
-            "name": None,
-            "resume": None,
-            "agent_home": None,
-            "agent_cwd": None,
+            **describe(int(p["pane_pid"]), procs, cfg),
             "scrollback_lines": len(plain.splitlines()),
         }
-        if kind == "claude" and apid:
-            rec = agents.claude_session(apid, cfg)
-            if rec is None:
-                e["error"] = "no live-session record for this claude process"
-            elif rec.get("kind") not in (None, "interactive"):
-                e["error"] = f"claude record kind={rec.get('kind')}"
-            else:
-                e.update(
-                    session_id=rec.get("sessionId"),
-                    name=rec.get("name"),
-                    agent_home=rec["_home"],
-                    agent_cwd=rec.get("cwd"),
-                )
-        elif kind == "codex" and apid:
-            rec = agents.codex_session(apid)
-            if "error" in rec:
-                e["error"] = rec["error"]
-            else:
-                e.update(
-                    session_id=rec["session_id"],
-                    agent_home=rec["home"],
-                    rollout=rec["rollout"],
-                    name=rec["name"],
-                    agent_cwd=rec["cwd"],
-                    match="tui holds rollout",
-                )
+        kind, fg = e["agent"], e["processes"]
         idle = not kind and not fg
         e["prompt_only"] = idle and prompt_only(plain)
         replay = [] if e["prompt_only"] else tail(colored, cfg.tail_lines)
@@ -217,19 +249,7 @@ def scan(out_dir: Path, cfg: Config, sessions: set[str] | None = None) -> list[d
             if hint:
                 e.update(resume=hint, from_scrollback=True)
         entries.append(e)
-    agents.assign_daemon_threads(entries, procs)
-    for e in entries:
-        if e["agent"] and e["session_id"] and not e["resume"]:
-            e["resume"] = agents.resume_cmd(
-                e["agent"],
-                e["agent_cwd"] or e["pane_current_path"],
-                e["session_id"],
-                e["agent_home"],
-                # Without the exact argv the flags cannot be told from a
-                # prompt's words, so none are kept (the cautious direction).
-                e.get("agent_argv") or [],
-                cfg,
-            )
+    add_resume(entries, procs, cfg)
     (out_dir / "inventory.json").write_text(
         json.dumps(
             {

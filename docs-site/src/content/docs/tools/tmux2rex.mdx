@@ -122,6 +122,28 @@ there. The panes' folders and the agents' session files must exist on that
 machine. `start` checks for running copies on its own machine only, so it
 refuses a remote `--server`.
 
+## After a Rex server restart or crash: rexsnap
+
+The package also installs `rexsnap`. Rex brings its sessions back after a
+server restart or crash (tabs, splits, names, folders), but every terminal
+comes back as a fresh shell, so running agents are gone. `rexsnap` records
+which agent runs in each pane and resumes it in the same pane:
+
+```bash
+rexsnap save                 # read-only; ~/.local/state/rexsnap/snap-<time>.json
+rexsnap restore --dry-run    # after the restart: what would resume where
+rexsnap restore              # resume each Claude Code / Codex session
+```
+
+`restore` types a command only into a pane whose shell is idle, never twice
+for one agent session, and never while that session still runs on this
+machine, so running it when nothing was lost does nothing. Programs are
+rerun only when their exact arguments are known. When a saved session is
+gone altogether (a Rex server too old to restore sessions, or one started
+with `--restore=false`), `restore` first rebuilds it from the saved layout.
+Floating panes are reported, not rebuilt. Run `rexsnap` on the machine whose
+Rex server holds the sessions.
+
 ## Safety
 
 - tmux is never written to: no keys sent, nothing renamed or killed.

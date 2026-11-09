@@ -1,0 +1,371 @@
+"""``rexsnap``: save which agent runs in each Rex pane, and bring them back.
+
+Rex restores its sessions after a server restart or crash (windows, splits,
+names, folders and block ids), but each terminal comes back as a fresh
+shell. ``rexsnap save`` records, for every block, the Claude Code or Codex
+session (or the exact program) running there, plus the session layouts.
+``rexsnap restore`` resumes each one in the same block. When a saved session
+is gone (a server too old to restore sessions, or one started with
+``--restore=false``), restore first rebuilds it from the saved layout.
+
+Save only reads. Restore types a command only into a block whose shell is
+idle, never twice for one agent session, and never while that session still
+runs somewhere on this machine.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import socket
+import subprocess
+import time
+from pathlib import Path
+
+from tmux2rex.build import Rex, exact_command, pending_command, wait_ready
+from tmux2rex.config import Config
+from tmux2rex.procs import ProcessTable
+from tmux2rex.scan import SHELLS, add_resume, describe
+from tmux2rex.start import _claude_record_pids, _session_refs, still_running
+
+STATE_DIR = Path.home() / ".local" / "state" / "rexsnap"
+KEEP = 50  # snapshots kept; older ones are deleted by save
+SETTLE_S = 10.0  # how long restore waits for busy-looking shells
+TERMINAL = "com.superlogical.terminal"
+# Labels Rex makes up for unnamed windows and blocks: not worth copying.
+DEFAULT_LABEL = re.compile(r"^((Window|Block) [0-9a-f]{8}|shell)$")
+
+
+def _named(label: str | None) -> bool:
+    """True if ``label`` was chosen by someone, not made up by Rex."""
+    return bool(label) and not DEFAULT_LABEL.match(label)
+
+
+def _json(rex: Rex, *args: str) -> dict:
+    """``rex ARGS`` (which must print JSON), parsed.
+
+    Raises:
+        RuntimeError: If rex fails.
+    """
+    r = subprocess.run(rex.argv(*args), capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError(f"rex {' '.join(args[:3])}: {r.stderr.strip()}")
+    return json.loads(r.stdout)
+
+
+def block_process(rex: Rex, sess: str, block: str) -> dict | None:
+    """A terminal block's process info (rex block call process), or None."""
+    try:
+        return _json(rex, "block", "call", "-s", sess, "-b", block, "process")
+    except (RuntimeError, ValueError):
+        return None
+
+
+def shell_pid(proc: dict, procs: ProcessTable) -> int | None:
+    """Pid of the block's shell: its child, or the child of macOS's login."""
+    child = (proc.get("child") or {}).get("pid")
+    if not child:
+        return None
+    if (proc.get("child") or {}).get("name") == "login":
+        kids = procs.kids.get(child, [])
+        return kids[0] if len(kids) == 1 else None
+    return child
+
+
+def idle_shell(proc: dict | None) -> bool:
+    """True if the block's foreground process is its interactive shell."""
+    fg = (proc or {}).get("foreground") or {}
+    return Path(fg.get("name") or fg.get("path") or "").name.lstrip("-") in SHELLS
+
+
+def settle(
+    rex: Rex, sess: str, blocks: list[str], timeout: float = SETTLE_S
+) -> dict[str, dict | None]:
+    """Each block's process info, once its shell is idle or time runs out.
+
+    Right after a server starts, restored shells are still running their
+    startup files, so a block can look busy for a few seconds.
+    """
+    found: dict[str, dict | None] = {}
+    waiting, end = list(blocks), time.time() + timeout
+    while waiting:
+        for b in waiting:
+            found[b] = block_process(rex, sess, b)
+        waiting = [b for b in waiting if found[b] and not idle_shell(found[b])]
+        if not waiting or time.time() > end:
+            break
+        time.sleep(0.5)
+    return found
+
+
+def leaves(node: dict) -> list[str]:
+    """Block ids of a layout tree, left/top first."""
+    if "split" not in node:
+        return [node["block_id"]] if node.get("block_id") else []
+    s = node["split"]
+    return leaves(s["before"]) + leaves(s["after"])
+
+
+def split_plan(node: dict) -> list[tuple[str, str, str, int]]:
+    """Splits that rebuild a layout tree from its first block.
+
+    Returns:
+        ``(anchor, new, direction, percent)`` per split, in order: split
+        block ``anchor`` toward ``direction`` (right or below), giving the
+        new block (``new`` in the saved layout) ``percent`` of the space.
+    """
+    if "split" not in node:
+        return []
+    s = node["split"]
+    before, after = leaves(s["before"]), leaves(s["after"])
+    if not before or not after:
+        return split_plan(s["before"]) + split_plan(s["after"])
+    side = "right" if s.get("direction") == "horizontal" else "below"
+    pct = min(99, max(1, round((1 - float(s.get("ratio", 0.5))) * 100)))
+    return [(before[0], after[0], side, pct)] + (
+        split_plan(s["before"]) + split_plan(s["after"])
+    )
+
+
+def _tiled(window: dict) -> dict:
+    """A window's tiled layout tree (empty if it has none)."""
+    for layer in window.get("layers", []):
+        if layer.get("kind") == "tiled":
+            return layer.get("layout") or {}
+    return {}
+
+
+def _floating(window: dict) -> list[str]:
+    """Block ids in a window's floating layers."""
+    return [
+        b["block_id"]
+        for layer in window.get("layers", [])
+        if layer.get("kind") != "tiled"
+        for b in layer.get("blocks", [])
+    ]
+
+
+def save(rex: Rex, cfg: Config, out: Path | None = None) -> tuple[Path, dict]:
+    """Record every session's layout and what runs in each terminal block.
+
+    Args:
+        rex: The Rex server to read.
+        cfg: Settings (agent accounts).
+        out: Snapshot file; a new one in ``STATE_DIR`` when None.
+
+    Returns:
+        The snapshot path and its contents.
+    """
+    procs = ProcessTable.read()
+    sessions, entries = [], []
+    for s in _json(rex, "ls", "--json").get("sessions", []):
+        view = _json(rex, "session", "inspect", s["session_id"], "--json")
+        blocks = []
+        for w in view.get("windows", []):
+            for layer in w.get("layers", []):
+                for b in layer.get("blocks", []):
+                    e = {
+                        "block_id": b["block_id"],
+                        "label": b.get("label"),
+                        "window_id": w["window_id"],
+                        "terminal": b.get("creator_name") == TERMINAL,
+                        "key": f"{view['label']}/{b['block_id'][-12:]}",
+                    }
+                    proc = block_process(rex, s["session_id"], b["block_id"])
+                    fg = (proc or {}).get("foreground") or {}
+                    e["pane_current_path"] = fg.get("cwd") or ""
+                    root = shell_pid(proc, procs) if proc else None
+                    if e["terminal"] and root:
+                        e.update(describe(root, procs, cfg))
+                    else:
+                        e.update(agent=None, processes=[], resume=None)
+                    blocks.append(e)
+                    entries.append(e)
+        sessions.append(
+            {
+                "session_id": view["session_id"],
+                "label": view["label"],
+                "windows": view.get("windows", []),
+                "blocks": blocks,
+            }
+        )
+    add_resume([e for e in entries if e.get("agent")], procs, cfg)
+    for e in entries:
+        e["command"] = pending_command(e) if e.get("terminal") else None
+        e["exact"] = bool(e["command"]) and exact_command(e)
+    snap = {
+        "version": 1,
+        "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "host": socket.gethostname(),
+        "server": rex.server or os.environ.get("REX_SERVER") or "local",
+        "sessions": sessions,
+    }
+    if out is None:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        out = STATE_DIR / f"snap-{time.strftime('%Y%m%d-%H%M%S')}.json"
+        for old in sorted(STATE_DIR.glob("snap-*.json"))[:-KEEP]:
+            old.unlink()
+    out.write_text(json.dumps(snap, indent=1))
+    return out, snap
+
+
+def latest() -> Path:
+    """The newest snapshot in ``STATE_DIR``.
+
+    Raises:
+        RuntimeError: If there is none.
+    """
+    snaps = sorted(STATE_DIR.glob("snap-*.json"))
+    if not snaps:
+        raise RuntimeError(f"no snapshots in {STATE_DIR}: run rexsnap save first")
+    return snaps[-1]
+
+
+def rebuild(rex: Rex, saved: dict) -> tuple[str, dict[str, str], list[str]]:
+    """Recreate a saved session that the server no longer has.
+
+    Returns:
+        The new session id, a map from saved block ids to new ones, and
+        notes about what could not be rebuilt (floating panes).
+    """
+    by_id = {b["block_id"]: b for b in saved["blocks"]}
+
+    def cwd(bid: str) -> list[str]:
+        path = by_id.get(bid, {}).get("pane_current_path")
+        return ["-c", path] if path and Path(path).is_dir() else []
+
+    sid, mapping, notes = "", {}, []
+    for w in saved["windows"]:
+        tree = _tiled(w)
+        order = leaves(tree)
+        notes += [f"floating pane {b} not rebuilt" for b in _floating(w)]
+        if not order:
+            continue
+        first = order[0]
+        if not sid:
+            res = _json(
+                rex, "new", saved["label"], *cwd(first),
+                *(["--window", w["label"]] if _named(w.get("label")) else []),
+                "--json",
+            )
+            sid = res["session_id"]
+            mapping[first] = res["initial_windows"][0]["block_ids"][0]
+        else:
+            res = _json(
+                rex, "window", "new", "-s", sid, *cwd(first),
+                "--focus=false", "--json",
+            )
+            mapping[first] = res["block_ids"][0]
+            if _named(w.get("label")):
+                rex("window", "rename", "-s", sid, res["window_id"], w["label"])
+        for anchor, new, side, pct in split_plan(tree):
+            res = _json(
+                rex, "split", "-s", sid, "-b", mapping[anchor], *cwd(new),
+                "--split", side, "--ratio", str(pct), "--focus=false", "--json",
+            )
+            mapping[new] = res["block_ids"][0]
+        for old, bid in mapping.items():
+            label = by_id.get(old, {}).get("label")
+            if old in order and _named(label):
+                rex("block", "rename", "-s", sid, bid, label)
+    return sid, mapping, notes
+
+
+def restore(
+    rex: Rex,
+    snap: dict,
+    cfg: Config,
+    only: list[str] | None = None,
+    dry_run: bool = False,
+) -> dict:
+    """Resume the saved agents and programs, rebuilding missing sessions.
+
+    Args:
+        rex: The Rex server (must be on this machine).
+        snap: A snapshot from ``save``.
+        cfg: Settings (agent accounts).
+        only: Restore only these session labels; all when empty.
+        dry_run: Report what would happen; change nothing.
+
+    Returns:
+        ``{"ran": True, "started", "skipped", "rebuilt", "notes"}``.
+
+    Raises:
+        RuntimeError: If the server is not on this machine.
+    """
+    target = rex.server or os.environ.get("REX_SERVER")
+    if target and not target.startswith("unix://"):
+        raise RuntimeError(
+            "restore checks for still-running agents on this machine only: "
+            "run it on the machine whose Rex server holds the sessions"
+        )
+    live = {s["session_id"]: s["label"] for s in _json(rex, "ls", "--json")["sessions"]}
+    procs = ProcessTable.read()
+    claude_pids = _claude_record_pids(cfg, procs)
+    started, skipped, rebuilt, notes = [], [], [], []
+    launched: set[str] = set()
+    for saved in snap["sessions"]:
+        if only and saved["label"] not in only:
+            continue
+        todo = [b for b in saved["blocks"] if b.get("command")]
+        if saved["session_id"] in live:
+            sid = saved["session_id"]
+            mapping = {b["block_id"]: b["block_id"] for b in saved["blocks"]}
+        elif saved["label"] in live.values():
+            skipped += [
+                {"pane": b["key"], "command": b["command"],
+                 "why": f"another session is named {saved['label']!r}"}
+                for b in todo
+            ]
+            continue
+        elif dry_run:
+            rebuilt.append(saved["label"])
+            started += [
+                {"pane": b["key"], "command": b["command"], "block": None}
+                for b in todo if b.get("exact")
+            ]
+            continue
+        else:
+            sid, mapping, more = rebuild(rex, saved)
+            rebuilt.append(saved["label"])
+            notes += [f"{saved['label']}: {n}" for n in more]
+            for b in todo:
+                if b["block_id"] in mapping:
+                    wait_ready(rex, sid, mapping[b["block_id"]], None)
+        bids = [mapping.get(b["block_id"]) for b in todo if b.get("exact")]
+        found = settle(rex, sid, [x for x in bids if x])
+        for b in todo:
+            item = {"pane": b["key"], "command": b["command"]}
+            bid = mapping.get(b["block_id"])
+            refs = _session_refs(b)
+            proc = found.get(bid) if bid else None
+            if not b.get("exact"):
+                why = "its exact command is unknown; run it by hand"
+            elif bid is None or proc is None:
+                why = "its pane is gone"
+            elif refs & launched:
+                why = "the same session was just resumed in another pane"
+            elif not idle_shell(proc):
+                name = (proc.get("foreground") or {}).get("name") or "?"
+                why = f"its pane is busy ({name})"
+            elif pid := still_running(b, procs, claude_pids, cfg):
+                why = f"still running (pid {pid})"
+            else:
+                why = None
+            if why:
+                skipped.append({**item, "why": why})
+                continue
+            if not dry_run:
+                # Ctrl-E then Ctrl-U clears anything already typed.
+                rex("send", "-s", sid, "-b", bid, "\x05\x15" + b["command"] + "\r")
+            started.append({**item, "block": bid})
+            launched |= refs
+    return {
+        "ran": True,
+        "dry_run": dry_run,
+        "started": started,
+        "skipped": skipped,
+        "rebuilt": rebuilt,
+        "notes": notes,
+    }
