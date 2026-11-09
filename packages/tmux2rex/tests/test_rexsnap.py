@@ -259,6 +259,16 @@ def test_save_crash_restore(sandbox):
     before.write_text(path.read_text())
     save(sb.rex, Config(), rexsnap.STATE_DIR / "snap-20260101-000100.json")
     assert rexsnap.latest(sb.rex) == before
+
+    # --queue leaves the command, quoted and not run, at the pane's prompt.
+    queued = restore(sb.rex, json.loads(path.read_text()), Config(), queue=True)
+    assert [x["block"] for x in queued["started"]] == [a]
+    assert _wait(lambda: f"'cd " in sb.run("capture", "-s", "snap", "-b", a).stdout)
+    assert marker in sb.run("capture", "-s", "snap", "-b", a).stdout
+    time.sleep(1)
+    assert sb.foreground("snap", a) in ("sh", "zsh", "bash")
+
+    # A plain restore then runs it (the queued line is cleared first).
     res = restore(sb.rex, json.loads(path.read_text()), Config())
     assert [x["block"] for x in res["started"]] == [a], res["skipped"]
     assert _wait(lambda: sb.foreground("snap", a) == "sleep")

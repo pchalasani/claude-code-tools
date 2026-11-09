@@ -16,6 +16,7 @@ EPILOG = """\
 typical use:
   rexsnap save                 # before restarting the Rex server (read-only)
   rexsnap restore --dry-run    # after it: what would be resumed where
+  rexsnap restore --queue      # or: leave each command, quoted, in its pane
   rexsnap restore              # resume each agent in its own pane
 
 Snapshots live in ~/.local/state/rexsnap/ (newest is used by default).
@@ -53,12 +54,14 @@ def cmd_restore(a: argparse.Namespace, rex: Rex) -> int:
     path = Path(a.snapshot) if a.snapshot else latest(rex)
     snap = json.loads(path.read_text())
     only = [s for s in (a.sessions or "").split(",") if s]
-    res = restore(rex, snap, load(a.config), only, a.dry_run)
+    res = restore(rex, snap, load(a.config), only, a.dry_run, a.queue)
     res["snapshot"] = str(path)
     if a.json:
         print(json.dumps(res, indent=1))
         return 0
-    verb = "would resume" if a.dry_run else "resumed"
+    verb = "would " if a.dry_run else ""
+    verb += "queue" if a.queue else "resume"
+    verb += "" if a.dry_run else "d"
     print(f"snapshot {path} ({snap['created']})")
     for s in res["rebuilt"]:
         print(f"  {'would rebuild' if a.dry_run else 'rebuilt'} session {s}")
@@ -97,7 +100,14 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("restore", help="resume saved agents in their panes")
     p.add_argument("snapshot", nargs="?", help="snapshot file (default: newest)")
     p.add_argument("--sessions", help="only these session labels (comma-separated)")
-    p.add_argument("--dry-run", action="store_true", help="change nothing")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="change nothing")
+    mode.add_argument(
+        "--queue",
+        action="store_true",
+        help="type each command in quotes at its pane's prompt, not run; "
+        "a later plain restore runs them",
+    )
     p = sub.add_parser("list", help="list snapshots")
     p.add_argument("-n", type=int, default=10, help="how many (default 10)")
     a = ap.parse_args(argv)

@@ -135,6 +135,11 @@ rexsnap restore --dry-run    # after the restart: what would resume where
 rexsnap restore              # resume each Claude Code / Codex session
 ```
 
+To check each command in place first, `rexsnap restore --queue` types it in
+quotes at its pane's prompt without running it (commands whose exact form
+is unknown included). Delete the quotes to run one, or run
+`rexsnap restore` to start all the exact ones.
+
 `restore` types a command only into a pane whose shell is idle, never twice
 for one agent session, and never while that session still runs on this
 machine, so running it when nothing was lost does nothing. Programs are

@@ -167,7 +167,9 @@ Scan where tmux runs, build where Rex should host the sessions:
 Rex restores tabs, splits and folders after a server restart, but each pane
 comes back as a fresh shell. Before a planned restart run `rexsnap save`
 (read-only). Afterwards run `rexsnap restore --dry-run`, show the user what
-would resume where, then `rexsnap restore`. It types each resume command only
+would resume where, then `rexsnap restore`. `rexsnap restore --queue` instead
+leaves each command quoted at its pane's prompt, for the user to check; a
+later plain `rexsnap restore` runs the exact ones. It types each resume command only
 into an idle shell, skips sessions that still run, and rebuilds a session
 from the saved layout if the server lost it. A scheduled `rexsnap save` (launchd or a
 systemd timer) covers crashes; restore then picks the newest snapshot from

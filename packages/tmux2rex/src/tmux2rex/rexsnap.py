@@ -25,7 +25,7 @@ import time
 from pathlib import Path
 from urllib.parse import unquote
 
-from tmux2rex.build import Rex, exact_command, pending_command, wait_ready
+from tmux2rex.build import Rex, exact_command, pending_command, quote, wait_ready
 from tmux2rex.config import Config
 from tmux2rex.procs import ProcessTable, strip_ansi, tail
 from tmux2rex.scan import SHELLS, add_resume, describe
@@ -363,6 +363,7 @@ def restore(
     cfg: Config,
     only: list[str] | None = None,
     dry_run: bool = False,
+    queue: bool = False,
 ) -> dict:
     """Resume the saved agents and programs, rebuilding missing sessions.
 
@@ -372,6 +373,9 @@ def restore(
         cfg: Settings (agent accounts).
         only: Restore only these session labels; all when empty.
         dry_run: Report what would happen; change nothing.
+        queue: Type each command in quotes at its pane's prompt and leave
+            it there, not run (commands whose exact form is unknown too);
+            a later restore without ``queue`` runs the exact ones.
 
     Returns:
         ``{"ran": True, "started", "skipped", "rebuilt", "notes"}``.
@@ -394,14 +398,14 @@ def restore(
         lock.close()
         raise RuntimeError("another rexsnap restore is running") from None
     try:
-        return _restore(rex, snap, cfg, only or [], dry_run, target)
+        return _restore(rex, snap, cfg, only or [], dry_run, queue)
     finally:
         lock.close()
 
 
 def _restore(
     rex: Rex, snap: dict, cfg: Config, only: list[str], dry_run: bool,
-    target: str | None,
+    queue: bool,
 ) -> dict:
     """``restore`` itself, run under its lock."""
     here, _ = server_info(rex)
@@ -441,7 +445,8 @@ def _restore(
             for b in todo:
                 if b["block_id"] in mapping:
                     wait_ready(rex, sid, mapping[b["block_id"]], None)
-        bids = [x for b in todo if b.get("exact") and (x := mapping.get(b["block_id"]))]
+        ours = [b for b in todo if b.get("exact") or queue]
+        bids = [x for b in ours if (x := mapping.get(b["block_id"]))]
         if sid is None:
             found: dict[str, dict | None] = {x: {"planned": True} for x in bids}
         else:
@@ -451,7 +456,7 @@ def _restore(
             bid = mapping.get(b["block_id"])
             refs = {b["session_id"]} if b.get("session_id") else _session_refs(b)
             proc = found.get(bid) if bid else None
-            if not b.get("exact"):
+            if not b.get("exact") and not queue:
                 why = "its exact command is unknown; run it by hand"
             elif bid is None or proc is None:
                 why = "its pane is gone"
@@ -479,13 +484,19 @@ def _restore(
                 if pid := still_running(b, fresh, _claude_record_pids(cfg, fresh), cfg):
                     skipped.append({**item, "why": f"started elsewhere (pid {pid})"})
                     continue
-                # Ctrl-E then Ctrl-U clears anything already typed.
-                rex("send", "-s", sid, "-b", bid, "\x05\x15" + b["command"] + "\r")
-            started.append({**item, "block": bid})
+                # Ctrl-E then Ctrl-U clears anything already typed. Queued,
+                # the command is one quoted word (a comment stays a comment)
+                # and Enter is not pressed.
+                cmd = b["command"]
+                line = (cmd if cmd.startswith("#") else quote(cmd)) if queue else cmd
+                rex("send", "-s", sid, "-b", bid,
+                    "\x05\x15" + line + ("" if queue else "\r"))
+            started.append({**item, "block": bid, "queued": queue})
             launched |= refs
     return {
         "ran": True,
         "dry_run": dry_run,
+        "queue": queue,
         "started": started,
         "skipped": skipped,
         "rebuilt": rebuilt,
