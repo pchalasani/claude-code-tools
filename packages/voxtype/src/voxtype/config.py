@@ -206,7 +206,7 @@ class Config:
             hold mode stop with the hotkey, or Esc to cancel.
         submit_phrases: Phrases that press Enter when spoken as an
             entire utterance (e.g. say "go" alone to submit); "send",
-            "end it", "sunday", "said it" and "so neat" are how the
+            "end it", "extend it", "standard" and the like are how the
             transcriber often hears "send it" said alone.
         submit_suffixes: Phrases that, ending an utterance, type the
             words before them and then press Enter ("fix the build,
@@ -297,7 +297,8 @@ class Config:
     submit_phrases: list[str] = field(
         default_factory=lambda: [
             "over", "go", "submit", "send", "end it", "sunday", "said it",
-            "so neat",
+            "so neat", "extend it", "extended", "stand it", "ascend it",
+            "standard",
         ]
     )
     submit_suffixes: list[str] = field(
@@ -890,11 +891,10 @@ stop_phrase = "stop listening"
 
 # Saying one of these as an ENTIRE utterance (pause, say it, pause)
 # presses Enter in the focused app -- e.g. to submit a prompt. "send",
-# "end it", "sunday", "said it" and "so neat" are how the transcriber
+# "end it", "extend it", "standard" and the like are how the transcriber
 # often hears "send it" said alone. Set to [] to disable.
-submit_phrases = [
-    "over", "go", "submit", "send", "end it", "sunday", "said it", "so neat",
-]
+submit_phrases = ["over", "go", "submit", "send", "end it", "sunday", "said it",
+    "so neat", "extend it", "extended", "stand it", "ascend it", "standard"]
 
 # Ending a dictation with one of these types the words before it, then
 # presses Enter -- no pause needed: "fix the build, send it".

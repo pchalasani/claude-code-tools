@@ -191,6 +191,12 @@ def create_engine(cfg: Config, status: StatusFn) -> Engine:
     if cfg.segmentation == "vad":
         from .rejoin import EmptyRetry
 
-        retry = EmptyRetry(status)
+        from .logic import is_any_phrase
+
+        commands = [
+            *cfg.submit_phrases, *cfg.submit_suffixes,
+            *cfg.show_suffixes, *cfg.show_phrases,
+        ]
+        retry = EmptyRetry(status, lambda text: is_any_phrase(text, commands))
         engine.transcribe = retry.wrap(engine.transcribe)  # type: ignore[method-assign]
     return engine

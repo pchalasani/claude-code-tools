@@ -1,4 +1,7 @@
-"""Retry a speech piece that decodes to nothing, joined to the one before.
+"""Retry speech pieces the transcriber gets wrong.
+
+Some pieces decode to nothing, or a command comes out misheard, though
+the same audio decodes correctly with silence around it.
 
 Speech detection sometimes splits "okay, show me" into "okay" and
 "show me", and the short second piece then decodes to empty text, so
@@ -24,6 +27,10 @@ MAX_GAP_SECONDS = 3.0
 MAX_PREVIOUS_SECONDS = 4.0
 #: Silence put between the two pieces when they do not overlap.
 JOIN_SILENCE_SECONDS = 0.2
+#: Silence put on each side of a piece decoded again on its own.
+PAD_SECONDS = 1.0
+#: A piece this short may be a misheard command, so it is decoded again.
+MAX_COMMAND_SECONDS = 1.6
 
 
 def join_audio(
@@ -74,39 +81,71 @@ def new_words(earlier: str, joined: str) -> str:
     return " ".join(words[len(before):])
 
 
-class EmptyRetry:
-    """Wraps ``transcribe``: an empty decode soon after a short piece
-    is decoded again joined to that piece, returning only new words."""
+def pad(samples: np.ndarray, rate: int) -> np.ndarray:
+    """``samples`` with ``PAD_SECONDS`` of silence on each side."""
+    quiet = np.zeros(int(rate * PAD_SECONDS), np.float32)
+    return np.concatenate([quiet, np.asarray(samples, np.float32), quiet])
 
-    def __init__(self, report: Callable[[str], None]) -> None:
+
+class EmptyRetry:
+    """Wraps ``transcribe`` to recover pieces it gets wrong.
+
+    The model sometimes returns nothing for real speech, or mishears a
+    short command ("send it" as "extend it"), yet decodes the same audio
+    correctly with silence around it. So an empty piece is decoded again
+    padded with silence; a short piece that is not a command is too,
+    and the padded text is used only if it is a command (``is_command``).
+    An empty piece soon after a short one is then decoded joined to that
+    piece, returning only the new words.
+    """
+
+    def __init__(
+        self,
+        report: Callable[[str], None],
+        is_command: Callable[[str], bool] = lambda text: False,
+    ) -> None:
         self._report = report
+        self._is_command = is_command
         self._previous: tuple[np.ndarray, str, float] | None = None
 
     def wrap(self, transcribe: Transcribe) -> Transcribe:
-        """``transcribe`` with the retry."""
+        """``transcribe`` with the retries."""
 
         def retrying(samples: np.ndarray, sample_rate: int) -> str:
             text = transcribe(samples, sample_rate)
             if not np.size(samples) or not np.abs(samples).max() > 0:
                 return text  # the engine's warm-up or keepalive
+            samples = np.asarray(samples, np.float32)
             previous, self._previous = self._previous, None
             now = time.monotonic()
-            if text:
-                if np.size(samples) <= MAX_PREVIOUS_SECONDS * sample_rate:
-                    self._previous = (np.asarray(samples), text, now)
-                return text
-            if previous is None or now - previous[2] > MAX_GAP_SECONDS:
-                return text
-            earlier, said, _ = previous
-            joined = transcribe(
-                join_audio(earlier, np.asarray(samples), sample_rate),
-                sample_rate,
-            )
-            found = new_words(said, joined)
-            if found:
-                self._report(
-                    f'empty piece, decoded with the one before: "{found}"'
-                )
-            return found
+            if not text and previous and now - previous[2] <= MAX_GAP_SECONDS:
+                text = self._joined(transcribe, previous, samples, sample_rate)
+            short = samples.size <= MAX_COMMAND_SECONDS * sample_rate
+            if not text or (short and not self._is_command(text)):
+                padded = transcribe(pad(samples, sample_rate), sample_rate)
+                if padded and (not text or self._is_command(padded)):
+                    self._report(
+                        f'decoded again with silence around it: "{padded}"'
+                        + (f' (was "{text}")' if text else "")
+                    )
+                    text = padded
+            if text and samples.size <= MAX_PREVIOUS_SECONDS * sample_rate:
+                self._previous = (samples, text, now)
+            return text
 
         return retrying
+
+    def _joined(
+        self,
+        transcribe: Transcribe,
+        previous: tuple[np.ndarray, str, float],
+        samples: np.ndarray,
+        rate: int,
+    ) -> str:
+        """The new words of ``samples`` decoded after ``previous``."""
+        earlier, said, _ = previous
+        joined = transcribe(join_audio(earlier, samples, rate), rate)
+        found = new_words(said, joined)
+        if found:
+            self._report(f'empty piece, decoded with the one before: "{found}"')
+        return found

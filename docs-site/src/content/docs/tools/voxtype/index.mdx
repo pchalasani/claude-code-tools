@@ -237,8 +237,8 @@ or "ok so me", so those count too. It also hears "send it" as "senate",
 with `show_suffixes` and `submit_suffixes`.
 
 Said on its own, after a pause, "send it" is often heard as "send",
-"end it", "Sunday", "said it" or "so neat", and "ok show me" as "ok show you" or
-"ok for me". Those count
+"end it", "Sunday", "said it", "so neat", "extend it" or "standard", and
+"ok show me" as "ok show you" or "ok for me". Those count
 too, but only as a whole utterance, since they are ordinary words at the
 end of a sentence; "ok for me" shows only while text is held. They are
 `submit_phrases` and `show_phrases`. To catch the quiet first sound
@@ -251,6 +251,13 @@ A pause inside a phrase can split it: "okay" is heard as one piece and
 "show me" as the next. The two pieces still count as the phrase. When the
 second piece comes back as no text at all, voxtype decodes it again
 together with the piece before it, and keeps only the new words.
+
+The transcriber sometimes returns nothing for real speech, or mishears a
+short "send it", yet gets the same audio right with silence around it.
+So a piece that comes back empty is decoded again with a second of
+silence on each side, and so is a short piece that is not a command; for
+the short piece, the second result is used only if it is a command. The
+log says when this happens ("decoded again with silence around it").
 
 The phrases are matched on the raw transcript, before filler removal
 and LLM cleanup, so cleanup cannot remove them. Change the list with
