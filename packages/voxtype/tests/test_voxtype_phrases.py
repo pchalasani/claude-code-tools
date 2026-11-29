@@ -113,7 +113,9 @@ def test_preview_keeps_the_end() -> None:
 
 
 @pytest.mark.parametrize(
-    "said", ["Send.", "End it.", "Sunday.", "Said it.", "So neat."]
+    "said",
+    ["Send.", "End it.", "Sunday.", "Said it.", "So neat.", "Extend it.",
+     "Standard.", "Ascend it."],
 )
 def test_send_said_alone_submits(make_app, said: str) -> None:  # noqa: ANN001
     app = make_app(mode="vad")
@@ -305,6 +307,8 @@ def test_empty_piece_is_decoded_with_the_one_before() -> None:
     show = np.full(1600, 0.2, np.float32)
 
     def transcribe(samples: np.ndarray, rate: int) -> str:
+        if samples[0] == 0:
+            return ""  # padded with silence: no help here
         if samples.size > 1600:
             return "Okay, show me."
         return "Okay." if samples[0] == np.float32(0.1) else ""
@@ -314,8 +318,43 @@ def test_empty_piece_is_decoded_with_the_one_before() -> None:
     assert retrying(okay, 16000) == "Okay."
     assert retrying(np.zeros(800, np.float32), 16000) == ""  # keepalive
     assert retrying(show, 16000) == "show me."
-    assert retrying(show, 16000) == ""  # nothing before it now
     assert len(reports) == 1 and "show me." in reports[0]
+    time.sleep(0.01)
+    retrying = EmptyRetry(reports.append).wrap(transcribe)
+    assert retrying(show, 16000) == ""  # nothing before it
+
+
+def _padded_model(alone: str, padded: str):  # noqa: ANN202
+    """A fake model: ``padded`` for audio with silence around it."""
+    return lambda samples, rate: padded if samples[0] == 0 else alone
+
+
+def test_empty_piece_is_decoded_with_silence_around_it() -> None:
+    from voxtype.rejoin import EmptyRetry
+
+    speech = np.full(40000, 0.3, np.float32)  # 2.5 s: not a command
+    retry = EmptyRetry(lambda m: None).wrap(_padded_model("", "The file."))
+    assert retry(speech, 16000) == "The file."
+
+
+@pytest.mark.parametrize(
+    ("alone", "padded", "expected"),
+    [
+        ("Extend it.", "Send it.", "Send it."),  # misheard command
+        ("Extend it.", "Extend the.", "Extend it."),  # padded: no command
+        ("Send it.", "Send it?", "Send it."),  # already a command
+    ],
+)
+def test_short_piece_is_checked_for_a_command(
+    alone: str, padded: str, expected: str
+) -> None:
+    from voxtype.logic import is_any_phrase
+    from voxtype.rejoin import EmptyRetry
+
+    retry = EmptyRetry(
+        lambda m: None, lambda t: is_any_phrase(t, ["send it"])
+    ).wrap(_padded_model(alone, padded))
+    assert retry(np.full(16000, 0.3, np.float32), 16000) == expected
 
 
 def test_show_me_inside_a_sentence_is_text(make_app) -> None:  # noqa: ANN001
