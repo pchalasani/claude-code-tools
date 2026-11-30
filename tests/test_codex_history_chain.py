@@ -534,3 +534,57 @@ def test_root_segment_without_history_base_is_valid(tmp_path: Path) -> None:
     history = resolve_codex_history(base)
     assert [link.path for link in history.links] == [seg]
     assert _texts(history.iter_text_lines()) == ["fresh start"]
+
+
+@pytest.fixture
+def rewound(tmp_path: Path) -> dict:
+    """A session rewound to before its first turn (a root segment)."""
+    home = tmp_path / ".codex"
+    base = _rollout(home, "2026/11/07", "07-58-09", SESSION)
+    _write(base, _meta("/x", None), _msg("user", "reverted away"))
+    seg = _rollout(home, "2026/11/14", "16-38-20", SESSION, SEG1)
+    _write(seg, _meta("/x", None), _msg("user", "fresh start"))
+    return {"home": home, "base": base, "seg": seg, "tmp": tmp_path}
+
+
+def test_root_segment_history_is_not_the_base(rewound: dict) -> None:
+    """Readers follow the root segment, never the abandoned base."""
+    history = resolve_codex_history(rewound["base"])
+    assert history.is_paginated and not is_codex_single_file(rewound["base"])
+    assert "fresh start" in "".join(iter_codex_history_lines(rewound["base"]))
+    assert "reverted away" not in "".join(
+        iter_codex_history_lines(rewound["base"])
+    )
+
+
+def test_copy_onto_abandoned_base_is_refused(rewound: dict) -> None:
+    """Copying the session onto its own (abandoned) base is refused."""
+    before = rewound["base"].read_bytes()
+    with pytest.raises(ValueError, match="own file"):
+        write_flat_codex_history(rewound["base"], rewound["base"])
+    assert rewound["base"].read_bytes() == before
+
+
+def test_move_rewound_session_moves_root_segment(rewound: dict) -> None:
+    """move-account carries the live root segment, not just the base."""
+    from claude_code_tools.move_account import (
+        move_codex_session_between_homes,
+    )
+
+    dst = rewound["tmp"] / ".codex-target"
+    (dst / "sessions").mkdir(parents=True)
+    result = move_codex_session_between_homes(
+        rewound["base"], rewound["home"], dst
+    )
+    assert result.files_moved == 2
+    assert not rewound["seg"].exists()
+    moved = resolve_codex_history(result.dest_file)
+    assert _texts(moved.iter_text_lines()) == ["fresh start"]
+
+
+def test_finder_search_reads_root_segment(rewound: dict) -> None:
+    """Keyword search sees messages written after a full rewind."""
+    from claude_code_tools.find_codex_session import search_keywords_in_file
+
+    assert search_keywords_in_file(rewound["base"], ["fresh start"])[0]
+    assert not search_keywords_in_file(rewound["base"], ["reverted away"])[0]

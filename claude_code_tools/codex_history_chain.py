@@ -122,8 +122,17 @@ class CodexHistory:
 
     @property
     def is_paginated(self) -> bool:
-        """Whether the history spans more than one rollout file."""
-        return len(self.links) > 1
+        """Whether the history is not simply one base rollout file.
+
+        True when it spans several files, and also when its only file
+        is a segment (a root segment written after a revert to before
+        the first turn): the session's base file then holds none of
+        the history, so readers must follow the chain, not the base.
+        """
+        if len(self.links) > 1:
+            return True
+        name = parse_codex_rollout_name(self.links[0].path.name)
+        return name is not None and name.is_segment
 
     def iter_text_lines(self) -> Iterator[str]:
         """Yield the history's JSONL lines as text, in order.
@@ -372,13 +381,16 @@ def write_flat_codex_history(
         shutil.copy2(history.base_path, dest)
         return
     dest = Path(dest)
+    own_files = [link.path for link in history.links]
+    if not isinstance(session_file, CodexHistory):
+        own_files += codex_thread_files(session_file)
     if dest.is_symlink():
         dest = dest.resolve()  # update the link's target, as copy2 does
     if dest.exists() and not os.access(dest, os.W_OK):
         # copy2 would fail to open it; a rename would silently replace it.
         raise PermissionError(f"Destination is not writable: {dest}")
     if dest.exists() and any(
-        os.path.samefile(dest, link.path) for link in history.links
+        os.path.samefile(dest, own) for own in own_files if own.exists()
     ):
         raise ValueError(f"Cannot copy a session onto its own file: {dest}")
     # Write a sibling temp file, then rename: dest is never left
