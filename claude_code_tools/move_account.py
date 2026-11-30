@@ -499,8 +499,14 @@ def move_codex_session_between_homes(
         for src, dest in pairs:
             dest.parent.mkdir(parents=True, exist_ok=True)
             size_before = src.stat().st_size
-            copied.append(dest)  # before copying: a partial copy is undone
-            shutil.copy2(src, dest)
+            # Create dest exclusively: once it is ours, a partial copy is
+            # undone on failure, and a file made by anyone else is never
+            # touched.
+            with open(dest, "xb") as out:
+                copied.append(dest)
+                with open(src, "rb") as inp:
+                    shutil.copyfileobj(inp, out)
+            shutil.copystat(src, dest)
             if (
                 dest.stat().st_size != size_before
                 or src.stat().st_size != size_before

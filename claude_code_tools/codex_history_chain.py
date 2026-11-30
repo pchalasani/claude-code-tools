@@ -277,12 +277,13 @@ def resolve_codex_history(
         return CodexHistory((ChainLink(path, None),))
 
     roots = _search_roots(path)
-    thread_files = {
-        name.rollout_id: (candidate, name)
-        for candidate, name in _iter_rollouts(roots, f"*{parsed.thread_id}*")
-        if name.thread_id == parsed.thread_id
-    }
-    thread_files.setdefault(parsed.rollout_id, (path, parsed))
+    # The given file stands for its rollout id; otherwise the first
+    # copy found wins, and sessions/ is searched before
+    # archived_sessions/, so a stale archived copy never shadows it.
+    thread_files = {parsed.rollout_id: (path, parsed)}
+    for candidate, name in _iter_rollouts(roots, f"*{parsed.thread_id}*"):
+        if name.thread_id == parsed.thread_id:
+            thread_files.setdefault(name.rollout_id, (candidate, name))
     newest_path, _ = max(
         thread_files.values(),
         key=lambda item: (item[1].timestamp, item[1].rollout_id),
@@ -345,23 +346,39 @@ def write_flat_codex_history(
     Raises:
         CodexHistoryChainError: If the history chain is broken.
     """
+    import os
     import shutil
+    import tempfile
 
     history = resolve_codex_history(session_file)
     if not history.is_paginated:
         shutil.copy2(history.base_path, dest)
         return
-    with open(dest, "w", encoding="utf-8") as out:
-        for line in history.iter_text_lines():
-            raw = line.encode("utf-8", errors="replace")
-            if _is_session_meta_line(raw):
-                data = json.loads(raw)
-                payload = data.get("payload")
-                if isinstance(payload, dict):
-                    for key in _PAGINATION_META_KEYS:
-                        payload.pop(key, None)
-                line = json.dumps(data, ensure_ascii=False) + "\n"
-            out.write(line)
+    dest = Path(dest)
+    if dest.exists() and any(
+        os.path.samefile(dest, link.path) for link in history.links
+    ):
+        raise ValueError(f"Cannot copy a session onto its own file: {dest}")
+    # Write a sibling temp file, then rename: dest is never left
+    # half-written, and it gets the base file's permissions.
+    fd, tmp = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            for line in history.iter_text_lines():
+                raw = line.encode("utf-8", errors="replace")
+                if _is_session_meta_line(raw):
+                    data = json.loads(raw)
+                    payload = data.get("payload")
+                    if isinstance(payload, dict):
+                        for key in _PAGINATION_META_KEYS:
+                            payload.pop(key, None)
+                    line = json.dumps(data, ensure_ascii=False) + "\n"
+                out.write(line)
+        shutil.copystat(history.base_path, tmp)
+        os.replace(tmp, dest)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def is_codex_single_file(session_file: Union[str, Path]) -> bool:

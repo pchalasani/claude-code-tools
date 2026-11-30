@@ -350,3 +350,41 @@ def test_finder_export_broken_chain_keeps_old_export(chain: dict) -> None:
     chain["seg1"].unlink()
     handle_export_session(str(chain["base"]), dest_override=str(dest))
     assert dest.read_text() == "last good export\n"
+
+
+def test_write_flat_refuses_own_file(chain: dict) -> None:
+    """Copying a session onto its own base file is refused."""
+    before = chain["base"].read_bytes()
+    with pytest.raises(ValueError, match="own file"):
+        write_flat_codex_history(chain["base"], chain["base"])
+    assert chain["base"].read_bytes() == before
+
+
+def test_write_flat_keeps_permissions(chain: dict) -> None:
+    """The flat copy has the base file's permissions, not the umask's."""
+    chain["base"].chmod(0o600)
+    dest = chain["tmp"] / "flat.jsonl"
+    write_flat_codex_history(chain["base"], dest)
+    assert dest.stat().st_mode & 0o777 == 0o600
+
+
+def test_archived_copy_does_not_shadow_given_file(chain: dict) -> None:
+    """A stale archived copy of the newest rollout is not read instead."""
+    archived = chain["home"] / "archived_sessions" / chain["seg2"].name
+    archived.parent.mkdir(parents=True)
+    archived.write_bytes(chain["seg2"].read_bytes().split(b"\n")[0] + b"\n")
+    history = resolve_codex_history(chain["seg2"])
+    assert history.newest_path == chain["seg2"]
+    assert _texts(history.iter_text_lines())[-1] == "SEG2 final answer"
+
+
+def test_delete_relative_path_lists_base_once(
+    chain: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A relative path does not schedule the base twice for deletion."""
+    from claude_code_tools.delete_session import session_files_to_delete
+
+    monkeypatch.chdir(chain["base"].parent)
+    files = session_files_to_delete(Path(chain["base"].name))
+    assert len(files) == 3
+    assert len({f.absolute() for f in files}) == 3

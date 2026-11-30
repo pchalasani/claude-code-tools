@@ -36,7 +36,8 @@ def session_files_to_delete(session_file: Path) -> list[Path]:
         paginated = True  # a broken chain still owns all its files
     if not paginated and not is_codex_segment_file(session_file):
         return [session_file]
-    others = [f for f in codex_thread_files(session_file) if f != session_file]
+    given = session_file.absolute()
+    others = [f for f in codex_thread_files(session_file) if f != given]
     return [session_file, *others]
 
 
