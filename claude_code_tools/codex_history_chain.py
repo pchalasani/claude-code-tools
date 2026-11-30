@@ -308,13 +308,18 @@ def resolve_codex_history(
         base = _history_base(current, meta if current == _absolute(path) else None)
         if base is None:
             current_name = parse_codex_rollout_name(current.name)
-            if current_name is not None and current_name.is_segment:
-                # Every segment names its parent; a segment without a
-                # readable history_base (e.g. a torn first line) must
-                # not pass for a complete history.
+            if (
+                current_name is not None
+                and current_name.is_segment
+                and _read_session_meta(current) is None
+            ):
+                # A segment whose session_meta is unreadable (e.g. a torn
+                # first line) must not pass for a complete history. One
+                # with a readable meta and no history_base is a root:
+                # Codex writes those after a revert to before turn one.
                 raise CodexHistoryChainError(
                     f"Codex session history is incomplete: segment "
-                    f"{current} has no readable history_base"
+                    f"{current} has no readable session_meta"
                 )
             break
         parent_id, offset = base
@@ -377,7 +382,7 @@ def write_flat_codex_history(
     ):
         raise ValueError(f"Cannot copy a session onto its own file: {dest}")
     # Write a sibling temp file, then rename: dest is never left
-    # half-written, and it gets the base file's permissions.
+    # half-written; permissions are set before it is renamed into place.
     fd, tmp = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as out:
@@ -394,11 +399,14 @@ def write_flat_codex_history(
         # The copy holds every link's content: give it the newest
         # link's metadata and only the permission bits all links share,
         # so no link's private turns become more readable.
-        shutil.copystat(history.newest_path, tmp)
+        # (mkstemp made it 0600; it never becomes more open than that
+        # intersection, even briefly.)
         mode = 0o777
         for link in history.links:
             mode &= link.path.stat().st_mode
         os.chmod(tmp, mode & 0o777)
+        newest = history.newest_path.stat()
+        os.utime(tmp, ns=(newest.st_atime_ns, newest.st_mtime_ns))
         os.replace(tmp, dest)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)

@@ -522,3 +522,15 @@ def test_snapshot_reuses_one_listing(chain: dict) -> None:
         )
         assert resolve_codex_history(chain["base"]).newest_path == chain["seg2"]
     assert resolve_codex_history(chain["base"]).newest_path == seg3
+
+
+def test_root_segment_without_history_base_is_valid(tmp_path: Path) -> None:
+    """A revert to before turn one writes a segment with no parent."""
+    home = tmp_path / ".codex"
+    base = _rollout(home, "2026/11/07", "07-58-09", SESSION)
+    _write(base, _meta("/x", None), _msg("user", "reverted away"))
+    seg = _rollout(home, "2026/11/14", "16-38-20", SESSION, SEG1)
+    _write(seg, _meta("/x", None), _msg("user", "fresh start"))
+    history = resolve_codex_history(base)
+    assert [link.path for link in history.links] == [seg]
+    assert _texts(history.iter_text_lines()) == ["fresh start"]
