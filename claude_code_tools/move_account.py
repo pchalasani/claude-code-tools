@@ -461,8 +461,15 @@ def move_codex_session_between_homes(
     # possibly split across sessions/ and archived_sessions/); all of
     # them move, each keeping its relative path. Resolving the chain
     # first surfaces a broken chain before anything is copied.
-    paginated = resolve_codex_history(session_file).is_paginated
     thread_files = codex_thread_files(session_file)
+    paginated = resolve_codex_history(session_file).is_paginated
+    if codex_thread_files(session_file) != thread_files:
+        # A segment appeared between listing and resolving: the
+        # pagination check may not describe the listed files.
+        raise ValueError(
+            f"Session {session_id} changed while preparing the move "
+            "(session still running?); nothing copied"
+        )
     sources = thread_files if paginated else [session_file]
     clash_roots = ("sessions", "archived_sessions") if paginated else ("sessions",)
     pairs = []

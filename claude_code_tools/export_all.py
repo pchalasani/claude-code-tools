@@ -7,6 +7,7 @@ from typing import Optional
 from claude_code_tools.codex_history_chain import (
     CodexHistoryChainError,
     is_codex_segment_file,
+    iter_codex_history_lines,
     resolve_codex_history,
 )
 from claude_code_tools.export_session import export_with_yaml_frontmatter
@@ -62,21 +63,23 @@ def is_valid_codex_session(session_file: Path) -> bool:
     Returns:
         True if session has at least one conversation message
     """
+    # A paginated session's messages may all be in later segments.
     try:
-        with open(session_file, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    data = json.loads(line)
-                    # Codex conversation messages
-                    if data.get("type") == "response_item":
-                        payload = data.get("payload", {})
-                        if payload.get("type") == "message":
-                            return True
-                except json.JSONDecodeError:
-                    continue
+        for line in iter_codex_history_lines(session_file):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                data = json.loads(line)
+                # Codex conversation messages
+                if data.get("type") == "response_item":
+                    payload = data.get("payload", {})
+                    if payload.get("type") == "message":
+                        return True
+            except json.JSONDecodeError:
+                continue
+    except CodexHistoryChainError:
+        return True  # let the exporter report the broken chain
     except (OSError, IOError):
         pass
     return False

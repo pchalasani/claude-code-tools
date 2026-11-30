@@ -461,3 +461,37 @@ def test_copy_follows_destination_symlink(chain: dict) -> None:
     write_flat_codex_history(chain["base"], link)
     assert link.is_symlink()
     assert "SEG2 final answer" in target.read_text()
+
+
+def test_export_all_sees_messages_only_in_segments(tmp_path: Path) -> None:
+    """A metadata-only base with messages in a segment is exportable."""
+    from claude_code_tools.export_all import is_valid_codex_session
+
+    home = tmp_path / ".codex"
+    base = _rollout(home, "2026/11/07", "07-58-09", SESSION)
+    size = _write(base, _meta("/x", None))
+    seg = _rollout(home, "2026/11/14", "16-38-20", SESSION, SEG1)
+    _write(seg, _meta("/x", (SESSION, size)), _msg("user", "only here"))
+    assert is_valid_codex_session(base)
+
+
+def test_rpc_copy_reports_broken_chain(chain: dict) -> None:
+    """The finder's copy RPC reports a broken chain as an error."""
+    import subprocess
+    import sys
+
+    chain["seg1"].unlink()
+    request = {
+        "action": "copy",
+        "agent": "codex",
+        "file_path": str(chain["base"]),
+        "dest": str(chain["tmp"] / "copy.jsonl"),
+    }
+    out = subprocess.run(
+        [sys.executable, "-m", "claude_code_tools.action_rpc"],
+        input=json.dumps(request), capture_output=True, text=True,
+        timeout=60,
+    )
+    reply = json.loads(out.stdout.strip().splitlines()[-1])
+    assert reply["status"] == "error" and SEG1 in reply["message"]
+    assert not (chain["tmp"] / "copy.jsonl").exists()
