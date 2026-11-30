@@ -943,6 +943,10 @@ def copy_session_file(file_path: str, dest_override: str | None = None, silent: 
 
         dest_path = Path(dest).expanduser()
         source = Path(file_path)
+        if is_codex_segment_file(source):
+            # Name the copy after the session's base file: a lone file
+            # named as a segment would read as a broken chain.
+            source = resolve_codex_history(source).base_path
 
         # Determine if destination is a directory or file
         if dest_path.exists():

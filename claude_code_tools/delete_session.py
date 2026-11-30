@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -36,7 +37,7 @@ def session_files_to_delete(session_file: Path) -> list[Path]:
         paginated = True  # a broken chain still owns all its files
     if not paginated and not is_codex_segment_file(session_file):
         return [session_file]
-    given = session_file.absolute()
+    given = Path(os.path.abspath(session_file))
     others = [f for f in codex_thread_files(session_file) if f != given]
     return [session_file, *others]
 

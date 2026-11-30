@@ -33,6 +33,7 @@ itself and is read exactly as before.
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -233,15 +234,25 @@ def codex_thread_files(session_file: Union[str, Path]) -> list[Path]:
     parsed = parse_codex_rollout_name(path.name)
     if parsed is None:
         return [path]
-    files = {
+    # sessions/ first, then archived_sessions/, each sorted, so the
+    # first base listed is the live one.
+    roots = _search_roots(path)
+    files = {_absolute(path)}
+    files.update(
         candidate
-        for candidate, name in _iter_rollouts(
-            _search_roots(path), f"*{parsed.thread_id}*"
-        )
+        for candidate, name in _iter_rollouts(roots, f"*{parsed.thread_id}*")
         if name.thread_id == parsed.thread_id
-    }
-    files.add(path.absolute())
-    return sorted(files)
+    )
+
+    def rank(file: Path) -> tuple[int, Path]:
+        """Order files by search root, then by path."""
+        index = next(
+            (i for i, (root, _) in enumerate(roots) if root in file.parents),
+            len(roots),
+        )
+        return index, file
+
+    return sorted(files, key=rank)
 
 
 def resolve_codex_history(
@@ -280,7 +291,7 @@ def resolve_codex_history(
     # The given file stands for its rollout id; otherwise the first
     # copy found wins, and sessions/ is searched before
     # archived_sessions/, so a stale archived copy never shadows it.
-    thread_files = {parsed.rollout_id: (path, parsed)}
+    thread_files = {parsed.rollout_id: (_absolute(path), parsed)}
     for candidate, name in _iter_rollouts(roots, f"*{parsed.thread_id}*"):
         if name.thread_id == parsed.thread_id:
             thread_files.setdefault(name.rollout_id, (candidate, name))
@@ -312,7 +323,8 @@ def resolve_codex_history(
             raise CodexHistoryChainError(
                 f"Codex session history is incomplete: rollout "
                 f"{parent_id} (named by history_base in {current}) "
-                f"was not found under {', '.join(map(str, roots))}"
+                f"was not found under "
+                f"{', '.join(str(root) for root, _ in roots)}"
             )
         if parent.resolve() in seen:
             raise CodexHistoryChainError(
@@ -346,7 +358,6 @@ def write_flat_codex_history(
     Raises:
         CodexHistoryChainError: If the history chain is broken.
     """
-    import os
     import shutil
     import tempfile
 
@@ -374,7 +385,14 @@ def write_flat_codex_history(
                             payload.pop(key, None)
                     line = json.dumps(data, ensure_ascii=False) + "\n"
                 out.write(line)
-        shutil.copystat(history.base_path, tmp)
+        # The copy holds every link's content: give it the newest
+        # link's metadata and only the permission bits all links share,
+        # so no link's private turns become more readable.
+        shutil.copystat(history.newest_path, tmp)
+        mode = 0o777
+        for link in history.links:
+            mode &= link.path.stat().st_mode
+        os.chmod(tmp, mode & 0o777)
         os.replace(tmp, dest)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
@@ -570,27 +588,36 @@ def _check_offset(parent: Path, offset: int, child: Path) -> None:
             )
 
 
-def _search_roots(path: Path) -> list[Path]:
-    """Return the directories that may hold a rollout's siblings.
+def _absolute(path: Path) -> Path:
+    """Return an absolute path with ``..`` removed (no symlink following)."""
+    return Path(os.path.abspath(path))
+
+
+def _search_roots(path: Path) -> list[tuple[Path, bool]]:
+    """Return ``(directory, recursive)`` pairs that may hold siblings.
 
     For a file inside a Codex home (under ``sessions`` or
-    ``archived_sessions``), both trees of that home; otherwise the
-    file's own directory.
+    ``archived_sessions``), both trees of that home, searched
+    recursively; otherwise only the file's own directory, NOT
+    recursively -- a copy in ``$HOME`` must never pull in (or let
+    delete remove) the live rollouts deep below it.
     """
-    for ancestor in path.absolute().parents:
+    absolute = _absolute(path)
+    for ancestor in absolute.parents:
         if ancestor.name in _ROLLOUT_DIRS:
             home = ancestor.parent
-            return [home / name for name in _ROLLOUT_DIRS]
-    return [path.absolute().parent]
+            return [(home / name, True) for name in _ROLLOUT_DIRS]
+    return [(absolute.parent, False)]
 
 
 def _iter_rollouts(
-    roots: Iterable[Path], pattern: str
+    roots: Iterable[tuple[Path, bool]], pattern: str
 ) -> Iterator[tuple[Path, CodexRolloutName]]:
-    """Yield rollout files below ``roots`` whose name matches."""
-    for root in roots:
+    """Yield rollout files in ``roots`` whose name matches, in order."""
+    for root, recursive in roots:
+        glob = root.rglob if recursive else root.glob
         try:
-            candidates = list(root.rglob(f"rollout-{pattern}.jsonl"))
+            candidates = sorted(glob(f"rollout-{pattern}.jsonl"))
         except OSError:
             continue
         for candidate in candidates:
@@ -599,7 +626,9 @@ def _iter_rollouts(
                 yield candidate, parsed
 
 
-def _find_rollout(roots: Iterable[Path], rollout_id: str) -> Optional[Path]:
+def _find_rollout(
+    roots: Iterable[tuple[Path, bool]], rollout_id: str
+) -> Optional[Path]:
     """Find the rollout file with a given rollout id, if any.
 
     A rollout id may belong to another thread (a paginated fork

@@ -388,3 +388,53 @@ def test_delete_relative_path_lists_base_once(
     files = session_files_to_delete(Path(chain["base"].name))
     assert len(files) == 3
     assert len({f.absolute() for f in files}) == 3
+
+
+def test_copy_outside_home_ignores_live_rollouts(chain: dict) -> None:
+    """A copied base outside a Codex home never reaches the live chain."""
+    from claude_code_tools.delete_session import session_files_to_delete
+
+    copy = chain["tmp"] / chain["base"].name  # tmp holds .codex below it
+    copy.write_bytes(chain["base"].read_bytes())
+    assert codex_thread_files(copy) == [copy]
+    assert session_files_to_delete(copy) == [copy]
+
+
+def test_flat_copy_mode_is_most_restrictive(chain: dict) -> None:
+    """A private link keeps the flat copy private."""
+    chain["base"].chmod(0o644)
+    chain["seg2"].chmod(0o600)
+    dest = chain["tmp"] / "flat.jsonl"
+    write_flat_codex_history(chain["base"], dest)
+    assert dest.stat().st_mode & 0o777 == 0o600
+
+
+def test_live_base_listed_before_archived_copy(chain: dict) -> None:
+    """A stale archived base sorts after the live one."""
+    archived = chain["home"] / "archived_sessions" / chain["base"].name
+    archived.parent.mkdir(parents=True)
+    archived.write_bytes(chain["base"].read_bytes()[:10])
+    files = codex_thread_files(chain["seg2"])
+    bases = [f for f in files if not is_codex_segment_file(f)]
+    assert bases == [chain["base"], archived]
+
+
+def test_dotdot_path_listed_once(chain: dict) -> None:
+    """A path spelled with .. is the same file, listed once."""
+    day = chain["base"].parent
+    odd = day / ".." / day.name / chain["base"].name
+    assert len(codex_thread_files(odd)) == 3
+
+
+def test_copy_segment_names_copy_after_base(chain: dict) -> None:
+    """Copying by segment path yields a base-named, readable file."""
+    from claude_code_tools.find_codex_session import copy_session_file
+
+    out = chain["tmp"] / "out"
+    out.mkdir()
+    copy_session_file(str(chain["seg2"]), dest_override=str(out) + "/", silent=True)
+    copied = out / chain["base"].name
+    assert copied.exists()
+    assert _texts(resolve_codex_history(copied).iter_text_lines())[-1] == (
+        "SEG2 final answer"
+    )
