@@ -61,17 +61,18 @@ def get_session_info(session_file: Path, whole_chain: bool = True) -> dict:
     history = resolve_codex_history(session_file) if whole_chain else None
     lines: Iterable[str]
     if history is not None and history.is_paginated:
-        lines = list(history.iter_text_lines())
+        lines = history.iter_text_lines()  # streamed: chains can be GBs
     else:
         with open(session_file, 'r') as f:
             lines = f.readlines()
 
-    total_lines = len(lines)
+    total_lines = 0
     first_timestamp = None
     last_timestamp = None
     last_user_msg = None
 
     for line in lines:
+        total_lines += 1
         try:
             data = json.loads(line.strip())
 

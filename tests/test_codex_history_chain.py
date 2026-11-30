@@ -495,3 +495,30 @@ def test_rpc_copy_reports_broken_chain(chain: dict) -> None:
     reply = json.loads(out.stdout.strip().splitlines()[-1])
     assert reply["status"] == "error" and SEG1 in reply["message"]
     assert not (chain["tmp"] / "copy.jsonl").exists()
+
+
+def test_write_flat_refuses_read_only_destination(chain: dict) -> None:
+    """A read-only existing destination is not silently replaced."""
+    dest = chain["tmp"] / "backup.jsonl"
+    dest.write_text("keep me\n")
+    dest.chmod(0o444)
+    with pytest.raises(PermissionError):
+        write_flat_codex_history(chain["base"], dest)
+    assert dest.read_text() == "keep me\n"
+
+
+def test_snapshot_reuses_one_listing(chain: dict) -> None:
+    """Inside a snapshot a later segment is invisible; outside, seen."""
+    from claude_code_tools.codex_history_chain import codex_listing_snapshot
+
+    seg3_id = "01a1f111-0000-7000-8000-000000000003"
+    with codex_listing_snapshot():
+        assert resolve_codex_history(chain["base"]).newest_path == chain["seg2"]
+        seg3 = _rollout(chain["home"], "2026/11/20", "10-00-00", SESSION, seg3_id)
+        _write(
+            seg3,
+            _meta("/x", (SEG2, chain["seg2"].stat().st_size)),
+            _msg("user", "SEG3"),
+        )
+        assert resolve_codex_history(chain["base"]).newest_path == chain["seg2"]
+    assert resolve_codex_history(chain["base"]).newest_path == seg3

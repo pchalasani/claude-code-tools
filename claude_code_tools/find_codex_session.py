@@ -34,6 +34,7 @@ from claude_code_tools.session_menu import (
 )
 from claude_code_tools.node_menu_ui import run_node_menu_ui
 from claude_code_tools.codex_history_chain import (
+    codex_listing_snapshot,
     CodexHistoryChainError,
     codex_thread_files,
     codex_thread_id_from_filename,
@@ -311,6 +312,7 @@ def _latest(path: Path, segments: dict[str, Path]) -> Path:
     return max(path, segments.get(session_id or "", path))
 
 
+@codex_listing_snapshot()  # one tree listing per batch
 def find_sessions(
     codex_home: Path,
     keywords: list[str],

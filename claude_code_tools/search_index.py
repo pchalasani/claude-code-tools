@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from claude_code_tools.codex_history_chain import (
+    codex_listing_snapshot,
     parse_codex_rollout_name,
     resolve_codex_history,
 )
@@ -789,6 +790,7 @@ class SessionIndex:
         except Exception as e:
             return {"_skip_reason": "parse_error", "_error": str(e)}
 
+    @codex_listing_snapshot()  # one tree listing per batch
     def index_from_jsonl(
         self,
         jsonl_files: list[Path],

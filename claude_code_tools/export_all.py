@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Optional
 
 from claude_code_tools.codex_history_chain import (
+    codex_listing_snapshot,
     CodexHistoryChainError,
     is_codex_segment_file,
     iter_codex_history_lines,
@@ -221,6 +222,7 @@ def needs_export(session_file: Path, export_file: Path) -> bool:
     return session_mtime > export_mtime
 
 
+@codex_listing_snapshot()  # one tree listing per batch
 def collect_sessions_to_export(
     claude_home: Optional[Path] = None,
     codex_home: Optional[Path] = None,
@@ -302,6 +304,7 @@ def export_single_session(
     return result
 
 
+@codex_listing_snapshot()  # one tree listing per batch
 def export_all_sessions(
     claude_home: Optional[Path] = None,
     codex_home: Optional[Path] = None,

@@ -32,6 +32,7 @@ itself and is read exactly as before.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -240,7 +241,7 @@ def codex_thread_files(session_file: Union[str, Path]) -> list[Path]:
     files = {_absolute(path)}
     files.update(
         candidate
-        for candidate, name in _iter_rollouts(roots, f"*{parsed.thread_id}*")
+        for candidate, name in _iter_rollouts(roots, parsed.thread_id)
         if name.thread_id == parsed.thread_id
     )
 
@@ -292,7 +293,7 @@ def resolve_codex_history(
     # copy found wins, and sessions/ is searched before
     # archived_sessions/, so a stale archived copy never shadows it.
     thread_files = {parsed.rollout_id: (_absolute(path), parsed)}
-    for candidate, name in _iter_rollouts(roots, f"*{parsed.thread_id}*"):
+    for candidate, name in _iter_rollouts(roots, parsed.thread_id):
         if name.thread_id == parsed.thread_id:
             thread_files.setdefault(name.rollout_id, (candidate, name))
     newest_path, _ = max(
@@ -304,7 +305,7 @@ def resolve_codex_history(
     seen = {newest_path.resolve()}
     current = newest_path
     while True:
-        base = _history_base(current)
+        base = _history_base(current, meta if current == _absolute(path) else None)
         if base is None:
             current_name = parse_codex_rollout_name(current.name)
             if current_name is not None and current_name.is_segment:
@@ -368,6 +369,9 @@ def write_flat_codex_history(
     dest = Path(dest)
     if dest.is_symlink():
         dest = dest.resolve()  # update the link's target, as copy2 does
+    if dest.exists() and not os.access(dest, os.W_OK):
+        # copy2 would fail to open it; a rename would silently replace it.
+        raise PermissionError(f"Destination is not writable: {dest}")
     if dest.exists() and any(
         os.path.samefile(dest, link.path) for link in history.links
     ):
@@ -539,13 +543,20 @@ def _is_paginated_meta(meta: Optional[dict]) -> bool:
     )
 
 
-def _history_base(path: Path) -> Optional[tuple[str, int]]:
+def _history_base(
+    path: Path, meta: Optional[dict] = None
+) -> Optional[tuple[str, int]]:
     """Return ``(parent rollout id, end_byte_offset)`` of a rollout.
+
+    Args:
+        path: The rollout file.
+        meta: Its session_meta payload, if already read.
 
     Raises:
         CodexHistoryChainError: If ``history_base`` is malformed.
     """
-    meta = _read_session_meta(path)
+    if meta is None:
+        meta = _read_session_meta(path)
     if meta is None:
         return None
     base = meta.get("history_base")
@@ -620,19 +631,71 @@ def _search_roots(path: Path) -> list[tuple[Path, bool]]:
     return [(home / name, True) for name in _ROLLOUT_DIRS]
 
 
-def _iter_rollouts(
-    roots: Iterable[tuple[Path, bool]], pattern: str
-) -> Iterator[tuple[Path, CodexRolloutName]]:
-    """Yield rollout files in ``roots`` whose name matches, in order."""
-    for root, recursive in roots:
-        glob = root.rglob if recursive else root.glob
-        try:
-            candidates = sorted(glob(f"rollout-{pattern}.jsonl"))
-        except OSError:
+# Listing snapshots: {(root, recursive): {id: [files]}}, active only
+# inside codex_listing_snapshot(). Outside one every lookup scans
+# afresh, so safety checks (move, delete) always see the disk as it is.
+_snapshot: Optional[
+    dict[tuple[Path, bool], dict[str, list[tuple[Path, CodexRolloutName]]]]
+] = None
+
+
+@contextlib.contextmanager
+def codex_listing_snapshot() -> Iterator[None]:
+    """Reuse one directory listing for every chain lookup in a batch.
+
+    Resolving thousands of sessions (indexing, listings, export-all)
+    would otherwise rescan the rollout tree once per session. Inside
+    this block each tree is listed once, on first use: the batch sees
+    the files as of that moment, and a segment created later is seen
+    by the next batch. Nested blocks share the outer snapshot.
+
+    Yields:
+        None.
+    """
+    global _snapshot
+    if _snapshot is not None:
+        yield
+        return
+    _snapshot = {}
+    try:
+        yield
+    finally:
+        _snapshot = None
+
+
+def _listing(
+    root: Path, recursive: bool
+) -> dict[str, list[tuple[Path, CodexRolloutName]]]:
+    """Map thread ids and rollout ids to the rollout files below root."""
+    key = (root, recursive)
+    if _snapshot is not None and key in _snapshot:
+        return _snapshot[key]
+    glob = root.rglob if recursive else root.glob
+    by_id: dict[str, list[tuple[Path, CodexRolloutName]]] = {}
+    try:
+        candidates = sorted(glob("rollout-*.jsonl"))
+    except OSError:
+        candidates = []
+    for candidate in candidates:
+        parsed = parse_codex_rollout_name(candidate.name)
+        if parsed is None:
             continue
-        for candidate in candidates:
-            parsed = parse_codex_rollout_name(candidate.name)
-            if parsed is not None and candidate.is_file():
+        by_id.setdefault(parsed.thread_id, []).append((candidate, parsed))
+        if parsed.is_segment:
+            by_id.setdefault(parsed.rollout_id, []).append((candidate, parsed))
+    if _snapshot is not None:
+        _snapshot[key] = by_id
+    return by_id
+
+
+def _iter_rollouts(
+    roots: Iterable[tuple[Path, bool]], some_id: str
+) -> Iterator[tuple[Path, CodexRolloutName]]:
+    """Yield rollout files in ``roots`` whose thread or rollout id is
+    ``some_id``, root by root, in path order."""
+    for root, recursive in roots:
+        for candidate, parsed in _listing(root, recursive).get(some_id, []):
+            if candidate.is_file():
                 yield candidate, parsed
 
 
@@ -644,7 +707,7 @@ def _find_rollout(
     A rollout id may belong to another thread (a paginated fork
     inherits its source thread's history).
     """
-    for candidate, name in _iter_rollouts(roots, f"*{rollout_id}"):
+    for candidate, name in _iter_rollouts(roots, rollout_id):
         if name.rollout_id == rollout_id:
             return candidate
     return None

@@ -24,6 +24,7 @@ from typing import List, Optional, Tuple
 
 from claude_code_tools.codex_history_chain import (
     CodexHistoryChainError,
+    is_codex_single_file,
     resolve_codex_history,
 )
 from claude_code_tools.export_codex_session import resolve_session_path
@@ -273,8 +274,18 @@ def codex_continue(
             }
         }
 
-        # Read the new session file and modify first line
-        if new_session_file.exists():
+        # Read the new session file and modify first line -- only when it
+        # holds the whole history: rewriting a paginated base would shift
+        # the byte offsets its segments inherit.
+        if new_session_file.exists() and not is_codex_single_file(
+            new_session_file
+        ):
+            print(
+                "⚠️  Not adding continue_metadata: the new session already "
+                "spans several rollout files",
+                file=sys.stderr,
+            )
+        elif new_session_file.exists():
             with open(new_session_file, "r") as f:
                 lines = f.readlines()
 
