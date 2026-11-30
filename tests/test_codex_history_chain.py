@@ -438,3 +438,26 @@ def test_copy_segment_names_copy_after_base(chain: dict) -> None:
     assert _texts(resolve_codex_history(copied).iter_text_lines())[-1] == (
         "SEG2 final answer"
     )
+
+
+def test_dir_named_sessions_is_not_a_codex_home(tmp_path: Path) -> None:
+    """Only Codex's exact layout counts as a home for sibling search."""
+    live_home = tmp_path / "sessions" / "project" / ".codex"
+    live = _rollout(live_home, "2026/11/07", "07-58-09", SESSION)
+    _write(live, _meta("/x", None), _msg("user", "live"))
+    backup_dir = tmp_path / "sessions" / "backups"
+    backup_dir.mkdir(parents=True)
+    backup = backup_dir / live.name
+    backup.write_bytes(live.read_bytes())
+    assert codex_thread_files(backup) == [backup]
+
+
+def test_copy_follows_destination_symlink(chain: dict) -> None:
+    """A symlinked destination has its target updated, like copy2."""
+    target = chain["tmp"] / "real.jsonl"
+    target.write_text("old\n")
+    link = chain["tmp"] / "link.jsonl"
+    link.symlink_to(target)
+    write_flat_codex_history(chain["base"], link)
+    assert link.is_symlink()
+    assert "SEG2 final answer" in target.read_text()

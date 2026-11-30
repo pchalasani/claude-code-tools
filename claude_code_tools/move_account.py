@@ -516,12 +516,14 @@ def move_codex_session_between_homes(
                     "changed during the copy (session still running?); "
                     "source untouched"
                 )
-        if codex_thread_files(session_file) != thread_files:
-            # A live Codex started a new segment mid-move: removing the
-            # sources would strand it without its parents.
+        if codex_thread_files(session_file) != thread_files or any(
+            src.stat().st_size != dest.stat().st_size for src, dest in pairs
+        ):
+            # A live Codex started a new segment or appended to one
+            # already copied: removing the sources would lose it.
             raise ValueError(
-                f"Session {session_id} gained a rollout file during the "
-                "move (session still running?); source untouched"
+                f"Session {session_id} changed during the move "
+                "(session still running?); source untouched"
             )
         if paginated:
             # The copied chain must resolve on its own in the target.

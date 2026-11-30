@@ -108,7 +108,15 @@ def main() -> None:
                 _error("Missing dest")
             # Use file_path if available (from search), otherwise reconstruct
             if file_path:
-                from claude_code_tools.find_claude_session import copy_session_file
+                if agent == "codex":
+                    # Copies a paginated session's whole history chain.
+                    from claude_code_tools.find_codex_session import (
+                        copy_session_file,
+                    )
+                else:
+                    from claude_code_tools.find_claude_session import (
+                        copy_session_file,
+                    )
                 _quiet_call(copy_session_file, file_path, dest_override=dest, silent=True)
                 _ok(f"Copied to {dest}", dest)
             elif agent == "claude":

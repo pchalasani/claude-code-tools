@@ -366,6 +366,8 @@ def write_flat_codex_history(
         shutil.copy2(history.base_path, dest)
         return
     dest = Path(dest)
+    if dest.is_symlink():
+        dest = dest.resolve()  # update the link's target, as copy2 does
     if dest.exists() and any(
         os.path.samefile(dest, link.path) for link in history.links
     ):
@@ -603,11 +605,19 @@ def _search_roots(path: Path) -> list[tuple[Path, bool]]:
     delete remove) the live rollouts deep below it.
     """
     absolute = _absolute(path)
-    for ancestor in absolute.parents:
-        if ancestor.name in _ROLLOUT_DIRS:
-            home = ancestor.parent
-            return [(home / name, True) for name in _ROLLOUT_DIRS]
-    return [(absolute.parent, False)]
+    parents = absolute.parents
+    # Codex's fixed layout: sessions/YYYY/MM/DD/<file> or
+    # archived_sessions/<file>. Any other directory that merely has
+    # such a name somewhere above it is not a Codex home.
+    if len(parents) > 3 and parents[3].name == "sessions" and all(
+        parents[i].name.isdigit() for i in range(3)
+    ):
+        home = parents[3].parent
+    elif len(parents) > 1 and parents[0].name == "archived_sessions":
+        home = parents[0].parent
+    else:
+        return [(absolute.parent, False)]
+    return [(home / name, True) for name in _ROLLOUT_DIRS]
 
 
 def _iter_rollouts(

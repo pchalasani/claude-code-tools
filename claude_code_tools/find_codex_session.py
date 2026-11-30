@@ -35,6 +35,7 @@ from claude_code_tools.session_menu import (
 from claude_code_tools.node_menu_ui import run_node_menu_ui
 from claude_code_tools.codex_history_chain import (
     CodexHistoryChainError,
+    codex_thread_files,
     codex_thread_id_from_filename,
     is_codex_segment_file,
     parse_codex_rollout_name,
@@ -943,16 +944,22 @@ def copy_session_file(file_path: str, dest_override: str | None = None, silent: 
 
         dest_path = Path(dest).expanduser()
         source = Path(file_path)
+        # A copy made from a segment path is named after the session's
+        # own base file: a lone file named as a segment reads as a
+        # broken chain.
+        copy_name = source.name
         if is_codex_segment_file(source):
-            # Name the copy after the session's base file: a lone file
-            # named as a segment would read as a broken chain.
-            source = resolve_codex_history(source).base_path
+            copy_name = next(
+                (f.name for f in codex_thread_files(source)
+                 if not is_codex_segment_file(f)),
+                source.name,
+            )
 
         # Determine if destination is a directory or file
         if dest_path.exists():
             if dest_path.is_dir():
                 # Copy into directory with original filename
-                dest_file = dest_path / source.name
+                dest_file = dest_path / copy_name
             else:
                 # Copy to specified file
                 dest_file = dest_path
@@ -963,7 +970,7 @@ def copy_session_file(file_path: str, dest_override: str | None = None, silent: 
                 create = input(f"Directory {dest_path} does not exist. Create it? [y/N]: ").strip().lower()
                 if create in ('y', 'yes'):
                     dest_path.mkdir(parents=True, exist_ok=True)
-                    dest_file = dest_path / source.name
+                    dest_file = dest_path / copy_name
                 else:
                     print("Cancelled.")
                     return
