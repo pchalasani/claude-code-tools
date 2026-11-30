@@ -1,0 +1,264 @@
+"""Tests for Codex paginated-history chains (issue #274).
+
+A synthetic chain is written to a real tmp Codex home: a base file
+plus two segments, where the base holds an abandoned turn past the
+byte offset its child inherits. No mocks.
+"""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from claude_code_tools.codex_history_chain import (
+    CodexHistoryChainError,
+    codex_thread_files,
+    codex_thread_id_from_filename,
+    is_codex_segment_file,
+    iter_codex_history_lines,
+    parse_codex_rollout_name,
+    resolve_codex_history,
+)
+from claude_code_tools.port_codex_to_claude import (
+    port_codex_session_to_claude,
+)
+from claude_code_tools.port_service import PortSessionError, port_codex_session
+from claude_code_tools.session_utils import get_session_uuid
+
+SESSION = "01a1b616-7dae-7053-83ca-6e91f2acb866"
+SEG1 = "01a1dbff-409b-7c63-b407-e275e0da8145"
+SEG2 = "01a1e6fc-9a41-7b50-b1c0-bd9d85360256"
+FORK = "01a1f000-0000-7000-8000-000000000001"
+
+
+def _line(record: dict) -> bytes:
+    """Encode one JSONL record."""
+    return (json.dumps(record) + "\n").encode("utf-8")
+
+
+def _meta(cwd: str, base: tuple[str, int] | None, sid: str = SESSION) -> bytes:
+    """Build a paginated session_meta line."""
+    payload: dict = {
+        "id": sid,
+        "session_id": sid,
+        "timestamp": "2026-11-07T07:58:09.000Z",
+        "cwd": cwd,
+        "git": {"branch": "main"},
+        "history_mode": "paginated",
+    }
+    if base is not None:
+        payload["history_base"] = {
+            "thread_id": base[0],
+            "end_ordinal_exclusive": 0,
+            "end_byte_offset": base[1],
+        }
+    return _line(
+        {"timestamp": payload["timestamp"], "type": "session_meta",
+         "payload": payload}
+    )
+
+
+def _msg(role: str, text: str, ts: str = "2026-11-07T08:00:00.000Z") -> bytes:
+    """Build a response_item message line."""
+    return _line(
+        {
+            "timestamp": ts,
+            "type": "response_item",
+            "payload": {
+                "type": "message",
+                "role": role,
+                "content": [{"type": "input_text", "text": text}],
+            },
+        }
+    )
+
+
+def _write(path: Path, *parts: bytes) -> int:
+    """Write a rollout file; return its size."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = b"".join(parts)
+    path.write_bytes(data)
+    return len(data)
+
+
+def _rollout(home: Path, day: str, stamp: str, sid: str, seg: str = "") -> Path:
+    """Compute a rollout path under a Codex home."""
+    suffix = f"_{seg}" if seg else ""
+    y, m, d = day.split("/")
+    return home / "sessions" / y / m / d / (
+        f"rollout-{y}-{m}-{d}T{stamp}-{sid}{suffix}.jsonl"
+    )
+
+
+@pytest.fixture
+def chain(tmp_path: Path) -> dict:
+    """A base + 2 segment chain; the base has bytes past the offset."""
+    home = tmp_path / ".codex"
+    cwd = str(tmp_path / "proj")
+    base = _rollout(home, "2026/11/07", "07-58-09", SESSION)
+    kept = [
+        _meta(cwd, None),
+        _msg("user", "BASE question one"),
+        _msg("assistant", "BASE answer one"),
+    ]
+    abandoned = [_msg("user", "ABANDONED interrupted turn")]
+    _write(base, *kept, *abandoned)
+    base_offset = len(b"".join(kept))
+
+    seg1 = _rollout(home, "2026/11/14", "16-38-20", SESSION, SEG1)
+    seg1_parts = [
+        _meta(cwd, (SESSION, base_offset)),
+        _msg("user", "SEG1 question two"),
+        _msg("assistant", "SEG1 answer two"),
+    ]
+    seg1_size = _write(seg1, *seg1_parts)
+
+    seg2 = _rollout(home, "2026/11/16", "19-51-16", SESSION, SEG2)
+    _write(
+        seg2,
+        _meta(cwd, (SEG1, seg1_size)),
+        _msg("user", "SEG2 final question", "2026-11-30T02:27:11.000Z"),
+        _msg("assistant", "SEG2 final answer", "2026-11-30T02:27:15.000Z"),
+    )
+    return {"home": home, "base": base, "seg1": seg1, "seg2": seg2,
+            "tmp": tmp_path}
+
+
+def _texts(lines) -> list[str]:
+    """Extract message texts from history lines."""
+    out = []
+    for line in lines:
+        data = json.loads(line)
+        if data["type"] == "response_item":
+            out.append(data["payload"]["content"][0]["text"])
+    return out
+
+
+def test_parse_segment_and_base_names() -> None:
+    """Segment names yield the thread id, never the segment id."""
+    seg = f"rollout-2026-11-14T16-38-20-{SESSION}_{SEG1}.jsonl"
+    base = f"rollout-2026-11-07T07-58-09-{SESSION}.jsonl"
+    parsed = parse_codex_rollout_name(seg)
+    assert parsed is not None and parsed.is_segment
+    assert (parsed.thread_id, parsed.rollout_id) == (SESSION, SEG1)
+    assert not parse_codex_rollout_name(base).is_segment
+    assert is_codex_segment_file(seg) and not is_codex_segment_file(base)
+    assert codex_thread_id_from_filename(seg[:-6]) == SESSION
+    assert get_session_uuid(seg) == SESSION
+    assert get_session_uuid(seg[:-6]) == SESSION
+    assert get_session_uuid(base) == SESSION
+    assert parse_codex_rollout_name("notes.jsonl") is None
+
+
+def test_full_history_in_order_respecting_offsets(chain: dict) -> None:
+    """The chain is read base-first, cut at each end_byte_offset."""
+    history = resolve_codex_history(chain["base"])
+    assert [link.path for link in history.links] == [
+        chain["base"], chain["seg1"], chain["seg2"]
+    ]
+    assert history.links[-1].end_byte_offset is None
+    lines = list(history.iter_text_lines())
+    assert _texts(lines) == [
+        "BASE question one", "BASE answer one",
+        "SEG1 question two", "SEG1 answer two",
+        "SEG2 final question", "SEG2 final answer",
+    ]
+    metas = [ln for ln in lines if json.loads(ln)["type"] == "session_meta"]
+    assert len(metas) == 1
+    assert "history_base" not in json.loads(metas[0])["payload"]
+
+
+def test_any_link_resolves_to_newest(chain: dict) -> None:
+    """Starting from a middle segment still reads the whole session."""
+    history = resolve_codex_history(chain["seg1"])
+    assert history.newest_path == chain["seg2"]
+    assert history.base_path == chain["base"]
+
+
+def test_non_paginated_reads_file_unchanged(tmp_path: Path) -> None:
+    """A plain rollout resolves to itself and reads byte-identically."""
+    path = tmp_path / ".codex/sessions/2026/07/16" / (
+        f"rollout-2026-07-16T20-41-57-{SESSION}.jsonl"
+    )
+    path.parent.mkdir(parents=True)
+    plain = json.dumps({"type": "session_meta", "payload": {"id": SESSION}})
+    path.write_text(f"{plain}\nnot json\n\n", encoding="utf-8")
+    history = resolve_codex_history(path)
+    assert len(history.links) == 1 and not history.is_paginated
+    assert "".join(iter_codex_history_lines(path)) == path.read_text()
+
+
+def test_missing_link_fails_loudly(chain: dict) -> None:
+    """A missing middle segment names the missing rollout id."""
+    chain["seg1"].unlink()
+    with pytest.raises(CodexHistoryChainError, match=SEG1):
+        resolve_codex_history(chain["base"])
+
+
+def test_offset_past_end_fails(chain: dict) -> None:
+    """A truncated parent cannot silently shorten the history."""
+    data = chain["seg1"].read_bytes()
+    chain["seg1"].write_bytes(data[: len(data) // 2])
+    with pytest.raises(CodexHistoryChainError, match="has only"):
+        resolve_codex_history(chain["base"])
+
+
+def test_offset_mid_line_fails(chain: dict) -> None:
+    """An offset that does not end a whole line is rejected."""
+    data = chain["seg1"].read_bytes()
+    chain["seg1"].write_bytes(data[:-1] + b" \n")
+    with pytest.raises(CodexHistoryChainError, match="mid-line"):
+        resolve_codex_history(chain["base"])
+
+
+def test_thread_files_lists_every_link(chain: dict) -> None:
+    """All of a session's files are found (for move/delete)."""
+    assert codex_thread_files(chain["base"]) == sorted(
+        [chain["base"], chain["seg1"], chain["seg2"]]
+    )
+
+
+def test_parent_found_in_archived_sessions(chain: dict) -> None:
+    """A link moved to archived_sessions still resolves."""
+    archived = chain["home"] / "archived_sessions" / chain["seg1"].name
+    archived.parent.mkdir(parents=True)
+    chain["seg1"].rename(archived)
+    history = resolve_codex_history(chain["base"])
+    assert history.links[1].path == archived
+
+
+def test_paginated_fork_uses_newest_meta(chain: dict) -> None:
+    """A fork inheriting another thread's history keeps its own meta."""
+    seg2_size = chain["seg2"].stat().st_size
+    fork = _rollout(chain["home"], "2026/11/20", "10-00-00", FORK)
+    _write(
+        fork,
+        _meta("/fork/cwd", (SEG2, seg2_size), sid=FORK),
+        _msg("user", "FORK question"),
+    )
+    lines = list(resolve_codex_history(fork).iter_text_lines())
+    metas = [json.loads(ln) for ln in lines
+             if json.loads(ln)["type"] == "session_meta"]
+    assert [m["payload"]["id"] for m in metas] == [FORK]
+    assert _texts(lines)[0] == "BASE question one"
+    assert _texts(lines)[-1] == "FORK question"
+
+
+def test_port_includes_every_segment(chain: dict) -> None:
+    """Porting the base file carries the final segment's messages."""
+    claude_home = chain["tmp"] / ".claude"
+    new_id, out = port_codex_session_to_claude(chain["base"], claude_home)
+    body = out.read_text()
+    assert "SEG2 final answer" in body and "SEG1 question two" in body
+    assert "BASE question one" in body
+    assert "ABANDONED" not in body
+    first = json.loads(body.splitlines()[0])
+    assert first["sessionId"] == new_id
+
+
+def test_port_missing_link_is_user_error(chain: dict) -> None:
+    """A broken chain is a reported port failure, never partial."""
+    chain["seg1"].unlink()
+    with pytest.raises(PortSessionError, match=SEG1):
+        port_codex_session(chain["base"], claude_home=str(chain["tmp"]))
+    assert not (chain["tmp"] / "projects").exists()

@@ -1,0 +1,525 @@
+"""Read Codex sessions whose history spans several rollout files.
+
+Codex 0.171+ stores a long session as a chain of rollout files
+("paginated history"): one base file plus segment files.
+
+- Base: ``rollout-<ts>-<THREAD>.jsonl``
+- Segment: ``rollout-<ts>-<THREAD>_<ROLLOUT>.jsonl``
+
+Line 1 of every segment is a ``session_meta`` record whose payload
+carries ``history_base = {"thread_id": <parent rollout id>,
+"end_ordinal_exclusive": N, "end_byte_offset": B}``. The parent
+rollout id is the previous segment's rollout id, or the thread id for
+the base file. Only the bytes ``[0, B)`` of the parent belong to this
+lineage; anything the parent holds past ``B`` (an interrupted turn
+that was later rewound, for example) is not part of the history.
+
+Each rollout contributes only its local delta: Codex drops the
+``session_meta`` record of every segment and keeps one canonical
+session meta. The current rollout of a thread is the newest file by
+(filename timestamp, rollout id), matching Codex's own
+``find_thread_path_by_id_str``. All of this mirrors the Codex source
+(``codex-rs/rollout/src/list.rs`` and
+``codex-rs/thread-store/src/local/model_context.rs``, tag
+``rust-v0.171.0``).
+
+The base file is the session's handle throughout this package:
+lookups, listings and the search index all name the base file, and
+every reader that needs the full history passes that path to
+:func:`resolve_codex_history`. A non-paginated rollout resolves to
+itself and is read exactly as before.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterable, Iterator, Optional, Union
+
+_UUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+_ROLLOUT_NAME = re.compile(
+    rf"^rollout-(\d{{4}}-\d{{2}}-\d{{2}}T\d{{2}}-\d{{2}}-\d{{2}})-"
+    rf"({_UUID})(?:_({_UUID}))?\.jsonl$"
+)
+# Directories under a Codex home that hold rollout files.
+_ROLLOUT_DIRS = ("sessions", "archived_sessions")
+# A session_meta line names its type within its first few hundred
+# bytes; only lines passing this cheap check are JSON-parsed.
+_META_PROBE = b'"session_meta"'
+_META_PROBE_BYTES = 256
+
+
+class CodexHistoryChainError(ValueError):
+    """A paginated Codex session's history chain is broken.
+
+    Raised instead of silently reading a partial history: the message
+    names the missing or inconsistent file. It subclasses ValueError
+    so callers that already report malformed-session errors surface
+    it to the user.
+    """
+
+
+@dataclass(frozen=True)
+class CodexRolloutName:
+    """The parsed parts of a Codex rollout filename.
+
+    Attributes:
+        timestamp: The ``YYYY-MM-DDTHH-MM-SS`` filename timestamp.
+        thread_id: The session (thread) id.
+        rollout_id: The rollout id; equals ``thread_id`` for a base
+            file.
+    """
+
+    timestamp: str
+    thread_id: str
+    rollout_id: str
+
+    @property
+    def is_segment(self) -> bool:
+        """Whether this names a segment (not a base) rollout file."""
+        return self.rollout_id != self.thread_id
+
+
+@dataclass(frozen=True)
+class ChainLink:
+    """One rollout file of a history chain.
+
+    Attributes:
+        path: The rollout file.
+        end_byte_offset: Read only bytes ``[0, end_byte_offset)``;
+            None reads the whole file (the newest link, still live).
+    """
+
+    path: Path
+    end_byte_offset: Optional[int]
+
+
+@dataclass(frozen=True)
+class CodexHistory:
+    """A resolved Codex session history, oldest rollout first.
+
+    Attributes:
+        links: The chain's rollout files, base first, newest last.
+    """
+
+    links: tuple[ChainLink, ...]
+
+    @property
+    def base_path(self) -> Path:
+        """The oldest rollout file of the chain."""
+        return self.links[0].path
+
+    @property
+    def newest_path(self) -> Path:
+        """The current (newest) rollout file of the chain."""
+        return self.links[-1].path
+
+    @property
+    def is_paginated(self) -> bool:
+        """Whether the history spans more than one rollout file."""
+        return len(self.links) > 1
+
+    def iter_text_lines(self) -> Iterator[str]:
+        """Yield the history's JSONL lines as text, in order.
+
+        A single-file history is read exactly as a plain text-mode
+        file read (UTF-8, undecodable bytes replaced). For a chain,
+        each link is read up to its ``end_byte_offset`` and the
+        ``session_meta`` records of every link after the first are
+        dropped, as Codex does when it replays a lineage.
+
+        Yields:
+            Each line, including its trailing newline when present.
+        """
+        if not self.is_paginated:
+            with open(
+                self.links[0].path, "r", encoding="utf-8", errors="replace"
+            ) as f:
+                yield from f
+            return
+        newest = parse_codex_rollout_name(self.newest_path.name)
+        base = parse_codex_rollout_name(self.base_path.name)
+        keep_base_meta = (
+            newest is not None
+            and base is not None
+            and base.thread_id == newest.thread_id
+        )
+        if not keep_base_meta:
+            # A paginated fork: the oldest links belong to the source
+            # thread, so the canonical meta is the newest rollout's.
+            meta_line = _first_line(self.newest_path)
+            if _is_session_meta_line(meta_line):
+                yield meta_line.decode("utf-8", errors="replace")
+        for index, link in enumerate(self.links):
+            for raw in _iter_bounded_lines(link):
+                if (index > 0 or not keep_base_meta) and (
+                    _is_session_meta_line(raw)
+                ):
+                    continue
+                yield raw.decode("utf-8", errors="replace")
+
+
+def parse_codex_rollout_name(name: str) -> Optional[CodexRolloutName]:
+    """Parse a Codex rollout filename (base or segment).
+
+    Args:
+        name: A filename such as ``rollout-<ts>-<id>.jsonl`` or
+            ``rollout-<ts>-<id>_<segment>.jsonl``.
+
+    Returns:
+        The parsed name, or None if ``name`` is not a rollout name.
+    """
+    match = _ROLLOUT_NAME.match(name)
+    if match is None:
+        return None
+    timestamp, thread_id, rollout_id = match.groups()
+    return CodexRolloutName(
+        timestamp=timestamp,
+        thread_id=thread_id,
+        rollout_id=rollout_id or thread_id,
+    )
+
+
+def is_codex_segment_file(path: Union[str, Path]) -> bool:
+    """Whether a path names a paginated-history segment file.
+
+    Segment files are links of a session whose base file is the
+    session's handle, so listings and indexes skip them.
+
+    Args:
+        path: A file path or name.
+
+    Returns:
+        True for ``rollout-<ts>-<id>_<segment>.jsonl`` names.
+    """
+    parsed = parse_codex_rollout_name(Path(path).name)
+    return parsed is not None and parsed.is_segment
+
+
+def codex_thread_id_from_filename(name: str) -> Optional[str]:
+    """Extract the session (thread) id from a rollout filename.
+
+    Args:
+        name: A rollout filename or stem (``.jsonl`` optional).
+
+    Returns:
+        The thread id (never a segment's rollout id), or None.
+    """
+    if not name.endswith(".jsonl"):
+        name = f"{name}.jsonl"
+    parsed = parse_codex_rollout_name(name)
+    return parsed.thread_id if parsed is not None else None
+
+
+def codex_thread_files(session_file: Union[str, Path]) -> list[Path]:
+    """List every rollout file of the session that owns a file.
+
+    Searches the ``sessions`` and ``archived_sessions`` trees of the
+    Codex home holding ``session_file`` (or just its directory when
+    it lives outside a Codex home). A non-rollout name yields only
+    itself.
+
+    Args:
+        session_file: Any rollout file of the session.
+
+    Returns:
+        The session's base and segment files, sorted by path.
+    """
+    path = Path(session_file)
+    parsed = parse_codex_rollout_name(path.name)
+    if parsed is None:
+        return [path]
+    files = {
+        candidate
+        for candidate, name in _iter_rollouts(
+            _search_roots(path), f"*{parsed.thread_id}*"
+        )
+        if name.thread_id == parsed.thread_id
+    }
+    files.add(path)
+    return sorted(files)
+
+
+def resolve_codex_history(
+    session_file: Union[str, Path, CodexHistory],
+) -> CodexHistory:
+    """Resolve the full, ordered history of a Codex session.
+
+    Given any rollout file of a session (normally its base file),
+    finds the session's newest rollout and walks ``history_base``
+    back to the base. A rollout that is not paginated resolves to
+    itself without any directory scan.
+
+    Args:
+        session_file: A rollout file, or an already resolved history
+            (returned unchanged).
+
+    Returns:
+        The resolved history.
+
+    Raises:
+        CodexHistoryChainError: If a rollout named by
+            ``history_base`` cannot be found, an offset lies past the
+            end of its file or inside a line, or the chain loops.
+    """
+    if isinstance(session_file, CodexHistory):
+        return session_file
+    path = Path(session_file)
+    parsed = parse_codex_rollout_name(path.name)
+    if parsed is None:
+        return CodexHistory((ChainLink(path, None),))
+    meta = _read_session_meta(path)
+    if not parsed.is_segment and not _is_paginated_meta(meta):
+        return CodexHistory((ChainLink(path, None),))
+
+    roots = _search_roots(path)
+    thread_files = {
+        name.rollout_id: (candidate, name)
+        for candidate, name in _iter_rollouts(roots, f"*{parsed.thread_id}*")
+        if name.thread_id == parsed.thread_id
+    }
+    thread_files.setdefault(parsed.rollout_id, (path, parsed))
+    newest_path, _ = max(
+        thread_files.values(),
+        key=lambda item: (item[1].timestamp, item[1].rollout_id),
+    )
+
+    links = [ChainLink(newest_path, None)]
+    seen = {newest_path.resolve()}
+    current = newest_path
+    while True:
+        base = _history_base(current)
+        if base is None:
+            break
+        parent_id, offset = base
+        found = thread_files.get(parent_id)
+        parent = found[0] if found else _find_rollout(roots, parent_id)
+        if parent is None:
+            raise CodexHistoryChainError(
+                f"Codex session history is incomplete: rollout "
+                f"{parent_id} (named by history_base in {current}) "
+                f"was not found under {', '.join(map(str, roots))}"
+            )
+        if parent.resolve() in seen:
+            raise CodexHistoryChainError(
+                f"Codex session history loops back to {parent} "
+                f"(named by history_base in {current})"
+            )
+        seen.add(parent.resolve())
+        _check_offset(parent, offset, current)
+        links.append(ChainLink(parent, offset))
+        current = parent
+    links.reverse()
+    return CodexHistory(tuple(links))
+
+
+def iter_codex_history_lines(
+    session_file: Union[str, Path, CodexHistory],
+) -> Iterator[str]:
+    """Yield the full history of a Codex session as text lines.
+
+    Shorthand for ``resolve_codex_history(f).iter_text_lines()``.
+
+    Args:
+        session_file: A rollout file or resolved history.
+
+    Yields:
+        Each JSONL line of the session's history, in order.
+
+    Raises:
+        CodexHistoryChainError: If the history chain is broken.
+    """
+    yield from resolve_codex_history(session_file).iter_text_lines()
+
+
+def iter_codex_history_records(
+    session_file: Union[str, Path, CodexHistory],
+) -> Iterator[dict]:
+    """Stream the parseable JSON dict records of a session's history.
+
+    A paginated session's history spans several rollout files; the
+    records of the whole chain are streamed in order (see
+    :mod:`claude_code_tools.codex_history_chain`).
+
+    Tolerant of malformed lines: invalid JSON, undecodable bytes,
+    pathologically nested JSON, unparseable-but-valid JSON (e.g. an
+    integer literal exceeding Python's digit limit, which raises a
+    plain ``ValueError``), and non-dict records are skipped.
+    Oversized-but-valid records (e.g. a huge tool result) are parsed
+    normally, never dropped: only one line is materialized at a time,
+    so peak memory is bounded by the largest single record.
+
+    Args:
+        session_file: A rollout file or resolved history.
+
+    Yields:
+        Each successfully parsed top-level dict record, in order.
+
+    Raises:
+        CodexHistoryChainError: If a paginated history is broken.
+    """
+    for raw_line in iter_codex_history_lines(session_file):
+        raw_line = raw_line.strip()
+        if not raw_line:
+            continue
+        try:
+            data = json.loads(raw_line)
+        except (ValueError, RecursionError):
+            # ValueError covers json.JSONDecodeError plus
+            # non-decode failures like huge integer literals.
+            continue
+        if isinstance(data, dict):
+            yield data
+
+
+def _iter_bounded_lines(link: ChainLink) -> Iterator[bytes]:
+    """Yield the raw lines of one link, stopping at its end offset."""
+    with open(link.path, "rb") as f:
+        if link.end_byte_offset is None:
+            yield from f
+            return
+        remaining = link.end_byte_offset
+        for raw in f:
+            if remaining <= 0:
+                return
+            if len(raw) > remaining:
+                raw = raw[:remaining]
+            remaining -= len(raw)
+            yield raw
+
+
+def _is_session_meta_line(raw: bytes) -> bool:
+    """Whether a raw JSONL line is a ``session_meta`` record."""
+    if _META_PROBE not in raw[:_META_PROBE_BYTES]:
+        return False
+    try:
+        data = json.loads(raw)
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(data, dict) and data.get("type") == "session_meta"
+
+
+def _first_line(path: Path) -> bytes:
+    """Return a file's first raw line (empty when unreadable)."""
+    try:
+        with open(path, "rb") as f:
+            return f.readline()
+    except OSError:
+        return b""
+
+
+def _read_session_meta(path: Path) -> Optional[dict]:
+    """Return the session_meta payload on a rollout's first line."""
+    first = _first_line(path)
+    try:
+        data = json.loads(first)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict) or data.get("type") != "session_meta":
+        return None
+    payload = data.get("payload")
+    return payload if isinstance(payload, dict) else None
+
+
+def _is_paginated_meta(meta: Optional[dict]) -> bool:
+    """Whether a session_meta payload belongs to a paginated chain."""
+    if meta is None:
+        return False
+    return (
+        meta.get("history_mode") == "paginated"
+        or meta.get("history_base") is not None
+    )
+
+
+def _history_base(path: Path) -> Optional[tuple[str, int]]:
+    """Return ``(parent rollout id, end_byte_offset)`` of a rollout.
+
+    Raises:
+        CodexHistoryChainError: If ``history_base`` is malformed.
+    """
+    meta = _read_session_meta(path)
+    if meta is None:
+        return None
+    base = meta.get("history_base")
+    if base is None:
+        return None
+    parent_id = base.get("thread_id") if isinstance(base, dict) else None
+    offset = base.get("end_byte_offset") if isinstance(base, dict) else None
+    if (
+        not isinstance(parent_id, str)
+        or not re.fullmatch(_UUID, parent_id)
+        or not isinstance(offset, int)
+        or isinstance(offset, bool)
+        or offset < 0
+    ):
+        raise CodexHistoryChainError(
+            f"Malformed history_base in {path}: {base!r}"
+        )
+    return parent_id, offset
+
+
+def _check_offset(parent: Path, offset: int, child: Path) -> None:
+    """Require an offset to end a whole line within the parent file.
+
+    Raises:
+        CodexHistoryChainError: If the offset is past the end of the
+            parent or does not fall on a line boundary.
+    """
+    size = parent.stat().st_size
+    if offset > size:
+        raise CodexHistoryChainError(
+            f"Codex session history is incomplete: {child} needs the "
+            f"first {offset} bytes of {parent}, which has only {size}"
+        )
+    if offset == 0:
+        return
+    with open(parent, "rb") as f:
+        f.seek(offset - 1)
+        if f.read(1) != b"\n":
+            raise CodexHistoryChainError(
+                f"history_base in {child} ends mid-line in {parent} "
+                f"(byte offset {offset})"
+            )
+
+
+def _search_roots(path: Path) -> list[Path]:
+    """Return the directories that may hold a rollout's siblings.
+
+    For a file inside a Codex home (under ``sessions`` or
+    ``archived_sessions``), both trees of that home; otherwise the
+    file's own directory.
+    """
+    for ancestor in path.absolute().parents:
+        if ancestor.name in _ROLLOUT_DIRS:
+            home = ancestor.parent
+            return [home / name for name in _ROLLOUT_DIRS]
+    return [path.absolute().parent]
+
+
+def _iter_rollouts(
+    roots: Iterable[Path], pattern: str
+) -> Iterator[tuple[Path, CodexRolloutName]]:
+    """Yield rollout files below ``roots`` whose name matches."""
+    for root in roots:
+        try:
+            candidates = list(root.rglob(f"rollout-{pattern}.jsonl"))
+        except OSError:
+            continue
+        for candidate in candidates:
+            parsed = parse_codex_rollout_name(candidate.name)
+            if parsed is not None and candidate.is_file():
+                yield candidate, parsed
+
+
+def _find_rollout(roots: Iterable[Path], rollout_id: str) -> Optional[Path]:
+    """Find the rollout file with a given rollout id, if any.
+
+    A rollout id may belong to another thread (a paginated fork
+    inherits its source thread's history).
+    """
+    for candidate, name in _iter_rollouts(roots, f"*{rollout_id}"):
+        if name.rollout_id == rollout_id:
+            return candidate
+    return None

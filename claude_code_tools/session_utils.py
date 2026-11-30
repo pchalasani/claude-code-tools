@@ -9,6 +9,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Iterator, Optional, List, Tuple
 
+from claude_code_tools.codex_history_chain import codex_thread_id_from_filename
+
 
 def parse_flexible_timestamp(ts_str: str, is_upper_bound: bool = False) -> float:
     """
@@ -1142,6 +1144,8 @@ def get_session_uuid(filename_or_stem: str) -> str:
     - Claude: "abc123de-f456-7890-abcd-ef1234567890.jsonl" -> UUID is the stem
     - Codex: "rollout-2025-01-01T12-00-00-abc123de-f456-7890-abcd-ef1234567890.jsonl"
              -> UUID is the last 36 characters
+    - Codex segment: "rollout-<ts>-<session uuid>_<segment uuid>.jsonl"
+             -> the session UUID (before the underscore)
 
     Args:
         filename_or_stem: Session filename or stem (with or without .jsonl)
@@ -1149,6 +1153,12 @@ def get_session_uuid(filename_or_stem: str) -> str:
     Returns:
         The UUID portion (36 characters for standard UUIDs, or full stem if shorter)
     """
+    # A Codex paginated-history segment ends in _<segment id>: its
+    # session id is the thread id before the underscore.
+    thread_id = codex_thread_id_from_filename(filename_or_stem)
+    if thread_id is not None:
+        return thread_id
+
     # Remove .jsonl extension if present
     stem = filename_or_stem
     if stem.endswith(".jsonl"):
