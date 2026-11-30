@@ -20,14 +20,80 @@ import subprocess
 import sys
 from datetime import timezone
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
+from claude_code_tools.codex_history_chain import (
+    CodexHistoryChainError,
+    resolve_codex_history,
+)
 from claude_code_tools.export_codex_session import resolve_session_path
 from claude_code_tools.session_utils import (
     build_rollover_prompt,
     build_session_file_list,
     get_session_uuid,
 )
+
+
+# Derivation label for the 2nd..Nth rollout file of one paginated session.
+CODEX_HISTORY_SEGMENT = "codex history segment"
+
+
+def expand_codex_history_files(
+    chronological_chain: List[Tuple[Path, str]],
+) -> List[Tuple[Path, str]]:
+    """Expand each paginated Codex session into its rollout files.
+
+    A long Codex session's history spans a base file plus segment
+    files. The rollover prompt hands the new agent raw JSONL paths,
+    so each paginated entry is replaced by its chain's files, oldest
+    first: the base keeps the entry's derivation type and every later
+    file is labelled :data:`CODEX_HISTORY_SEGMENT`. Non-paginated and
+    non-Codex entries are kept unchanged, and a file already listed
+    (an input that was expanded before) is not repeated.
+
+    Args:
+        chronological_chain: ``(path, derivation_type)`` tuples,
+            oldest first.
+
+    Returns:
+        The expanded chain, oldest first.
+
+    Raises:
+        CodexHistoryChainError: If a paginated history chain is broken.
+    """
+    expanded: List[Tuple[Path, str]] = []
+    seen: set[Path] = set()
+    for path, derivation_type in chronological_chain:
+        links = resolve_codex_history(path).links
+        labels = [derivation_type]
+        for parent in links[:-1]:
+            # A parent file may hold lines past the point its child
+            # inherits (e.g. an interrupted, rewound turn): say where
+            # the history really continues.
+            label = CODEX_HISTORY_SEGMENT
+            if parent.end_byte_offset != parent.path.stat().st_size:
+                lines = _count_lines(parent.path, parent.end_byte_offset)
+                label += f" (inherits only lines 1-{lines} of the previous file)"
+            labels.append(label)
+        for link, label in zip(links, labels):
+            if link.path not in seen:
+                seen.add(link.path)
+                expanded.append((link.path, label))
+    return expanded
+
+
+def _count_lines(path: Path, end_byte_offset: Optional[int]) -> int:
+    """Count the lines in the first ``end_byte_offset`` bytes of a file."""
+    remaining = path.stat().st_size if end_byte_offset is None else end_byte_offset
+    count = 0
+    with open(path, "rb") as f:
+        while remaining > 0:
+            chunk = f.read(min(remaining, 1 << 20))
+            if not chunk:
+                break
+            count += chunk.count(b"\n")
+            remaining -= len(chunk)
+    return count
 
 
 def codex_continue(
@@ -104,6 +170,20 @@ def codex_continue(
             # Fall back to just the current session
             all_session_files = [session_file]
             chronological_chain = [(session_file, "original")]
+
+    # A paginated Codex session's history spans several rollout files:
+    # list them all so the new session reads the whole history.
+    try:
+        chronological_chain = expand_codex_history_files(chronological_chain)
+        all_session_files = [
+            path
+            for path, _ in expand_codex_history_files(
+                [(path, "original") for path in all_session_files]
+            )
+        ]
+    except CodexHistoryChainError as e:
+        print(f"❌ Error: {e}", file=sys.stderr)
+        sys.exit(1)
 
     # Step 2: Build prompt based on rollover type and number of session files
     # Codex-specific sub-agent instruction (more generic than Claude's)

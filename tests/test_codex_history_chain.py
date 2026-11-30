@@ -15,15 +15,19 @@ from claude_code_tools.codex_history_chain import (
     codex_thread_files,
     codex_thread_id_from_filename,
     is_codex_segment_file,
+    is_codex_single_file,
     iter_codex_history_lines,
     parse_codex_rollout_name,
     resolve_codex_history,
+    write_flat_codex_history,
 )
+from claude_code_tools.codex_continue import expand_codex_history_files
+from claude_code_tools.find_codex_session import handle_export_session
 from claude_code_tools.port_codex_to_claude import (
     port_codex_session_to_claude,
 )
 from claude_code_tools.port_service import PortSessionError, port_codex_session
-from claude_code_tools.session_utils import get_session_uuid
+from claude_code_tools.session_utils import count_user_messages, get_session_uuid
 
 SESSION = "01a1b616-7dae-7053-83ca-6e91f2acb866"
 SEG1 = "01a1dbff-409b-7c63-b407-e275e0da8145"
@@ -262,3 +266,87 @@ def test_port_missing_link_is_user_error(chain: dict) -> None:
     with pytest.raises(PortSessionError, match=SEG1):
         port_codex_session(chain["base"], claude_home=str(chain["tmp"]))
     assert not (chain["tmp"] / "projects").exists()
+
+
+def test_segment_with_torn_meta_fails(chain: dict) -> None:
+    """A newest segment whose first line is torn is not a full history."""
+    data = chain["seg2"].read_bytes()
+    chain["seg2"].write_bytes(data[:40] + b"\n" + data.split(b"\n", 1)[1])
+    with pytest.raises(CodexHistoryChainError, match="no readable"):
+        resolve_codex_history(chain["base"])
+
+
+def test_thread_files_relative_path_not_duplicated(
+    chain: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A relative input path is not listed twice (delete would fail)."""
+    monkeypatch.chdir(chain["base"].parent)
+    files = codex_thread_files(Path(chain["base"].name))
+    assert len(files) == 3 and len(set(files)) == 3
+
+
+def test_write_flat_history(chain: dict) -> None:
+    """A paginated session is written as one standalone rollout."""
+    dest = chain["tmp"] / "flat.jsonl"
+    write_flat_codex_history(chain["base"], dest)
+    lines = dest.read_text().splitlines()
+    metas = [json.loads(ln) for ln in lines
+             if json.loads(ln)["type"] == "session_meta"]
+    assert len(metas) == 1
+    assert "history_base" not in metas[0]["payload"]
+    assert "history_mode" not in metas[0]["payload"]
+    assert _texts(lines)[-1] == "SEG2 final answer"
+    assert "ABANDONED" not in dest.read_text()
+    flat = resolve_codex_history(dest)
+    assert not flat.is_paginated and is_codex_single_file(dest)
+
+
+def test_write_flat_broken_chain_keeps_dest(chain: dict) -> None:
+    """A broken chain leaves an existing destination untouched."""
+    dest = chain["tmp"] / "flat.jsonl"
+    dest.write_text("previous export\n")
+    chain["seg1"].unlink()
+    with pytest.raises(CodexHistoryChainError):
+        write_flat_codex_history(chain["base"], dest)
+    assert dest.read_text() == "previous export\n"
+
+
+def test_write_flat_plain_is_copy(tmp_path: Path) -> None:
+    """A non-paginated rollout is copied byte for byte."""
+    src = tmp_path / f"rollout-2026-07-16T20-41-57-{SESSION}.jsonl"
+    src.write_bytes(b'{"type":"session_meta","payload":{"id":"x"}}\nraw\n')
+    dest = tmp_path / "copy.jsonl"
+    write_flat_codex_history(src, dest)
+    assert dest.read_bytes() == src.read_bytes()
+
+
+def test_single_file_detection(chain: dict) -> None:
+    """Only a self-contained rollout may be rewritten in place."""
+    assert not is_codex_single_file(chain["base"])
+    assert not is_codex_single_file(chain["seg2"])
+    chain["seg1"].unlink()
+    assert not is_codex_single_file(chain["base"])
+
+
+def test_user_message_count_spans_chain(chain: dict) -> None:
+    """User-message counts cover every segment."""
+    assert count_user_messages(chain["base"], "codex") == 3
+
+
+def test_rollover_labels_name_inherited_lines(chain: dict) -> None:
+    """Rollover says how much of a parent file the child inherits."""
+    expanded = expand_codex_history_files([(chain["base"], "original")])
+    assert [p for p, _ in expanded] == [
+        chain["base"], chain["seg1"], chain["seg2"]
+    ]
+    assert expanded[1][1].endswith("(inherits only lines 1-3 of the previous file)")
+    assert expanded[2][1] == "codex history segment"
+
+
+def test_finder_export_broken_chain_keeps_old_export(chain: dict) -> None:
+    """Re-exporting a broken chain does not truncate the last export."""
+    dest = chain["tmp"] / "export.txt"
+    dest.write_text("last good export\n")
+    chain["seg1"].unlink()
+    handle_export_session(str(chain["base"]), dest_override=str(dest))
+    assert dest.read_text() == "last good export\n"

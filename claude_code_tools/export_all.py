@@ -4,6 +4,11 @@ import json
 from pathlib import Path
 from typing import Optional
 
+from claude_code_tools.codex_history_chain import (
+    CodexHistoryChainError,
+    is_codex_segment_file,
+    resolve_codex_history,
+)
 from claude_code_tools.export_session import export_with_yaml_frontmatter
 from claude_code_tools.session_utils import (
     extract_cwd_from_session,
@@ -174,9 +179,12 @@ def find_all_codex_sessions(codex_home: Path) -> list[Path]:
     if not sessions_dir.exists():
         return sessions
 
-    # Codex sessions are organized: sessions/YYYY/MM/DD/*.jsonl
+    # Codex sessions are organized: sessions/YYYY/MM/DD/*.jsonl. A
+    # paginated session is exported once, from its base file: its
+    # segment files are links of that session's history chain.
     for session_file in sessions_dir.rglob("*.jsonl"):
-        sessions.append(session_file)
+        if not is_codex_segment_file(session_file):
+            sessions.append(session_file)
 
     return sessions
 
@@ -187,7 +195,8 @@ def needs_export(session_file: Path, export_file: Path) -> bool:
 
     Returns True if:
     - Export file doesn't exist
-    - Session file is newer than export file
+    - Session file is newer than export file (for a paginated Codex
+      session, its newest rollout file, where new turns are written)
 
     Args:
         session_file: Path to session JSONL
@@ -195,11 +204,15 @@ def needs_export(session_file: Path, export_file: Path) -> bool:
 
     Returns:
         True if export is needed
+
+    Raises:
+        CodexHistoryChainError: If a paginated Codex chain is broken.
     """
     if not export_file.exists():
         return True
 
-    session_mtime = session_file.stat().st_mtime
+    newest_file = resolve_codex_history(session_file).newest_path
+    session_mtime = newest_file.stat().st_mtime
     export_mtime = export_file.stat().st_mtime
 
     return session_mtime > export_mtime
@@ -253,6 +266,15 @@ def export_single_session(
         status: 'exported', 'skipped', 'failed'
     """
     result: dict = {"status": "failed", "export_file": None, "error": None}
+
+    # A paginated Codex session with a broken history chain fails with
+    # the chain's own message (checked first: the cwd lookup below
+    # would hide it as "no cwd in session").
+    try:
+        resolve_codex_history(session_file)
+    except CodexHistoryChainError as e:
+        result["error"] = str(e)
+        return result
 
     # Get per-project export directory
     export_dir = extract_export_dir_from_session(session_file, agent=agent)

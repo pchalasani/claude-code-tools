@@ -36,6 +36,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator, Optional, Union
 
+from claude_code_tools.codex_history_chain import (
+    CodexHistory,
+    resolve_codex_history,
+)
 from claude_code_tools.port_claude_to_codex import (
     _append_history_transactional,
     _new_codex_session_id,
@@ -50,6 +54,10 @@ _PROVIDER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 
 # History lists inside a ``compacted`` record that hold response items.
 _COMPACTED_HISTORY_KEYS = ("replacement_history", "guardian_history")
+
+# session_meta keys that tie a rollout into a paginated history chain;
+# the retargeted rollout is one self-contained file, so they are dropped.
+_PAGINATION_META_KEYS = ("history_base", "history_mode")
 
 
 @dataclass
@@ -133,8 +141,21 @@ def _first_user_text(record: dict[str, Any]) -> Optional[str]:
     return None
 
 
+def _history_text_lines(history: CodexHistory) -> Iterator[str]:
+    """Yield a rollout's lines, spanning every file of a paginated chain.
+
+    A single-file rollout is read as before (strict UTF-8).
+    """
+    if history.is_paginated:
+        yield from history.iter_text_lines()
+        return
+    with open(history.base_path, "r", encoding="utf-8") as f:
+        yield from f
+
+
 def _retarget_lines(
     rollout: Path,
+    history: CodexHistory,
     *,
     provider: str,
     new_id: str,
@@ -142,69 +163,76 @@ def _retarget_lines(
     stats: RetargetStats,
     preview: dict[str, Optional[str]],
 ) -> Iterator[dict[str, Any]]:
-    """Stream the source rollout's records, re-targeted at ``provider``."""
+    """Stream the source rollout's records, re-targeted at ``provider``.
+
+    A paginated source's whole history chain is streamed, so the new
+    rollout is a single self-contained (non-paginated) file.
+    """
     first = True
-    with open(rollout, "r", encoding="utf-8") as f:
-        for raw in f:
-            if not raw.strip():
-                continue
-            record = json.loads(raw)
-            if not isinstance(record, dict):
-                yield record
-                continue
-            kind = record.get("type")
-            payload = record.get("payload")
-            if kind == "session_meta" and isinstance(payload, dict):
-                payload = {**payload, "model_provider": provider}
-                if first:
-                    old_id = payload.get("id")
-                    payload.update(id=new_id, session_id=new_id,
-                                   timestamp=now_iso, forked_from_id=old_id)
-                    record = {
-                        **record,
-                        "timestamp": now_iso,
-                        "payload": payload,
-                        "continue_metadata": {
-                            "parent_session_id": old_id,
-                            "parent_session_file": str(rollout.absolute()),
-                            "continued_at": now_iso,
-                            "retargeted_from_provider": stats.source_provider,
-                            "retargeted_to_provider": provider,
-                        },
-                    }
-                else:  # lineage line of the thread this one forked from
-                    record = {**record, "payload": payload}
-                first = False
-            elif kind == "turn_context" and isinstance(payload, dict):
-                if isinstance(payload.get("model"), str):
-                    stats.last_model = payload["model"]
-            elif kind == "response_item" and _is_provider_only(payload):
-                stats.dropped[str(payload.get("type"))] += 1
-                continue
-            elif kind == "compacted" and isinstance(payload, dict):
-                payload = dict(payload)
-                for key in _COMPACTED_HISTORY_KEYS:
-                    items = payload.get(key)
-                    if isinstance(items, list):
-                        kept = []
-                        for x in items:
-                            if isinstance(x, dict) and _is_provider_only(x):
-                                stats.dropped[str(x.get("type"))] += 1
-                            else:
-                                kept.append(x)
-                        payload[key] = kept
-                record = {**record, "payload": payload}
-            elif kind == "event_msg" and isinstance(payload, dict) \
-                    and payload.get("type") == "thread_settings_applied":
-                settings = payload.get("thread_settings")
-                if isinstance(settings, dict) and "model_provider_id" in settings:
-                    record = {**record, "payload": {
-                        **payload,
-                        "thread_settings": {**settings,
-                                            "model_provider_id": provider}}}
-            if preview["text"] is None:
-                preview["text"] = _first_user_text(record)
+    for raw in _history_text_lines(history):
+        if not raw.strip():
+            continue
+        record = json.loads(raw)
+        if not isinstance(record, dict):
             yield record
+            continue
+        kind = record.get("type")
+        payload = record.get("payload")
+        if kind == "session_meta" and isinstance(payload, dict):
+            payload = {
+                **{k: v for k, v in payload.items()
+                   if k not in _PAGINATION_META_KEYS},
+                "model_provider": provider,
+            }
+            if first:
+                old_id = payload.get("id")
+                payload.update(id=new_id, session_id=new_id,
+                               timestamp=now_iso, forked_from_id=old_id)
+                record = {
+                    **record,
+                    "timestamp": now_iso,
+                    "payload": payload,
+                    "continue_metadata": {
+                        "parent_session_id": old_id,
+                        "parent_session_file": str(rollout.absolute()),
+                        "continued_at": now_iso,
+                        "retargeted_from_provider": stats.source_provider,
+                        "retargeted_to_provider": provider,
+                    },
+                }
+            else:  # lineage line of the thread this one forked from
+                record = {**record, "payload": payload}
+            first = False
+        elif kind == "turn_context" and isinstance(payload, dict):
+            if isinstance(payload.get("model"), str):
+                stats.last_model = payload["model"]
+        elif kind == "response_item" and _is_provider_only(payload):
+            stats.dropped[str(payload.get("type"))] += 1
+            continue
+        elif kind == "compacted" and isinstance(payload, dict):
+            payload = dict(payload)
+            for key in _COMPACTED_HISTORY_KEYS:
+                items = payload.get(key)
+                if isinstance(items, list):
+                    kept = []
+                    for x in items:
+                        if isinstance(x, dict) and _is_provider_only(x):
+                            stats.dropped[str(x.get("type"))] += 1
+                        else:
+                            kept.append(x)
+                    payload[key] = kept
+            record = {**record, "payload": payload}
+        elif kind == "event_msg" and isinstance(payload, dict) \
+                and payload.get("type") == "thread_settings_applied":
+            settings = payload.get("thread_settings")
+            if isinstance(settings, dict) and "model_provider_id" in settings:
+                record = {**record, "payload": {
+                    **payload,
+                    "thread_settings": {**settings,
+                                        "model_provider_id": provider}}}
+        if preview["text"] is None:
+            preview["text"] = _first_user_text(record)
+        yield record
 
 
 def retarget_codex_session(
@@ -226,7 +254,8 @@ def retarget_codex_session(
     Raises:
         FileNotFoundError: If the source rollout does not exist.
         ValueError: If the provider id is invalid, the file is not a
-            Codex rollout, or it already uses ``provider``.
+            Codex rollout, it already uses ``provider``, or its
+            paginated history chain is broken (CodexHistoryChainError).
         OSError: On filesystem failures (no partial file is left, and
             the history entry is rolled back).
     """
@@ -235,6 +264,7 @@ def retarget_codex_session(
     if not source.is_file():
         raise FileNotFoundError(f"Codex session not found: {source}")
     meta = _read_session_meta(source)
+    history = resolve_codex_history(source)  # broken chain raises here
     source_provider = str(meta.get("model_provider") or "openai")
     if source_provider == provider:
         raise ValueError(
@@ -257,7 +287,7 @@ def retarget_codex_session(
     preview: dict[str, Optional[str]] = {"text": None}
     _write_transcript_atomic(
         out_path,
-        _retarget_lines(source, provider=provider, new_id=new_id,
+        _retarget_lines(source, history, provider=provider, new_id=new_id,
                         now_iso=now_iso, stats=stats, preview=preview),
     )
     _append_history_transactional(

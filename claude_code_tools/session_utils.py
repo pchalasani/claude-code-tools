@@ -9,7 +9,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Iterator, Optional, List, Tuple
 
-from claude_code_tools.codex_history_chain import codex_thread_id_from_filename
+from claude_code_tools.codex_history_chain import (
+    codex_thread_id_from_filename,
+    is_codex_segment_file,
+    iter_codex_history_lines,
+)
 
 
 def parse_flexible_timestamp(ts_str: str, is_upper_bound: bool = False) -> float:
@@ -308,7 +312,8 @@ def resolve_session_path(
     if sessions_dir.exists():
         for jsonl_file in sessions_dir.rglob("*.jsonl"):
             # Extract session ID from Codex filename (format: rollout-...-UUID.jsonl)
-            if session_id in jsonl_file.stem:
+            # Paginated-history segments are links of their base file's session.
+            if session_id in jsonl_file.stem and not is_codex_segment_file(jsonl_file):
                 codex_matches.append(jsonl_file)
 
     # Combine all matches
@@ -955,7 +960,8 @@ def _iter_named_session_files(
     if sessions_dir.is_dir():
         # Rollouts live under <year>/<month>/<day>/ directories.
         for f in sorted(sessions_dir.glob(f"*/*/*/{pattern}")):
-            yield ("codex", f)
+            if not is_codex_segment_file(f):  # base file is the session handle
+                yield ("codex", f)
 
 
 def find_session_file(
@@ -1478,6 +1484,15 @@ Strategically use {subagent_instruction} to recover context as instructed below.
 === END CONTEXT RECOVERY INSTRUCTIONS ==="""
 
 
+def _iter_session_text_lines(session_file: Path, agent: str) -> Iterator[str]:
+    """Yield a session's lines; a Codex session's whole history chain."""
+    if agent == "codex":
+        yield from iter_codex_history_lines(session_file)
+        return
+    with open(session_file, "r", encoding="utf-8", errors="replace") as f:
+        yield from f
+
+
 def count_user_messages(session_file: Path, agent: str) -> int:
     """
     Count user messages in a session file.
@@ -1490,57 +1505,55 @@ def count_user_messages(session_file: Path, agent: str) -> int:
         agent: Agent type ('claude' or 'codex')
 
     Returns:
-        Number of user messages in the session
+        Number of user messages in the session (over the whole history
+        chain of a paginated Codex session)
+
+    Raises:
+        CodexHistoryChainError: If a Codex history chain is broken.
     """
     user_count = 0
 
     try:
-        with open(
-            session_file,
-            "r",
-            encoding="utf-8",
-            errors="replace",
-        ) as f:
-            for line in f:
-                line = line.strip()
-                if not line:
+        for line in _iter_session_text_lines(session_file, agent):
+            line = line.strip()
+            if not line:
+                continue
+
+            try:
+                data = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+
+            if agent == "claude":
+                # Claude format: type is "user" or "assistant"
+                msg_type = data.get("type")
+                if msg_type != "user":
                     continue
 
-                try:
-                    data = json.loads(line)
-                except json.JSONDecodeError:
+                # Exclude tool results - they have content as list with
+                # {"type": "tool_result"}
+                message = data.get("message", {})
+                content = message.get("content")
+                is_tool_result = (
+                    isinstance(content, list)
+                    and len(content) > 0
+                    and isinstance(content[0], dict)
+                    and content[0].get("type") == "tool_result"
+                )
+                if not is_tool_result:
+                    user_count += 1
+
+            elif agent == "codex":
+                # Codex format: type is "response_item" with payload
+                if data.get("type") != "response_item":
                     continue
 
-                if agent == "claude":
-                    # Claude format: type is "user" or "assistant"
-                    msg_type = data.get("type")
-                    if msg_type != "user":
-                        continue
+                payload = data.get("payload", {})
+                if payload.get("type") != "message":
+                    continue
 
-                    # Exclude tool results - they have content as list with
-                    # {"type": "tool_result"}
-                    message = data.get("message", {})
-                    content = message.get("content")
-                    is_tool_result = (
-                        isinstance(content, list)
-                        and len(content) > 0
-                        and isinstance(content[0], dict)
-                        and content[0].get("type") == "tool_result"
-                    )
-                    if not is_tool_result:
-                        user_count += 1
-
-                elif agent == "codex":
-                    # Codex format: type is "response_item" with payload
-                    if data.get("type") != "response_item":
-                        continue
-
-                    payload = data.get("payload", {})
-                    if payload.get("type") != "message":
-                        continue
-
-                    if payload.get("role") == "user":
-                        user_count += 1
+                if payload.get("role") == "user":
+                    user_count += 1
 
     except (OSError, IOError):
         pass

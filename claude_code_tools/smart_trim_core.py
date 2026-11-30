@@ -12,6 +12,7 @@ from claude_code_tools.session_utils import (
     encode_claude_project_path,
     mark_session_as_helper,
 )
+from claude_code_tools.trim_session_codex import read_session_lines
 
 # Minimum content length (in chars) for a line to be considered for trimming
 SMART_TRIM_THRESHOLD = 500
@@ -146,8 +147,8 @@ def analyze_session_with_cli(
     instructions = custom_instructions or default_instructions
 
     # Read and prepare session content
-    with open(session_file, 'r') as f:
-        session_lines = f.readlines()
+    # A paginated Codex session is read as its whole history chain.
+    session_lines = read_session_lines(session_file)
 
     # Build simplified representation
     content_parts = []
@@ -574,8 +575,8 @@ def identify_trimmable_lines_cli(
         exclude_types = []
 
     # Read session to determine protected indices
-    with open(session_file, 'r') as f:
-        session_lines = f.readlines()
+    # A paginated Codex session is read as its whole history chain.
+    session_lines = read_session_lines(session_file)
 
     total_lines = len(session_lines)
 

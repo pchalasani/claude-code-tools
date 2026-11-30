@@ -3,10 +3,17 @@
 import json
 import os
 import re
+from contextlib import closing
 from datetime import datetime
 from io import StringIO
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterator, Optional, Union
+
+from claude_code_tools.codex_history_chain import (
+    CodexHistory,
+    iter_codex_history_lines,
+    resolve_codex_history,
+)
 
 def _nonempty_str(value: Any) -> bool:
     """Check whether a metadata value is a usable non-empty string.
@@ -186,6 +193,21 @@ def _get_last_line_timestamp(file_path: Path) -> Optional[str]:
         return None
 
 
+def _iter_session_lines(
+    source: Union[Path, CodexHistory], agent: str
+) -> Iterator[str]:
+    """Yield a session's JSONL lines; a Codex session's whole chain.
+
+    Raises:
+        CodexHistoryChainError: If a paginated Codex chain is broken.
+    """
+    if agent == "codex":
+        yield from iter_codex_history_lines(source)
+        return
+    with open(source, "r", encoding="utf-8", errors="replace") as f:
+        yield from f
+
+
 def _extract_claude_message_text(data: dict) -> Optional[str]:
     """
     Extract text content from a Claude session message.
@@ -317,7 +339,7 @@ def _is_meta_user_message(data: dict, text: str) -> bool:
 
 
 def extract_first_last_messages(
-    session_file: Path, agent: str
+    session_file: Union[Path, CodexHistory], agent: str
 ) -> tuple[
     Optional[dict[str, str]],
     Optional[dict[str, str]],
@@ -327,7 +349,8 @@ def extract_first_last_messages(
     Extract first/last messages and the first real user message from a session.
 
     Args:
-        session_file: Path to session JSONL file
+        session_file: Path to session JSONL file (or a resolved Codex
+            history; a Codex session's whole history chain is read)
         agent: Agent type ('claude' or 'codex')
 
     Returns:
@@ -340,9 +363,7 @@ def extract_first_last_messages(
     first_user_msg: Optional[dict[str, str]] = None
 
     try:
-        with open(
-            session_file, "r", encoding="utf-8", errors="replace"
-        ) as f:
+        with closing(_iter_session_lines(session_file, agent)) as f:
             for line in f:
                 line = line.strip()
                 if not line:
@@ -641,12 +662,19 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
 
     # Get modified time from last JSONL entry's timestamp (reflects actual session
     # activity, portable across machines). Fall back to file mtime if not found.
-    last_timestamp = _get_last_line_timestamp(session_file)
+    # A paginated Codex session's last entry is in its newest rollout file;
+    # a broken history chain raises CodexHistoryChainError here.
+    source: Union[Path, CodexHistory] = session_file
+    last_file = session_file
+    if agent == "codex":
+        source = resolve_codex_history(session_file)
+        last_file = source.newest_path
+    last_timestamp = _get_last_line_timestamp(last_file)
     if last_timestamp:
         metadata["modified"] = last_timestamp
     else:
         try:
-            stat = session_file.stat()
+            stat = last_file.stat()
             metadata["modified"] = datetime.fromtimestamp(
                 stat.st_mtime
             ).astimezone().isoformat()
@@ -675,9 +703,7 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
 
     # Count lines
     try:
-        with open(
-            session_file, "r", encoding="utf-8", errors="replace"
-        ) as f:
+        with closing(_iter_session_lines(source, agent)) as f:
             metadata["lines"] = sum(1 for _ in f)
     except (OSError, IOError, UnicodeError):
         metadata["lines"] = 0
@@ -688,7 +714,7 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
 
     # Extract first and last messages
     first_msg, last_msg, first_user_msg = extract_first_last_messages(
-        session_file, agent
+        source, agent
     )
     metadata["first_msg"] = first_msg
     metadata["last_msg"] = last_msg

@@ -45,6 +45,8 @@ _ROLLOUT_NAME = re.compile(
 )
 # Directories under a Codex home that hold rollout files.
 _ROLLOUT_DIRS = ("sessions", "archived_sessions")
+# session_meta keys that tie a rollout into a paginated chain.
+_PAGINATION_META_KEYS = ("history_base", "history_mode")
 # A session_meta line names its type within its first few hundred
 # bytes; only lines passing this cheap check are JSON-parsed.
 _META_PROBE = b'"session_meta"'
@@ -238,7 +240,7 @@ def codex_thread_files(session_file: Union[str, Path]) -> list[Path]:
         )
         if name.thread_id == parsed.thread_id
     }
-    files.add(path)
+    files.add(path.absolute())
     return sorted(files)
 
 
@@ -292,6 +294,15 @@ def resolve_codex_history(
     while True:
         base = _history_base(current)
         if base is None:
+            current_name = parse_codex_rollout_name(current.name)
+            if current_name is not None and current_name.is_segment:
+                # Every segment names its parent; a segment without a
+                # readable history_base (e.g. a torn first line) must
+                # not pass for a complete history.
+                raise CodexHistoryChainError(
+                    f"Codex session history is incomplete: segment "
+                    f"{current} has no readable history_base"
+                )
             break
         parent_id, offset = base
         found = thread_files.get(parent_id)
@@ -313,6 +324,64 @@ def resolve_codex_history(
         current = parent
     links.reverse()
     return CodexHistory(tuple(links))
+
+
+def write_flat_codex_history(
+    session_file: Union[str, Path, CodexHistory], dest: Path
+) -> None:
+    """Write a session's full history to one ordinary rollout file.
+
+    A non-paginated rollout is copied unchanged (with its metadata).
+    A paginated history is written as a single file: every link's
+    lines in order, with ``history_base`` and ``history_mode`` removed
+    from the copied ``session_meta`` so the result is a standalone,
+    non-paginated rollout. The chain is resolved before ``dest`` is
+    opened, so a broken chain leaves ``dest`` untouched.
+
+    Args:
+        session_file: A rollout file or resolved history.
+        dest: The file to write.
+
+    Raises:
+        CodexHistoryChainError: If the history chain is broken.
+    """
+    import shutil
+
+    history = resolve_codex_history(session_file)
+    if not history.is_paginated:
+        shutil.copy2(history.base_path, dest)
+        return
+    with open(dest, "w", encoding="utf-8") as out:
+        for line in history.iter_text_lines():
+            raw = line.encode("utf-8", errors="replace")
+            if _is_session_meta_line(raw):
+                data = json.loads(raw)
+                payload = data.get("payload")
+                if isinstance(payload, dict):
+                    for key in _PAGINATION_META_KEYS:
+                        payload.pop(key, None)
+                line = json.dumps(data, ensure_ascii=False) + "\n"
+            out.write(line)
+
+
+def is_codex_single_file(session_file: Union[str, Path]) -> bool:
+    """Whether a session's history lives in this one rollout file.
+
+    False for a segment, for a base that has segments, and for a
+    paginated rollout whose chain cannot be resolved -- every case in
+    which rewriting the file in place could corrupt a history chain.
+
+    Args:
+        session_file: A rollout file.
+
+    Returns:
+        True only for a self-contained rollout.
+    """
+    try:
+        history = resolve_codex_history(session_file)
+    except CodexHistoryChainError:
+        return False
+    return not history.is_paginated
 
 
 def iter_codex_history_lines(

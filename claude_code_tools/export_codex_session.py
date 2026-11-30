@@ -6,10 +6,18 @@ import json
 import os
 import sys
 import textwrap
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from typing import Optional, TextIO
 
+from claude_code_tools.codex_history_chain import (
+    CodexHistoryChainError,
+    codex_thread_files,
+    is_codex_segment_file,
+    iter_codex_history_lines,
+    resolve_codex_history,
+)
 from claude_code_tools.session_utils import default_export_path
 
 # Max line width for exported content (for better display in view mode)
@@ -75,10 +83,13 @@ def export_session_programmatic(
 
     Raises:
         FileNotFoundError: If session cannot be found
+        CodexHistoryChainError: If a paginated history chain is broken
         SystemExit: If partial ID matches multiple sessions
     """
-    # Resolve session file
+    # Resolve session file; a broken history chain fails before any
+    # output file is created
     session_file = resolve_session_path(session_id_or_path, codex_home=codex_home)
+    resolve_codex_history(session_file)
 
     # Generate default output path if not provided
     if output_path is None:
@@ -126,9 +137,10 @@ def resolve_session_path(session_id_or_path: str, codex_home: Optional[str] = No
     """
     path = Path(session_id_or_path)
 
-    # If it's already a valid path, use it
+    # If it's already a valid path, use it (a paginated-history segment
+    # maps to its session's base file, the session's handle)
     if path.exists():
-        return path
+        return _codex_base_file(path)
 
     # Otherwise, treat it as a session ID and try to find it
     session_id = session_id_or_path.strip()
@@ -139,12 +151,29 @@ def resolve_session_path(session_id_or_path: str, codex_home: Optional[str] = No
     if sessions_dir.exists():
         for jsonl_file in sessions_dir.rglob("*.jsonl"):
             if session_id in jsonl_file.name:
-                return jsonl_file
+                return _codex_base_file(jsonl_file)
 
     # Not found
     raise FileNotFoundError(
         f"Session '{session_id}' not found in Codex sessions directory: {sessions_dir}"
     )
+
+
+def _codex_base_file(path: Path) -> Path:
+    """Map a paginated-history segment file to its session's base file.
+
+    Args:
+        path: A Codex rollout file (base or segment) or any other file.
+
+    Returns:
+        The base rollout of the segment's session when it exists,
+        otherwise ``path`` unchanged (the chain readers accept any
+        rollout of the session).
+    """
+    if not is_codex_segment_file(path):
+        return path
+    bases = [f for f in codex_thread_files(path) if not is_codex_segment_file(f)]
+    return bases[0] if bases else path
 
 
 def simplify_tool_args(tool_input: dict) -> str:
@@ -224,12 +253,16 @@ def export_session_to_markdown(
         Tool results: "  ⎿  output" with indented continuation lines
 
     Args:
-        session_file: Path to session JSONL file
+        session_file: Path to session JSONL file (the base rollout of a
+            paginated session; its full history chain is exported)
         output_file: Output file handle
         verbose: If True, show progress
 
     Returns:
         Stats dict with counts
+
+    Raises:
+        CodexHistoryChainError: If a paginated history chain is broken.
     """
     stats = {
         "user_messages": 0,
@@ -239,7 +272,9 @@ def export_session_to_markdown(
         "skipped": 0
     }
 
-    with open(session_file, 'r') as f:
+    # A paginated session's history spans several rollout files: read
+    # the whole chain (a non-paginated rollout reads just itself).
+    with closing(iter_codex_history_lines(session_file)) as f:
         for line_num, line in enumerate(f, 1):
             line = line.strip()
             if not line:
@@ -431,7 +466,8 @@ def main():
     # Resolve session ID or path to full path
     try:
         session_file = resolve_session_path(args.session_file, codex_home=args.codex_home)
-    except FileNotFoundError as e:
+        resolve_codex_history(session_file)
+    except (FileNotFoundError, CodexHistoryChainError) as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
 
