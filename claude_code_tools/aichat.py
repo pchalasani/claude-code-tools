@@ -2498,7 +2498,10 @@ def export_all(force, verbose):
         "failures": [],
     }
 
-    with click.progressbar(
+    from claude_code_tools.codex_history_chain import codex_listing_snapshot
+
+    # One rollout-tree listing for the whole batch (not one per session).
+    with codex_listing_snapshot(), click.progressbar(
         sessions,
         label="Exporting",
         show_pos=True,

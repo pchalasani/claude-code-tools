@@ -588,3 +588,28 @@ def test_finder_search_reads_root_segment(rewound: dict) -> None:
 
     assert search_keywords_in_file(rewound["base"], ["fresh start"])[0]
     assert not search_keywords_in_file(rewound["base"], ["reverted away"])[0]
+
+
+def test_bounded_read_never_reads_past_cut(tmp_path: Path) -> None:
+    """A huge record past a link's cut is not read into memory."""
+    from claude_code_tools.codex_history_chain import (
+        ChainLink,
+        _iter_bounded_lines,
+    )
+
+    path = tmp_path / "parent.jsonl"
+    path.write_bytes(b"short\n" + b"x" * (1 << 20) + b"\n")
+    lines = list(_iter_bounded_lines(ChainLink(path, 6)))
+    assert lines == [b"short\n"]
+
+
+def test_menu_delete_removes_every_link(chain: dict) -> None:
+    """The session menu's delete removes all of a session's files."""
+    from claude_code_tools.session_menu_cli import execute_action
+
+    execute_action(
+        "delete", "codex", chain["base"], str(chain["tmp"]), session_id=SESSION
+    )
+    assert not any(
+        p.exists() for p in (chain["base"], chain["seg1"], chain["seg2"])
+    )

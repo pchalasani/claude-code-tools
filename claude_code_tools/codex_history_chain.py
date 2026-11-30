@@ -511,11 +511,11 @@ def _iter_bounded_lines(link: ChainLink) -> Iterator[bytes]:
             yield from f
             return
         remaining = link.end_byte_offset
-        for raw in f:
-            if remaining <= 0:
+        while remaining > 0:
+            # The size limit keeps a huge record past the cut unread.
+            raw = f.readline(remaining)
+            if not raw:
                 return
-            if len(raw) > remaining:
-                raw = raw[:remaining]
             remaining -= len(raw)
             yield raw
 
