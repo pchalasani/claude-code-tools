@@ -126,16 +126,29 @@ def main() -> None:
             # Use file_path if available (from search), otherwise reconstruct
             if file_path:
                 if agent == "codex":
-                    # Copies a paginated session's whole history chain.
+                    # Copies a paginated session's whole history chain;
+                    # a refused or failed copy is an error, not "ok".
                     _require_codex_chain(file_path)
                     from claude_code_tools.find_codex_session import (
-                        copy_session_file,
+                        copy_session_file as copy_codex,
                     )
+
+                    try:
+                        _quiet_call(
+                            copy_codex, file_path, dest_override=dest,
+                            silent=True, raise_errors=True,
+                        )
+                    except Exception as e:
+                        _error(f"Copy failed: {e}")
                 else:
                     from claude_code_tools.find_claude_session import (
                         copy_session_file,
                     )
-                _quiet_call(copy_session_file, file_path, dest_override=dest, silent=True)
+
+                    _quiet_call(
+                        copy_session_file, file_path, dest_override=dest,
+                        silent=True,
+                    )
                 _ok(f"Copied to {dest}", dest)
             elif agent == "claude":
                 from claude_code_tools.find_claude_session import (

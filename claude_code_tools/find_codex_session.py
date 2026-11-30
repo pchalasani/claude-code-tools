@@ -933,8 +933,17 @@ def show_action_menu(match: dict) -> Optional[str]:
     )
 
 
-def copy_session_file(file_path: str, dest_override: str | None = None, silent: bool = False) -> None:
-    """Copy session file to user-specified file or directory."""
+def copy_session_file(
+    file_path: str,
+    dest_override: str | None = None,
+    silent: bool = False,
+    raise_errors: bool = False,
+) -> None:
+    """Copy session file to user-specified file or directory.
+
+    With ``raise_errors`` a failed copy raises instead of printing, so
+    a non-interactive caller can report it.
+    """
     try:
         if dest_override is None:
             dest = input("\nEnter destination file or directory path: ").strip()
@@ -997,6 +1006,8 @@ def copy_session_file(file_path: str, dest_override: str | None = None, silent: 
     except KeyboardInterrupt:
         print("\nCancelled.")
     except Exception as e:
+        if raise_errors:
+            raise
         print(f"\nError copying file: {e}")
 
 

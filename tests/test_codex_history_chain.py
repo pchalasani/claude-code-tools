@@ -629,3 +629,33 @@ def test_copy_onto_another_chains_base_is_refused(chain: dict) -> None:
     with pytest.raises(ValueError, match="part of a Codex session chain"):
         write_flat_codex_history(chain["base"], other_base)
     assert other_base.read_bytes() == before
+
+
+def test_rpc_copy_reports_refused_copy(chain: dict) -> None:
+    """A copy refused by the overwrite guard is an RPC error."""
+    import shutil
+    import subprocess
+    import sys
+
+    other_home = chain["tmp"] / ".codex2"
+    for link in (chain["base"], chain["seg1"], chain["seg2"]):
+        target = other_home / link.relative_to(chain["home"])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(link, target)
+    other_base = other_home / chain["base"].relative_to(chain["home"])
+    before = other_base.read_bytes()
+    request = {
+        "action": "copy",
+        "agent": "codex",
+        "file_path": str(chain["base"]),
+        "dest": str(other_base),
+    }
+    out = subprocess.run(
+        [sys.executable, "-m", "claude_code_tools.action_rpc"],
+        input=json.dumps(request), capture_output=True, text=True,
+        timeout=60,
+    )
+    reply = json.loads(out.stdout.strip().splitlines()[-1])
+    assert reply["status"] == "error"
+    assert "part of a Codex session chain" in reply["message"]
+    assert other_base.read_bytes() == before
