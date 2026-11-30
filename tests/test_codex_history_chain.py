@@ -613,3 +613,19 @@ def test_menu_delete_removes_every_link(chain: dict) -> None:
     assert not any(
         p.exists() for p in (chain["base"], chain["seg1"], chain["seg2"])
     )
+
+
+def test_copy_onto_another_chains_base_is_refused(chain: dict) -> None:
+    """A flat copy never replaces a link of another session chain."""
+    import shutil
+
+    other_home = chain["tmp"] / ".codex2"
+    for link in (chain["base"], chain["seg1"], chain["seg2"]):
+        target = other_home / link.relative_to(chain["home"])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(link, target)
+    other_base = other_home / chain["base"].relative_to(chain["home"])
+    before = other_base.read_bytes()
+    with pytest.raises(ValueError, match="part of a Codex session chain"):
+        write_flat_codex_history(chain["base"], other_base)
+    assert other_base.read_bytes() == before

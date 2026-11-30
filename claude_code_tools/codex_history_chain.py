@@ -393,6 +393,10 @@ def write_flat_codex_history(
         os.path.samefile(dest, own) for own in own_files if own.exists()
     ):
         raise ValueError(f"Cannot copy a session onto its own file: {dest}")
+    if dest.exists() and len(codex_thread_files(dest)) > 1:
+        # Replacing a link of another chain would shift the byte
+        # offsets its segments inherit.
+        raise ValueError(f"Destination is part of a Codex session chain: {dest}")
     # Write a sibling temp file, then rename: dest is never left
     # half-written; permissions are set before it is renamed into place.
     fd, tmp = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.")

@@ -501,14 +501,19 @@ def move_codex_session_between_homes(
             f"Session {session_id} already exists in target account: {clash}"
         )
 
+    def changed() -> bool:
+        """Whether the session's files changed since they were listed."""
+        return codex_thread_files(session_file) != thread_files or any(
+            src.stat().st_size != dest.stat().st_size for src, dest in pairs
+        )
+
     copied: List[Path] = []
     try:
         for src, dest in pairs:
             dest.parent.mkdir(parents=True, exist_ok=True)
             size_before = src.stat().st_size
-            # Create dest exclusively: once it is ours, a partial copy is
-            # undone on failure, and a file made by anyone else is never
-            # touched.
+            # Exclusive create: a partial copy of ours is undone on
+            # failure; a file made by anyone else is never touched.
             with open(dest, "xb") as out:
                 copied.append(dest)
                 with open(src, "rb") as inp:
@@ -523,11 +528,8 @@ def move_codex_session_between_homes(
                     "changed during the copy (session still running?); "
                     "source untouched"
                 )
-        if codex_thread_files(session_file) != thread_files or any(
-            src.stat().st_size != dest.stat().st_size for src, dest in pairs
-        ):
-            # A live Codex started a new segment or appended to one
-            # already copied: removing the sources would lose it.
+        if changed():
+            # A live Codex added a segment or appended to a copied one.
             raise ValueError(
                 f"Session {session_id} changed during the move "
                 "(session still running?); source untouched"
@@ -544,6 +546,11 @@ def move_codex_session_between_homes(
     cwd = _transcript_cwd(dest_file)
 
     if not keep:
+        if changed():  # while the index moved: keep the sources
+            raise ValueError(
+                f"Session {session_id} changed during the move (session "
+                "still running?); copied to the target, source kept"
+            )
         for src, _ in pairs:
             src.unlink()
 
