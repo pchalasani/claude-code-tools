@@ -700,6 +700,7 @@ def _codex_fallback_directory(session_file: Path) -> str | None:
 def _enumerate_codex_fallback(
     home: Path,
     *,
+    use_database: bool = True,
     skip_ids: frozenset[str] = frozenset(),
     skip_paths: frozenset[str] = frozenset(),
 ) -> list[SessionRecord]:
@@ -739,14 +740,18 @@ def _enumerate_codex_fallback(
             continue
         if session_id.casefold() in skip_ids:
             continue
-        native_meta = read_rollout_metadata(session_file)
-        if native_meta and native_meta["payload"].get("history_mode") == "paginated":
-            native_id = native_meta["payload"].get("id")
-            if isinstance(native_id, str):
-                session_id = native_id
-            if session_id.casefold() in skip_ids:
-                continue
-            session_file = selected_rollout(session_file)
+        try:
+            native_meta = read_rollout_metadata(session_file)
+            if native_meta and native_meta["payload"].get("history_mode") == "paginated":
+                native_id = native_meta["payload"].get("id")
+                if isinstance(native_id, str):
+                    session_id = native_id
+                if session_id.casefold() in skip_ids:
+                    continue
+                session_file = selected_rollout(session_file, use_database=use_database)
+        except OSError:
+            # Isolate files removed or made unreadable after discovery.
+            continue
         if not is_valid_session(session_file) and not (
             _is_legacy_codex_rollout(session_file)
         ):
@@ -811,7 +816,7 @@ def enumerate_codex_sessions(
             "unreadable_database",
         ):
             return _apply_codex_thread_names(
-                _enumerate_codex_fallback(home), home
+                _enumerate_codex_fallback(home, use_database=False), home
             )
         raise
     disk_records = _enumerate_codex_fallback(

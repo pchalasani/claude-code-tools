@@ -71,8 +71,12 @@ def _database(home: Path) -> Path | None:
     return max(found, default=(0, None))[1]
 
 
-def selected_rollout(path: Path) -> Path:
-    """Keep the native SQLite selection; otherwise require one lineage leaf."""
+def selected_rollout(path: Path, *, use_database: bool = True) -> Path:
+    """Keep native SQLite selection, or find one leaf when it is unavailable.
+
+    The resolver disables database access only after its opted-in recovery
+    has already identified a database failure.
+    """
     path = path.absolute()
     meta = read_rollout_metadata(path)
     if not meta or meta["payload"].get("history_mode") != "paginated":
@@ -83,7 +87,7 @@ def selected_rollout(path: Path) -> Path:
     home = codex_home(path)
     if home is None:
         raise RolloutHistoryError(f"Paginated rollout is outside a Codex home: {path}")
-    database = _database(home)
+    database = _database(home) if use_database else None
     if database is not None:
         try:
             with sqlite3.connect(database.absolute().as_uri() + "?mode=ro", uri=True) as connection:
@@ -105,7 +109,14 @@ def selected_rollout(path: Path) -> Path:
             return selected.absolute()
     candidates: dict[str, tuple[Path, dict[str, Any]]] = {}
     for file in _files(home):
-        item = read_rollout_metadata(file)
+        try:
+            item = read_rollout_metadata(file)
+        except OSError as error:
+            filename_owner = extract_session_id_from_filename(file.name)
+            if isinstance(filename_owner, str) and filename_owner.casefold() == owner.casefold():
+                raise RolloutHistoryError(f"Cannot read related native rollout {file}: {error}") from error
+            # Only unrelated unreadable files can be omitted from selection.
+            continue
         item_owner = item["payload"].get("id") if item else None
         if item and item["payload"].get("history_mode") == "paginated" and isinstance(item_owner, str) and item_owner.casefold() == owner.casefold():
             key = rollout_id(file)
