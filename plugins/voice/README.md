@@ -143,6 +143,13 @@ You can use the `say` script directly from the command line:
 - `TTS_HOST`: TTS server host (default: `localhost`)
 - `TTS_PORT`: TTS server port (default: `8000`)
 
+Set `CC_TTS_BACKEND=minimax` to send spoken text (including enabled hook
+summaries) to the MiniMax speech service. Set `MINIMAX_API_KEY` in the
+environment that launches the plugin. The default region is global. Use
+`MINIMAX_REGION=cn` for a China-region key. Choose a MiniMax voice ID with
+`/speak English_expressive_narrator` or pass it to `say --voice`.
+Unset `CC_TTS_BACKEND` to resume local synthesis.
+
 Voice resolution order: `--voice <name>` flag → `CC_VOICE` env var → config file `voice:` field.
 
 ## Disabling

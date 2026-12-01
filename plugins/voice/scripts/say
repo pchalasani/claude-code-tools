@@ -37,6 +37,7 @@ while [[ $# -gt 0 ]]; do
             echo ""
             echo "Environment variables:"
             echo "  CC_VOICE           Voice to use (overrides config file; --voice still wins)"
+            echo "  CC_TTS_BACKEND     Set to minimax for hosted speech synthesis"
             echo "  TTS_HOST           TTS server host (default: localhost)"
             echo "  TTS_PORT           TTS server port (default: 8000)"
             exit 0
@@ -153,16 +154,27 @@ if [[ -n "$SESSION_ID" ]]; then
     echo $$ > "$SESSION_RUNNING"
 fi
 
-# Ensure server is running
-if ! check_server; then
-    start_server
-fi
+generate_audio() {
+    if [[ "${CC_TTS_BACKEND:-local}" == "minimax" ]]; then
+        printf '%s' "$TEXT" | python3 "$(dirname "$0")/minimax_speech.py" "$VOICE"
+    else
+        local args=(-s -X POST "${TTS_URL}/tts" -F "text=${TEXT}")
+        if [[ -n "$VOICE" ]]; then
+            args+=(-F "voice_url=${VOICE}")
+        fi
+        curl "${args[@]}"
+    fi
+}
 
-# Build base curl args
-CURL_ARGS=(-s -X POST "${TTS_URL}/tts" -F "text=${TEXT}")
-if [[ -n "$VOICE" ]]; then
-    CURL_ARGS+=(-F "voice_url=${VOICE}")
-fi
+case "${CC_TTS_BACKEND:-local}" in
+    local) check_server || start_server ;;
+    minimax) ;;
+    *)
+        echo "Error: Unknown CC_TTS_BACKEND" >&2
+        [[ -z "$SESSION_ID" ]] || { touch "$SESSION_FAILED"; rm -f "$SESSION_RUNNING"; }
+        exit 1
+        ;;
+esac
 
 # Queue audio playback using mkdir lock (prevents overlapping voices from multiple sessions)
 LOCK_DIR="/tmp/voice-playback.lockdir"
@@ -241,7 +253,7 @@ trap cleanup_on_interrupt INT TERM
 
 if [[ "$HAS_FFPLAY" == "true" ]]; then
     # Streaming mode: pipe directly to ffplay (lower latency)
-    if ! curl "${CURL_ARGS[@]}" | play_audio_stream; then
+    if ! (set -o pipefail; generate_audio | play_audio_stream); then
         echo "Error: Failed to generate or play audio" >&2
         mark_failed
         release_lock
@@ -250,9 +262,9 @@ if [[ "$HAS_FFPLAY" == "true" ]]; then
 else
     # Fallback mode: write to temp file then play
     OUTPUT_FILE="/tmp/tts_output_$$.wav"
-    CURL_ARGS+=(-o "$OUTPUT_FILE")
 
-    if ! curl "${CURL_ARGS[@]}"; then
+    if ! generate_audio > "$OUTPUT_FILE"; then
+        rm -f "$OUTPUT_FILE"
         echo "Error: Failed to generate audio" >&2
         mark_failed
         release_lock
