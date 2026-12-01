@@ -64,6 +64,11 @@ from typing import Any, Iterator, Optional, Union
 # tool-text cap, encrypted-content removal) live in
 # port_codex_flatten; the cap is re-exported here as part of this
 # module's public constants.
+from claude_code_tools.codex_rollout_history import (
+    iter_rollout_records as _iter_native_records,
+    bind_rollout_history,
+    RolloutHistory,
+)
 from claude_code_tools.port_codex_flatten import (  # noqa: F401
     TOOL_TEXT_CAP,
     _flatten_payload,
@@ -198,6 +203,7 @@ def _harvest_session_meta(
 
 def _iter_rollout_records(
     codex_session_file: Path,
+    history: Optional[RolloutHistory] = None,
 ) -> Iterator[dict[str, Any]]:
     """Stream the parseable JSON dict records of a rollout file.
 
@@ -215,21 +221,7 @@ def _iter_rollout_records(
     Yields:
         Each successfully parsed top-level dict record, in order.
     """
-    with open(
-        codex_session_file, "r", encoding="utf-8", errors="replace"
-    ) as f:
-        for raw_line in f:
-            raw_line = raw_line.strip()
-            if not raw_line:
-                continue
-            try:
-                data = json.loads(raw_line)
-            except (ValueError, RecursionError):
-                # ValueError covers json.JSONDecodeError plus
-                # non-decode failures like huge integer literals.
-                continue
-            if isinstance(data, dict):
-                yield data
+    yield from _iter_native_records(codex_session_file, history=history)
 
 
 def _extract_item_payload(
@@ -279,7 +271,7 @@ def _is_legacy_header(data: dict[str, Any]) -> bool:
     )
 
 
-def harvest_rollout_meta(codex_session_file: Path) -> dict[str, Any]:
+def harvest_rollout_meta(codex_session_file: Path, history: Optional[RolloutHistory] = None) -> dict[str, Any]:
     """Harvest session metadata from a rollout file (streaming pass).
 
     Session metadata is harvested from the first session_meta record,
@@ -300,6 +292,13 @@ def harvest_rollout_meta(codex_session_file: Path) -> dict[str, Any]:
         Dict with ``cwd``, ``branch``, ``source_id`` and ``timestamp``
         keys (values may be None when unavailable).
     """
+    history = history or bind_rollout_history(codex_session_file)
+    codex_session_file = history.selected
+    selected_meta = history.metadata
+    if selected_meta and selected_meta["payload"].get("history_mode") == "paginated":
+        meta = {"cwd": None, "branch": None, "source_id": None, "timestamp": None}
+        _harvest_session_meta(selected_meta, selected_meta["payload"], meta)
+        return meta
     file_uuid = get_session_uuid(codex_session_file.stem)
     meta: dict[str, Any] = {
         "cwd": None,
@@ -310,7 +309,7 @@ def harvest_rollout_meta(codex_session_file: Path) -> dict[str, Any]:
     meta_harvested = False
     meta_authoritative = False
 
-    for data in _iter_rollout_records(codex_session_file):
+    for data in _iter_rollout_records(codex_session_file, history):
         line_type = data.get("type")
 
         if line_type == "session_meta":
@@ -436,6 +435,7 @@ def _is_compaction_boundary(data: dict[str, Any]) -> bool:
 
 def _scan_rollout(
     codex_session_file: Path,
+    history: Optional[RolloutHistory] = None,
 ) -> tuple[
     Optional[int], Optional[tuple[int, Optional[int], str]], int
 ]:
@@ -472,7 +472,7 @@ def _scan_rollout(
     goal: Optional[tuple[int, Optional[int], str]] = None
     total = 0
     for idx, data in enumerate(
-        _iter_rollout_records(codex_session_file)
+        _iter_rollout_records(codex_session_file, history)
     ):
         total = idx + 1
         if _is_compaction_boundary(data):
@@ -568,7 +568,8 @@ def _iter_compaction_messages(
 
 
 def iter_flat_messages(
-    codex_session_file: Path, default_timestamp: Optional[str]
+    codex_session_file: Path, default_timestamp: Optional[str],
+    history: Optional[RolloutHistory] = None,
 ) -> Iterator[dict[str, Any]]:
     """Stream the flattened transcript messages of a rollout file.
 
@@ -593,9 +594,10 @@ def iter_flat_messages(
     Yields:
         Dicts with ``role``, ``text`` and ``timestamp`` keys.
     """
-    boundary, goal, total = _scan_rollout(codex_session_file)
+    history = history or bind_rollout_history(codex_session_file)
+    boundary, goal, total = _scan_rollout(codex_session_file, history)
     for idx, data in enumerate(
-        _iter_rollout_records(codex_session_file)
+        _iter_rollout_records(codex_session_file, history)
     ):
         if idx >= total:
             # Appended by a live session after the scan pass: porting
@@ -836,14 +838,15 @@ def port_codex_session_to_claude(
         OSError: On filesystem failures while creating or writing the
             output session file.
     """
-    codex_path = Path(codex_session_file).expanduser()
+    history = bind_rollout_history(Path(codex_session_file).expanduser())
+    codex_path = history.selected
     if not codex_path.is_file():
         raise FileNotFoundError(f"Codex session not found: {codex_path}")
 
-    meta = harvest_rollout_meta(codex_path)
+    meta = harvest_rollout_meta(codex_path, history)
     source_id = meta["source_id"] or get_session_uuid(codex_path.stem)
     transcript = merge_and_alternate(
-        iter_flat_messages(codex_path, meta["timestamp"]), source_id
+        iter_flat_messages(codex_path, meta["timestamp"], history), source_id
     )
     try:
         first_msg = next(transcript)

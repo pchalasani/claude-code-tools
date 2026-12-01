@@ -92,14 +92,8 @@ def extract_session_id_from_filename(filename: str) -> Optional[str]:
     Format: rollout-YYYY-MM-DDTHH-MM-SS-<SESSION_ID>.jsonl
     Returns: SESSION_ID portion
     """
-    # Pattern: anything after the timestamp part
-    # e.g., rollout-2025-10-07T13-48-15-0199bfc9-c444-77e1-8c8a-f91c94fcd832.jsonl
-    match = re.match(
-        r"rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-(.+)\.jsonl", filename
-    )
-    if match:
-        return match.group(1)
-    return None
+    from claude_code_tools.codex_rollout_history import extract_session_id_from_filename as native_id
+    return native_id(filename)
 
 
 def extract_session_metadata(session_file: Path) -> Optional[dict]:

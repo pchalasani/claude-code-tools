@@ -11,6 +11,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal, TextIO
 
+from claude_code_tools.codex_rollout_history import (
+    extract_session_id_from_filename, read_rollout_metadata, selected_rollout,
+)
 from claude_code_tools.helper_sessions import is_helper_session
 from claude_code_tools.resolve_session_names import codex_thread_names
 from claude_code_tools.session_utils import (
@@ -485,7 +488,6 @@ def _enumerate_codex_database(
     rejected, so ID A can never silently resolve to rollout B's
     transcript.
     """
-    from claude_code_tools import find_codex_session as codex_sessions
 
     uri = _absolute(database).as_uri() + "?mode=ro"
     try:
@@ -544,12 +546,15 @@ def _enumerate_codex_database(
             session_file = _codex_path(row["rollout_path"], home)
             if session_file is None or not session_file.is_file():
                 continue
-            canonical_id = codex_sessions.extract_session_id_from_filename(
+            canonical_id = extract_session_id_from_filename(
                 session_file.name
             )
+            native_meta = read_rollout_metadata(session_file)
+            paginated = bool(native_meta and native_meta["payload"].get("history_mode") == "paginated")
+            owner = native_meta["payload"].get("id") if paginated else canonical_id
             if (
-                isinstance(canonical_id, str)
-                and canonical_id.casefold() != session_id.casefold()
+                isinstance(owner, str)
+                and owner.casefold() != session_id.casefold()
             ):
                 # Stale/corrupt row: it claims one ID but points at a
                 # rollout whose filename encodes a different one.
@@ -681,10 +686,10 @@ def _codex_rollout_files(sessions_root: Path) -> list[Path]:
 
 def _codex_fallback_directory(session_file: Path) -> str | None:
     """Extract a rollout's cwd for a disk-fallback record, or None."""
-    from claude_code_tools import find_codex_session as codex_sessions
 
     try:
-        metadata = codex_sessions.extract_session_metadata(session_file)
+        raw_metadata = read_rollout_metadata(session_file)
+        metadata = raw_metadata["payload"] if raw_metadata else None
     except (OSError, UnicodeError, ValueError, RecursionError):
         return None
     if not isinstance(metadata, dict):
@@ -712,7 +717,6 @@ def _enumerate_codex_fallback(
     rollouts are read for validation and metadata, keeping healthy
     database-backed homes from re-reading every transcript.
     """
-    from claude_code_tools import find_codex_session as codex_sessions
 
     sessions_root = home / "sessions"
     if not sessions_root.exists():
@@ -728,13 +732,21 @@ def _enumerate_codex_fallback(
         session_file = _absolute(rollout)
         if str(session_file) in skip_paths:
             continue
-        session_id = codex_sessions.extract_session_id_from_filename(
+        session_id = extract_session_id_from_filename(
             session_file.name
         )
         if not isinstance(session_id, str) or not session_id:
             continue
         if session_id.casefold() in skip_ids:
             continue
+        native_meta = read_rollout_metadata(session_file)
+        if native_meta and native_meta["payload"].get("history_mode") == "paginated":
+            native_id = native_meta["payload"].get("id")
+            if isinstance(native_id, str):
+                session_id = native_id
+            if session_id.casefold() in skip_ids:
+                continue
+            session_file = selected_rollout(session_file)
         if not is_valid_session(session_file) and not (
             _is_legacy_codex_rollout(session_file)
         ):
