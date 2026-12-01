@@ -3409,7 +3409,11 @@ fn scan_running_sessions() -> HashMap<String, ProcessState> {
                                     if path.extension().map(|e| e == "jsonl").unwrap_or(false) {
                                         if let Some(filename) = path.file_stem().and_then(|s| s.to_str()) {
                                             // Extract UUID (last 36 chars) from filename
-                                            // Format: rollout-YYYY-MM-DDTHH-MM-SS-UUID
+                                            // Format: rollout-YYYY-MM-DDTHH-MM-SS-UUID, or
+                                            // ...-UUID_SEGMENT for a paginated-history
+                                            // segment (the session id precedes the `_`)
+                                            let filename =
+                                                filename.split('_').next().unwrap_or(filename);
                                             if filename.len() >= 36 {
                                                 let uuid = &filename[filename.len() - 36..];
                                                 // Read CWD from session_meta

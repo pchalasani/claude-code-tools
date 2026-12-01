@@ -3,33 +3,76 @@
 
 import argparse
 import json
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Iterable, Optional, Tuple
 
+from claude_code_tools.codex_history_chain import (
+    CodexHistoryChainError,
+    codex_thread_files,
+    is_codex_segment_file,
+    resolve_codex_history,
+)
 from claude_code_tools.session_utils import get_session_uuid, resolve_session_path
 
 
-def get_session_info(session_file: Path) -> dict:
+def session_files_to_delete(session_file: Path) -> list[Path]:
+    """List every file that belongs to a session.
+
+    A paginated Codex session spans a base rollout plus segment files
+    (see :mod:`claude_code_tools.codex_history_chain`); all of them
+    are deleted together. Any other session is just its one file.
+
+    Args:
+        session_file: The session's transcript (a Codex base file).
+
+    Returns:
+        The files to delete, the given file first.
+    """
+    try:
+        paginated = resolve_codex_history(session_file).is_paginated
+    except CodexHistoryChainError:
+        paginated = True  # a broken chain still owns all its files
+    if not paginated and not is_codex_segment_file(session_file):
+        return [session_file]
+    given = Path(os.path.abspath(session_file))
+    others = [f for f in codex_thread_files(session_file) if f != given]
+    return [session_file, *others]
+
+
+def get_session_info(session_file: Path, whole_chain: bool = True) -> dict:
     """
     Extract session information for display.
 
+    A paginated Codex session's info covers its whole history chain.
+
     Args:
         session_file: Path to session file
+        whole_chain: If False, read only this one file
 
     Returns:
         Dict with session metadata (lines, date_range, last_user_msg, etc.)
-    """
-    with open(session_file, 'r') as f:
-        lines = f.readlines()
 
-    total_lines = len(lines)
+    Raises:
+        CodexHistoryChainError: If a paginated history chain is broken.
+    """
+    history = resolve_codex_history(session_file) if whole_chain else None
+    lines: Iterable[str]
+    if history is not None and history.is_paginated:
+        lines = history.iter_text_lines()  # streamed: chains can be GBs
+    else:
+        with open(session_file, 'r') as f:
+            lines = f.readlines()
+
+    total_lines = 0
     first_timestamp = None
     last_timestamp = None
     last_user_msg = None
 
     for line in lines:
+        total_lines += 1
         try:
             data = json.loads(line.strip())
 
@@ -97,13 +140,16 @@ def format_timestamp(ts: Optional[str]) -> str:
         return ts
 
 
-def confirm_deletion(session_file: Path, info: dict) -> bool:
+def confirm_deletion(
+    session_file: Path, info: dict, files: Optional[list[Path]] = None
+) -> bool:
     """
     Show session info and ask for confirmation.
 
     Args:
         session_file: Path to session file
         info: Session metadata dict
+        files: Every file that will be deleted, when more than one
 
     Returns:
         True if user confirms deletion, False otherwise
@@ -112,6 +158,8 @@ def confirm_deletion(session_file: Path, info: dict) -> bool:
     print("SESSION DELETION CONFIRMATION")
     print("=" * 70)
     print(f"\nFile: {session_file}")
+    for extra in (files or [])[1:]:
+        print(f"      {extra}")
     print(f"Session ID: {get_session_uuid(session_file.stem)}")
     print(f"\nTotal lines: {info['total_lines']}")
 
@@ -142,18 +190,26 @@ def delete_resolved_session(session_file: Path, *, force: bool = False) -> None:
         session_file: Exact transcript selected by the shared resolver.
         force: Whether to skip the final destructive confirmation.
     """
+    files = session_files_to_delete(session_file)
     try:
         info = get_session_info(session_file)
+    except CodexHistoryChainError as error:
+        # Still deletable: show what the base file alone holds.
+        print(f"Warning: {error}", file=sys.stderr)
+        info = get_session_info(session_file, whole_chain=False)
     except Exception as error:
         print(f"Error reading session file: {error}", file=sys.stderr)
         sys.exit(1)
 
-    if not force and not confirm_deletion(session_file, info):
+    if not force and not confirm_deletion(session_file, info, files):
         print("\nDeletion cancelled.")
         return
 
     try:
-        session_file.unlink()
+        # Newest segment first, base last: an interrupted delete
+        # leaves a shorter but still consistent chain.
+        for path in reversed(files):
+            path.unlink()
         print(f"\n✅ Session deleted: {get_session_uuid(session_file.stem)}")
     except Exception as error:
         print(f"\n❌ Error deleting session: {error}", file=sys.stderr)

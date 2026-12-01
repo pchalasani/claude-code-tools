@@ -228,9 +228,18 @@ def execute_action(
         )
 
     elif action == "delete":
-        # Delete the session file
+        # Delete the session file (every rollout file of a paginated
+        # Codex session, newest first so a partial delete stays readable)
         try:
-            session_file.unlink()
+            from claude_code_tools.delete_session import session_files_to_delete
+
+            files = (
+                session_files_to_delete(session_file)
+                if agent == "codex"
+                else [session_file]
+            )
+            for path in reversed(files):
+                path.unlink()
             print(f"\n✅ Session deleted: {session_id}")
         except Exception as e:
             print(f"\n❌ Error deleting session: {e}", file=sys.stderr)

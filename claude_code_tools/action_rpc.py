@@ -60,6 +60,23 @@ def _ok(message: str, path: str | None = None) -> None:
     sys.exit(0)
 
 
+def _require_codex_chain(session_file: str | Path) -> None:
+    """Report a broken Codex history chain as an error (never "ok").
+
+    The finder's copy/export helpers print chain errors, which
+    :func:`_quiet_call` would swallow into a false success.
+    """
+    from claude_code_tools.codex_history_chain import (
+        CodexHistoryChainError,
+        resolve_codex_history,
+    )
+
+    try:
+        resolve_codex_history(Path(session_file))
+    except CodexHistoryChainError as e:
+        _error(str(e))
+
+
 def _quiet_call(func, *args, **kwargs):
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
@@ -108,8 +125,30 @@ def main() -> None:
                 _error("Missing dest")
             # Use file_path if available (from search), otherwise reconstruct
             if file_path:
-                from claude_code_tools.find_claude_session import copy_session_file
-                _quiet_call(copy_session_file, file_path, dest_override=dest, silent=True)
+                if agent == "codex":
+                    # Copies a paginated session's whole history chain;
+                    # a refused or failed copy is an error, not "ok".
+                    _require_codex_chain(file_path)
+                    from claude_code_tools.find_codex_session import (
+                        copy_session_file as copy_codex,
+                    )
+
+                    try:
+                        _quiet_call(
+                            copy_codex, file_path, dest_override=dest,
+                            silent=True, raise_errors=True,
+                        )
+                    except Exception as e:
+                        _error(f"Copy failed: {e}")
+                else:
+                    from claude_code_tools.find_claude_session import (
+                        copy_session_file,
+                    )
+
+                    _quiet_call(
+                        copy_session_file, file_path, dest_override=dest,
+                        silent=True,
+                    )
                 _ok(f"Copied to {dest}", dest)
             elif agent == "claude":
                 from claude_code_tools.find_claude_session import (
@@ -169,6 +208,7 @@ def main() -> None:
 
                 if not file_path:
                     _error("Missing file_path")
+                _require_codex_chain(file_path)
                 _quiet_call(handle_export_session, file_path, dest_override=dest)
                 _ok(f"Exported to {dest}", dest)
 
@@ -247,6 +287,7 @@ def main() -> None:
                     handle_export_session,
                 )
 
+                _require_codex_chain(session_path)
                 _quiet_call(
                     handle_export_session, str(session_path), dest_override=str(export_path)
                 )

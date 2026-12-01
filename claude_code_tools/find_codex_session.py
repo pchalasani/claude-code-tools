@@ -14,6 +14,7 @@ Examples:
 """
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -32,6 +33,16 @@ from claude_code_tools.session_menu import (
     prompt_suppress_options as menu_prompt_suppress_options,
 )
 from claude_code_tools.node_menu_ui import run_node_menu_ui
+from claude_code_tools.codex_history_chain import (
+    codex_listing_snapshot,
+    CodexHistoryChainError,
+    codex_thread_files,
+    codex_thread_id_from_filename,
+    is_codex_segment_file,
+    parse_codex_rollout_name,
+    resolve_codex_history,
+    write_flat_codex_history,
+)
 
 
 def _read_key() -> str:
@@ -92,6 +103,11 @@ def extract_session_id_from_filename(filename: str) -> Optional[str]:
     Format: rollout-YYYY-MM-DDTHH-MM-SS-<SESSION_ID>.jsonl
     Returns: SESSION_ID portion
     """
+    # A paginated-history segment names its session first:
+    # rollout-<ts>-<SESSION_ID>_<SEGMENT_ID>.jsonl -> SESSION_ID.
+    parsed = parse_codex_rollout_name(filename)
+    if parsed is not None:
+        return parsed.thread_id
     # Pattern: anything after the timestamp part
     # e.g., rollout-2025-10-07T13-48-15-0199bfc9-c444-77e1-8c8a-f91c94fcd832.jsonl
     match = re.match(
@@ -158,6 +174,18 @@ def is_system_message(text: str) -> bool:
     return False
 
 
+def _history_text(session_file: Path) -> contextlib.AbstractContextManager:
+    """Open a session's text lines; a paginated session's whole chain.
+
+    Raises:
+        CodexHistoryChainError: If a paginated session's chain is broken.
+    """
+    history = resolve_codex_history(session_file)
+    if history.is_paginated:
+        return contextlib.nullcontext(history.iter_text_lines())
+    return open(session_file, "r", encoding="utf-8")
+
+
 def search_keywords_in_file(
     session_file: Path, keywords: list[str]
 ) -> tuple[bool, int, Optional[str]]:
@@ -174,7 +202,7 @@ def search_keywords_in_file(
         msg_count = 0
         last_message = None  # Tuple of (type_prefix, content)
         try:
-            with open(session_file, "r", encoding="utf-8") as f:
+            with _history_text(session_file) as f:
                 for line in f:
                     if not line.strip():
                         continue
@@ -221,7 +249,7 @@ def search_keywords_in_file(
     last_message = None  # Tuple of (type_prefix, content)
 
     try:
-        with open(session_file, "r", encoding="utf-8") as f:
+        with _history_text(session_file) as f:
             for line in f:
                 if not line.strip():
                     continue
@@ -278,6 +306,13 @@ def search_keywords_in_file(
         return False, 0, None
 
 
+def _latest(path: Path, segments: dict[str, Path]) -> Path:
+    """Return a base rollout's newest segment, or the path itself."""
+    session_id = codex_thread_id_from_filename(path.name)
+    return max(path, segments.get(session_id or "", path))
+
+
+@codex_listing_snapshot()  # one tree listing per batch
 def find_sessions(
     codex_home: Path,
     keywords: list[str],
@@ -325,7 +360,15 @@ def find_sessions(
         # Preserve paths yielded before an inaccessible directory interrupted
         # traversal. Per-file guards below isolate failures in those paths.
         pass
-    session_files.sort(reverse=True)
+    # A paginated session is listed once, as its base file, but ordered
+    # and dated by its newest segment (segment paths sort after the base).
+    segments = {
+        codex_thread_id_from_filename(p.name) or "": p
+        for p in sorted(session_files)
+        if is_codex_segment_file(p)
+    }
+    session_files = [p for p in session_files if not is_codex_segment_file(p)]
+    session_files.sort(key=lambda p: _latest(p, segments), reverse=True)
 
     for session_file in session_files:
         try:
@@ -379,7 +422,8 @@ def find_sessions(
 
             # Get timestamps - prefer JSON metadata for create_time
             stat = session_file.stat()
-            mod_time = stat.st_mtime
+            latest = _latest(session_file, segments)
+            mod_time = max(stat.st_mtime, latest.stat().st_mtime)
             if metadata.get("timestamp"):
                 try:
                     ts = metadata["timestamp"]
@@ -414,6 +458,9 @@ def find_sessions(
                     "is_trimmed": is_trimmed,
                 }
             )
+        except CodexHistoryChainError as error:
+            print(f"Warning: skipping Codex session: {error}", file=sys.stderr)
+            continue
         except (
             AttributeError,
             KeyError,
@@ -853,6 +900,9 @@ def handle_export_session(session_file_path: str, dest_override: str | None = No
 
     # Export to text file
     try:
+        # Check the history chain first: a broken chain must not
+        # truncate an earlier export at dest_path.
+        resolve_codex_history(Path(session_file_path))
         with open(dest_path, 'w') as f:
             stats = do_export(Path(session_file_path), f, verbose=False)
 
@@ -883,8 +933,17 @@ def show_action_menu(match: dict) -> Optional[str]:
     )
 
 
-def copy_session_file(file_path: str, dest_override: str | None = None, silent: bool = False) -> None:
-    """Copy session file to user-specified file or directory."""
+def copy_session_file(
+    file_path: str,
+    dest_override: str | None = None,
+    silent: bool = False,
+    raise_errors: bool = False,
+) -> None:
+    """Copy session file to user-specified file or directory.
+
+    With ``raise_errors`` a failed copy raises instead of printing, so
+    a non-interactive caller can report it.
+    """
     try:
         if dest_override is None:
             dest = input("\nEnter destination file or directory path: ").strip()
@@ -896,12 +955,22 @@ def copy_session_file(file_path: str, dest_override: str | None = None, silent: 
 
         dest_path = Path(dest).expanduser()
         source = Path(file_path)
+        # A copy made from a segment path is named after the session's
+        # own base file: a lone file named as a segment reads as a
+        # broken chain.
+        copy_name = source.name
+        if is_codex_segment_file(source):
+            copy_name = next(
+                (f.name for f in codex_thread_files(source)
+                 if not is_codex_segment_file(f)),
+                source.name,
+            )
 
         # Determine if destination is a directory or file
         if dest_path.exists():
             if dest_path.is_dir():
                 # Copy into directory with original filename
-                dest_file = dest_path / source.name
+                dest_file = dest_path / copy_name
             else:
                 # Copy to specified file
                 dest_file = dest_path
@@ -912,7 +981,7 @@ def copy_session_file(file_path: str, dest_override: str | None = None, silent: 
                 create = input(f"Directory {dest_path} does not exist. Create it? [y/N]: ").strip().lower()
                 if create in ('y', 'yes'):
                     dest_path.mkdir(parents=True, exist_ok=True)
-                    dest_file = dest_path / source.name
+                    dest_file = dest_path / copy_name
                 else:
                     print("Cancelled.")
                     return
@@ -928,14 +997,17 @@ def copy_session_file(file_path: str, dest_override: str | None = None, silent: 
                         return
                 dest_file = dest_path
 
-        import shutil
-        shutil.copy2(source, dest_file)
+        # A paginated session is copied as one file holding its
+        # whole history (a plain rollout is copied unchanged).
+        write_flat_codex_history(source, dest_file)
         if not silent:
             print(f"\nCopied to: {dest_file}")
 
     except KeyboardInterrupt:
         print("\nCancelled.")
     except Exception as e:
+        if raise_errors:
+            raise
         print(f"\nError copying file: {e}")
 
 
@@ -947,7 +1019,6 @@ def clone_session(
     codex_home: Optional[str] = None
 ) -> None:
     """Clone a Codex session to a new file with new UUID and resume it."""
-    import shutil
     import uuid
     import re
 
@@ -977,8 +1048,9 @@ def clone_session(
     dest_path = source_path.parent / new_filename
 
     try:
-        # Copy the file
-        shutil.copy2(source_path, dest_path)
+        # Copy the file (a paginated session's whole history, as one
+        # standalone rollout)
+        write_flat_codex_history(source_path, dest_path)
 
         # Update session ID in session_meta to match the new filename UUID
         from claude_code_tools.trim_session import update_session_id_in_file

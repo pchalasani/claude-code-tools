@@ -1,13 +1,100 @@
 """Codex specific logic for suppressing tool results."""
 
 import json
+from contextlib import closing
 from pathlib import Path
-from typing import Any, Dict, Optional, Set, Tuple
+from typing import Any, Dict, Iterator, Optional, Set, Tuple, Union
 
+from .codex_history_chain import CodexHistory, resolve_codex_history
 from .export_session import CODEX_WRAPPER_TEXT_PREFIXES
 
+# Keys of a paginated session_meta that tie a rollout to its chain. A
+# trimmed copy is one self-contained legacy rollout, so they are dropped.
+_CHAIN_META_KEYS = ("history_base", "history_mode")
 
-def build_tool_name_mapping(input_file: Path) -> Dict[str, str]:
+
+def _flatten_meta_line(line: str) -> str:
+    """Drop the chain-linking keys from a ``session_meta`` line.
+
+    Args:
+        line: One JSONL line of a paginated history.
+
+    Returns:
+        The line unchanged unless it is a session_meta record, in which
+        case ``history_base`` and ``history_mode`` are removed.
+    """
+    if '"session_meta"' not in line[:256]:
+        return line
+    try:
+        data = json.loads(line)
+    except (ValueError, RecursionError):
+        return line
+    payload = data.get("payload") if isinstance(data, dict) else None
+    if data.get("type") != "session_meta" or not isinstance(payload, dict):
+        return line
+    for key in _CHAIN_META_KEYS:
+        payload.pop(key, None)
+    return json.dumps(data) + "\n"
+
+
+def iter_session_lines(source: Union[Path, CodexHistory]) -> Iterator[str]:
+    """Yield the lines of a session to trim.
+
+    A paginated Codex session yields its whole history chain (base to
+    newest, offsets respected, segment metas dropped) with the chain
+    keys removed from its session_meta, so whatever is written from
+    these lines is one ordinary rollout. Any other file (Claude, or a
+    single-file Codex rollout) is read exactly as before.
+
+    Args:
+        source: A session file, or an already resolved Codex history.
+
+    Yields:
+        Each line, including its trailing newline when present.
+
+    Raises:
+        CodexHistoryChainError: If a paginated history chain is broken.
+    """
+    history = resolve_codex_history(source)
+    if not history.is_paginated:
+        with open(history.base_path, "r") as f:
+            yield from f
+        return
+    for line in history.iter_text_lines():
+        yield _flatten_meta_line(line)
+
+
+def read_session_lines(source: Union[Path, CodexHistory]) -> list[str]:
+    """Return all lines of a session (see :func:`iter_session_lines`)."""
+    return list(iter_session_lines(source))
+
+
+def history_reference(
+    session_file: Path, history: Optional[CodexHistory] = None
+) -> str:
+    """Name a session for "See line N of ..." notices.
+
+    Args:
+        session_file: The session file being trimmed.
+        history: Its resolved Codex history, if already known.
+
+    Returns:
+        The file's absolute path; for a paginated Codex session, noting
+        that line numbers count the whole history chain.
+    """
+    history = history or resolve_codex_history(session_file)
+    path = str(Path(session_file).absolute())
+    if not history.is_paginated:
+        return path
+    return (
+        f"{path} (line numbers count the full paginated history of "
+        f"this Codex session, oldest rollout file first)"
+    )
+
+
+def build_tool_name_mapping(
+    input_file: Union[Path, CodexHistory],
+) -> Dict[str, str]:
     """
     Build a mapping of call_id to tool name for Codex sessions.
 
@@ -19,7 +106,7 @@ def build_tool_name_mapping(input_file: Path) -> Dict[str, str]:
     """
     tool_map = {}
 
-    with open(input_file, "r") as f:
+    with closing(iter_session_lines(input_file)) as f:
         for line in f:
             try:
                 data = json.loads(line)
@@ -186,12 +273,14 @@ def _has_user_prompt(content: Any) -> bool:
     return False
 
 
-def _keep_from_line(input_file: Path, keep_last: Optional[int]) -> Optional[int]:
+def _keep_from_line(
+    input_file: Union[Path, CodexHistory], keep_last: Optional[int]
+) -> Optional[int]:
     """Return the first line of the last N user turns, ignoring UI mirrors."""
     if not keep_last or keep_last <= 0:
         return None
     turn_lines: list[int] = []
-    with open(input_file, "r") as f:
+    with closing(iter_session_lines(input_file)) as f:
         for line_num, line in enumerate(f, start=1):
             try:
                 data = json.loads(line)
@@ -244,9 +333,11 @@ def process_codex_session(
     Returns:
         Tuple of (num_tools_trimmed, num_assistant_trimmed, chars_saved).
     """
+    # A paginated Codex session is trimmed as its whole history chain.
+    history = resolve_codex_history(input_file)
     # Use input_file as parent_file if not provided
     if parent_file is None:
-        parent_file = str(input_file.absolute())
+        parent_file = history_reference(input_file, history)
 
     num_tools_trimmed = 0
     num_assistant_trimmed = 0
@@ -257,7 +348,7 @@ def process_codex_session(
     if trim_assistant_messages is not None:
         assistant_messages = []  # List of (line_num, length, data)
 
-        with open(input_file, "r") as f:
+        with closing(iter_session_lines(history)) as f:
             for line_num, line in enumerate(f, start=1):
                 try:
                     data = json.loads(line)
@@ -300,10 +391,10 @@ def process_codex_session(
             }
 
     # Records at or after this line are the kept tail and are never trimmed.
-    keep_from_line = _keep_from_line(input_file, keep_last)
+    keep_from_line = _keep_from_line(history, keep_last)
 
     # Second pass: process and trim
-    with open(input_file, "r") as infile, open(
+    with closing(iter_session_lines(history)) as infile, open(
         output_file, "w"
     ) as outfile:
         for line_num, line in enumerate(infile, start=1):

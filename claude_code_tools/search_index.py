@@ -1,5 +1,6 @@
 """Tantivy-based search index for session exports."""
 
+import contextlib
 import json
 import math
 import os
@@ -11,8 +12,13 @@ from importlib.metadata import version as get_pkg_version
 from pathlib import Path
 from typing import Any, Optional
 
+from claude_code_tools.codex_history_chain import (
+    codex_listing_snapshot,
+    parse_codex_rollout_name,
+    resolve_codex_history,
+)
 from claude_code_tools.export_session import _is_meta_user_message
-from claude_code_tools.session_utils import is_valid_session
+from claude_code_tools.session_utils import get_session_uuid, is_valid_session
 
 
 #: Revision of the indexing logic itself. Bump this whenever a change alters
@@ -22,7 +28,8 @@ from claude_code_tools.session_utils import is_valid_session
 #: rev 2: Codex sub-agent (is_sidechain) detection.
 #: rev 3: headless `codex exec` run (is_exec_run) detection.
 #: rev 4: launch flags read from the session's own session_meta record only.
-INDEX_LOGIC_REVISION = 4
+#: rev 5: a paginated Codex session is one document (base file) over its chain.
+INDEX_LOGIC_REVISION = 5
 
 
 def _get_index_version() -> str:
@@ -106,6 +113,29 @@ class SearchResult:
     export_path: str
 
 
+def _codex_segments_by_thread(files: list[Path]) -> dict[str, list[Path]]:
+    """Group the paginated-history segment files among ``files`` by session."""
+    grouped: dict[str, list[Path]] = {}
+    for path in files:
+        rollout = parse_codex_rollout_name(path.name)
+        if rollout is not None and rollout.is_segment:
+            grouped.setdefault(rollout.thread_id, []).append(path)
+    return grouped
+
+
+def _segment_states(segments: list[Path]) -> list[list[Any]]:
+    """Return ``[path, mtime, size]`` for each segment, sorted by path.
+
+    Raises:
+        OSError: If a segment cannot be stat-ed.
+    """
+    states: list[list[Any]] = []
+    for path in sorted(segments):
+        stat = path.stat()
+        states.append([str(path), stat.st_mtime, stat.st_size])
+    return states
+
+
 class IndexState:
     """Track which files have been indexed to enable incremental updates."""
 
@@ -129,8 +159,16 @@ class IndexState:
         with open(self.state_path, "w") as f:
             json.dump(self.indexed_files, f)
 
-    def needs_reindex(self, file_path: Path) -> bool:
-        """Check if file needs to be (re-)indexed."""
+    def needs_reindex(
+        self, file_path: Path, segments: Optional[list[list[Any]]] = None
+    ) -> bool:
+        """Check if file needs to be (re-)indexed.
+
+        Args:
+            file_path: Session file (a Codex session's base file).
+            segments: ``[path, mtime, size]`` of each paginated-history
+                segment of the session; a new or grown segment reindexes.
+        """
         key = str(file_path)
         if key not in self.indexed_files:
             return True
@@ -142,10 +180,14 @@ class IndexState:
         return (
             stat.st_mtime != stored.get("mtime")
             or stat.st_size != stored.get("size")
+            or (segments or None) != stored.get("segments")
         )
 
     def mark_indexed(
-        self, file_path: Path, stat_result: Optional[os.stat_result] = None
+        self,
+        file_path: Path,
+        stat_result: Optional[os.stat_result] = None,
+        segments: Optional[list[list[Any]]] = None,
     ):
         """Mark file as indexed.
 
@@ -154,12 +196,14 @@ class IndexState:
             stat_result: File state to record. Pass the state captured BEFORE
                 reading the file, so content appended while it was being read
                 is not recorded as already indexed. Defaults to current state.
+            segments: Segment states captured before reading (see
+                :meth:`needs_reindex`).
         """
         stat = stat_result if stat_result is not None else file_path.stat()
-        self.indexed_files[str(file_path)] = {
-            "mtime": stat.st_mtime,
-            "size": stat.st_size,
-        }
+        entry: dict[str, Any] = {"mtime": stat.st_mtime, "size": stat.st_size}
+        if segments:
+            entry["segments"] = segments
+        self.indexed_files[str(file_path)] = entry
 
 
 class SessionIndex:
@@ -543,8 +587,13 @@ class SessionIndex:
         custom_title = ""  # Session name from /rename command
         codex_first_user_ts = None  # For Codex: track first user msg timestamp
 
+        history = resolve_codex_history(jsonl_path) if agent == "codex" else None
         try:
-            with open(jsonl_path, "r", encoding="utf-8") as f:
+            with (
+                contextlib.nullcontext(history.iter_text_lines())
+                if history is not None and history.is_paginated
+                else open(jsonl_path, "r", encoding="utf-8")
+            ) as f:
                 for line in f:
                     line = line.strip()
                     if not line:
@@ -712,9 +761,9 @@ class SessionIndex:
             # Always use filename-derived session_id (the canonical identifier)
             # Internal sessionId field can be stale in forked sessions
             # Extract UUID from filename: last 36 chars of stem (handles both
-            # "uuid.jsonl" and "rollout-timestamp-uuid.jsonl" formats)
-            stem = jsonl_path.stem
-            session_id = stem[-36:] if len(stem) >= 36 else stem
+            # "uuid.jsonl" and "rollout-timestamp-uuid.jsonl" formats; a
+            # Codex segment name yields its session id, not the segment's)
+            session_id = get_session_uuid(jsonl_path.stem)
 
             return {
                 "metadata": {
@@ -741,6 +790,7 @@ class SessionIndex:
         except Exception as e:
             return {"_skip_reason": "parse_error", "_error": str(e)}
 
+    @codex_listing_snapshot()  # one tree listing per batch
     def index_from_jsonl(
         self,
         jsonl_files: list[Path],
@@ -789,17 +839,27 @@ class SessionIndex:
                 print("Note: Install tqdm for progress bar (pip install tqdm)",
                       file=sys.stderr)
 
+        segments_of = _codex_segments_by_thread(jsonl_files)
         for jsonl_path in file_iter:
-            # Check if needs indexing
-            if incremental and not self.state.needs_reindex(jsonl_path):
+            # A paginated Codex session is indexed once, under its base file,
+            # over its whole chain; its segment files are not sessions.
+            rollout = parse_codex_rollout_name(jsonl_path.name)
+            if rollout is not None and rollout.is_segment:
                 stats["skipped"] += 1
                 continue
-
             # Snapshot the file state BEFORE reading it. A live session can
             # append while we read; recording the post-read state would mark
             # that new content as already indexed and hide the session until
             # its next write.
             try:
+                segments = _segment_states(
+                    segments_of.get(rollout.thread_id, []) if rollout else []
+                )
+                if incremental and not self.state.needs_reindex(
+                    jsonl_path, segments
+                ):
+                    stats["skipped"] += 1
+                    continue
                 file_stat = jsonl_path.stat()
             except OSError:
                 stats["skipped"] += 1
@@ -809,7 +869,7 @@ class SessionIndex:
             if not is_valid_session(jsonl_path):
                 stats["skipped"] += 1
                 # Mark as indexed so we don't re-check next time
-                self.state.mark_indexed(jsonl_path, file_stat)
+                self.state.mark_indexed(jsonl_path, file_stat, segments)
                 continue
 
             # Parse JSONL file
@@ -823,7 +883,7 @@ class SessionIndex:
                         # Mark as indexed so we don't re-parse it every launch.
                         # If the session later gains messages its mtime/size
                         # changes, which re-triggers indexing.
-                        self.state.mark_indexed(jsonl_path, file_stat)
+                        self.state.mark_indexed(jsonl_path, file_stat, segments)
                     elif reason == "parse_error":
                         stats["parse_error"] += 1
                 continue
@@ -837,7 +897,7 @@ class SessionIndex:
             if metadata.get("session_type") == "helper":
                 stats["skipped"] += 1
                 # Mark as indexed so we don't re-check next time
-                self.state.mark_indexed(jsonl_path, file_stat)
+                self.state.mark_indexed(jsonl_path, file_stat, segments)
                 continue
 
             # Skip sessions run from inside claude_home or codex_home directories
@@ -910,7 +970,7 @@ class SessionIndex:
                 doc.add_text("content", parsed["content"])
 
                 writer.add_document(doc)
-                self.state.mark_indexed(jsonl_path, file_stat)
+                self.state.mark_indexed(jsonl_path, file_stat, segments)
                 stats["indexed"] += 1
             except Exception:
                 stats["failed"] += 1

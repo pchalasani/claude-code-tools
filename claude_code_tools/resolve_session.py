@@ -11,6 +11,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal, TextIO
 
+from claude_code_tools.codex_history_chain import codex_thread_files
+from claude_code_tools.codex_history_chain import is_codex_segment_file as _seg
 from claude_code_tools.helper_sessions import is_helper_session
 from claude_code_tools.resolve_session_names import codex_thread_names
 from claude_code_tools.session_utils import (
@@ -544,6 +546,9 @@ def _enumerate_codex_database(
             session_file = _codex_path(row["rollout_path"], home)
             if session_file is None or not session_file.is_file():
                 continue
+            newest = session_file  # a paginated row names its newest segment
+            if _seg(newest):  # date the record by it; hand out the base file
+                session_file = _absolute(min(codex_thread_files(newest), key=_seg))
             canonical_id = codex_sessions.extract_session_id_from_filename(
                 session_file.name
             )
@@ -558,7 +563,7 @@ def _enumerate_codex_database(
                 _is_legacy_codex_rollout(session_file)
             ):
                 continue
-            modified, timestamp = _mtime(session_file)
+            modified, timestamp = _mtime(newest)
             title = row["title"] if "title" in selected else None
             directory = row["cwd"] if "cwd" in selected else None
             records.append(
@@ -700,17 +705,13 @@ def _enumerate_codex_fallback(
 ) -> list[SessionRecord]:
     """Enumerate Codex rollout files directly from disk.
 
-    Used on its own when a Codex home has no state database, and
-    merged with the database enumeration otherwise so rollouts the
-    database has not indexed (e.g. files written by ``aichat port``)
-    still resolve.
+    Used alone without a state database, else merged with it so rollouts
+    it has not indexed (e.g. written by ``aichat port``) still resolve.
 
     Discovery walks rollout FILENAMES first: each session ID comes
     from the filename, so rollouts already indexed by the database
     (``skip_ids``/``skip_paths``, casefolded IDs and absolute paths)
-    are skipped without ever being opened. Only genuinely unindexed
-    rollouts are read for validation and metadata, keeping healthy
-    database-backed homes from re-reading every transcript.
+    are never opened; paginated-history segments only date their base.
     """
     from claude_code_tools import find_codex_session as codex_sessions
 
@@ -724,16 +725,18 @@ def _enumerate_codex_fallback(
         )
 
     records: list[SessionRecord] = []
+    tip: dict[str, Path] = {}
     for rollout in _codex_rollout_files(sessions_root):
         session_file = _absolute(rollout)
-        if str(session_file) in skip_paths:
-            continue
         session_id = codex_sessions.extract_session_id_from_filename(
             session_file.name
         )
         if not isinstance(session_id, str) or not session_id:
             continue
-        if session_id.casefold() in skip_ids:
+        if _seg(session_file):
+            tip.setdefault(session_id.casefold(), session_file)
+            continue
+        if str(session_file) in skip_paths or session_id.casefold() in skip_ids:
             continue
         if not is_valid_session(session_file) and not (
             _is_legacy_codex_rollout(session_file)
@@ -741,12 +744,11 @@ def _enumerate_codex_fallback(
             continue
 
         try:
-            modified, timestamp = _mtime(session_file)
+            modified, timestamp = _mtime(tip.get(session_id.casefold(), session_file))
         except ResolverError as error:
             if _is_unreadable_session(error):
                 continue
             raise
-
         records.append(
             SessionRecord(
                 agent="codex",

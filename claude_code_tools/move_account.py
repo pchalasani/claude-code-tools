@@ -27,6 +27,12 @@ from typing import TYPE_CHECKING, List, Optional
 if TYPE_CHECKING:
     from claude_code_tools.resolve_session import SessionRecord
 
+from claude_code_tools.codex_history_chain import (
+    codex_thread_files,
+    is_codex_segment_file,
+    parse_codex_rollout_name,
+    resolve_codex_history,
+)
 from claude_code_tools.find_claude_session import get_custom_title
 from claude_code_tools.resolve_session_names import codex_thread_names
 from claude_code_tools.session_utils import (
@@ -81,6 +87,7 @@ class MoveResult:
     kept_source: bool
     agent: str = "claude"
     index_entry_moved: bool = False
+    files_moved: int = 1
 
 
 def detect_home_kind(home: Path) -> Optional[str]:
@@ -225,6 +232,8 @@ def _all_codex_sessions_in_home(home: Path) -> List[SessionCandidate]:
     names = codex_thread_names(home)
     candidates = []
     for f in sessions_dir.rglob("rollout-*.jsonl"):
+        if is_codex_segment_file(f):
+            continue  # a paginated session is named by its base file
         uuid = get_session_uuid(f.stem)
         candidates.append(
             SessionCandidate(
@@ -414,11 +423,13 @@ def move_codex_session_between_homes(
     to_home: Path,
     keep: bool = False,
 ) -> MoveResult:
-    """Move one Codex rollout file to another Codex home.
+    """Move one Codex session's rollout file(s) to another Codex home.
 
     The rollout keeps its date-based relative location under
     ``sessions/``, and the session's thread-name entries move with it
-    in ``session_index.jsonl``.
+    in ``session_index.jsonl``. A paginated session moves every file
+    of its history chain (base and segments), and the copied chain
+    must resolve in the target before any source file is removed.
 
     Args:
         session_file: Rollout path inside ``from_home``.
@@ -430,8 +441,9 @@ def move_codex_session_between_homes(
         A MoveResult describing what was done.
 
     Raises:
-        ValueError: If the session is not inside from_home, or the
-            destination already has this session.
+        ValueError: If the session is not inside from_home, the
+            destination already has this session, or its history
+            chain is broken (CodexHistoryChainError).
     """
     session_file = session_file.resolve()
     from_home = from_home.expanduser().resolve()
@@ -445,38 +457,102 @@ def move_codex_session_between_homes(
         ) from exc
 
     session_id = get_session_uuid(session_file.stem)
+    # A paginated session is a chain of rollout files (base + segments,
+    # possibly split across sessions/ and archived_sessions/); all of
+    # them move, each keeping its relative path. Resolving the chain
+    # first surfaces a broken chain before anything is copied.
+    thread_files = codex_thread_files(session_file)
+    paginated = resolve_codex_history(session_file).is_paginated
+    if codex_thread_files(session_file) != thread_files:
+        # A segment appeared between listing and resolving: the
+        # pagination check may not describe the listed files.
+        raise ValueError(
+            f"Session {session_id} changed while preparing the move "
+            "(session still running?); nothing copied"
+        )
+    sources = thread_files if paginated else [session_file]
+    clash_roots = ("sessions", "archived_sessions") if paginated else ("sessions",)
+    pairs = []
+    for src in sources:
+        try:
+            pairs.append((src, to_home / src.relative_to(from_home)))
+        except ValueError as exc:
+            raise ValueError(
+                f"Session file {src} is not inside source home {from_home}"
+            ) from exc
     dest_file = to_home / rel
-    if dest_file.exists():
-        raise ValueError(f"Session already exists in target account: {dest_file}")
-    clash = (
-        next((to_home / "sessions").rglob(f"rollout-*{session_id}.jsonl"), None)
-        if (to_home / "sessions").is_dir()
-        else None
+    for _, dest in pairs:
+        if dest.exists():
+            raise ValueError(f"Session already exists in target account: {dest}")
+    clash = next(
+        (
+            f
+            for root in clash_roots
+            if (to_home / root).is_dir()
+            for f in (to_home / root).rglob(f"rollout-*{session_id}*.jsonl")
+            if f.name.endswith(f"{session_id}.jsonl")
+            or getattr(parse_codex_rollout_name(f.name), "thread_id", "")
+            == session_id
+        ),
+        None,
     )
     if clash is not None:
         raise ValueError(
             f"Session {session_id} already exists in target account: {clash}"
         )
 
-    dest_file.parent.mkdir(parents=True, exist_ok=True)
-    size_before = session_file.stat().st_size
-    shutil.copy2(session_file, dest_file)
-    if (
-        dest_file.stat().st_size != size_before
-        or session_file.stat().st_size != size_before
-    ):
-        dest_file.unlink()
-        raise ValueError(
-            f"Copy verification failed for {dest_file} — the source "
-            "changed during the copy (session still running?); "
-            "source untouched"
+    def changed() -> bool:
+        """Whether the session's files changed since they were listed."""
+        return codex_thread_files(session_file) != thread_files or any(
+            src.stat().st_size != dest.stat().st_size for src, dest in pairs
         )
+
+    copied: List[Path] = []
+    try:
+        for src, dest in pairs:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            size_before = src.stat().st_size
+            # Exclusive create: a partial copy of ours is undone on
+            # failure; a file made by anyone else is never touched.
+            with open(dest, "xb") as out:
+                copied.append(dest)
+                with open(src, "rb") as inp:
+                    shutil.copyfileobj(inp, out)
+            shutil.copystat(src, dest)
+            if (
+                dest.stat().st_size != size_before
+                or src.stat().st_size != size_before
+            ):
+                raise ValueError(
+                    f"Copy verification failed for {dest} — the source "
+                    "changed during the copy (session still running?); "
+                    "source untouched"
+                )
+        if changed():
+            # A live Codex added a segment or appended to a copied one.
+            raise ValueError(
+                f"Session {session_id} changed during the move "
+                "(session still running?); source untouched"
+            )
+        if paginated:
+            # The copied chain must resolve on its own in the target.
+            resolve_codex_history(dest_file)
+    except BaseException:
+        for dest in copied:
+            dest.unlink(missing_ok=True)
+        raise
 
     index_moved = _transfer_index_entries(from_home, to_home, session_id, keep)
     cwd = _transcript_cwd(dest_file)
 
     if not keep:
-        session_file.unlink()
+        if changed():  # while the index moved: keep the sources
+            raise ValueError(
+                f"Session {session_id} changed during the move (session "
+                "still running?); copied to the target, source kept"
+            )
+        for src, _ in pairs:
+            src.unlink()
 
     return MoveResult(
         source_file=session_file,
@@ -487,6 +563,7 @@ def move_codex_session_between_homes(
         kept_source=keep,
         agent="codex",
         index_entry_moved=index_moved,
+        files_moved=len(pairs),
     )
 
 
@@ -667,6 +744,12 @@ def _direct_account_match(
         )
 
     source_home = source_homes[0]
+    if agent == "codex" and is_codex_segment_file(session_path):
+        session_path = next(
+            (f.absolute() for f in codex_thread_files(session_path)
+             if not is_codex_segment_file(f)),
+            session_path,
+        )
     candidates = (
         _all_codex_sessions_in_home(source_home)
         if agent == "codex"
@@ -904,6 +987,8 @@ def run_move_account(
         sys.exit(1)
 
     print(f"  transcript:   {result.dest_file}")
+    if result.files_moved > 1:
+        print(f"  history:      {result.files_moved} rollout files (paginated)")
     if result.sidecar_moved:
         print(f"  sidecar dir:  {result.dest_file.with_suffix('')}")
     if result.index_entry_moved:

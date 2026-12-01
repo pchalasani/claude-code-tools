@@ -64,6 +64,13 @@ from typing import Any, Iterator, Optional, Union
 # tool-text cap, encrypted-content removal) live in
 # port_codex_flatten; the cap is re-exported here as part of this
 # module's public constants.
+from claude_code_tools.codex_history_chain import (
+    CodexHistory,
+    resolve_codex_history,
+)
+from claude_code_tools.codex_history_chain import (
+    iter_codex_history_records as _iter_rollout_records,
+)
 from claude_code_tools.port_codex_flatten import (  # noqa: F401
     TOOL_TEXT_CAP,
     _flatten_payload,
@@ -196,42 +203,6 @@ def _harvest_session_meta(
         meta["timestamp"] = timestamp
 
 
-def _iter_rollout_records(
-    codex_session_file: Path,
-) -> Iterator[dict[str, Any]]:
-    """Stream the parseable JSON dict records of a rollout file.
-
-    Tolerant of malformed lines: invalid JSON, undecodable bytes,
-    pathologically nested JSON, unparseable-but-valid JSON (e.g. an
-    integer literal exceeding Python's digit limit, which raises a
-    plain ``ValueError``), and non-dict records are skipped.
-    Oversized-but-valid records (e.g. a huge tool result) are parsed
-    normally, never dropped: only one line is materialized at a time,
-    so peak memory is bounded by the largest single record.
-
-    Args:
-        codex_session_file: Path to the Codex rollout JSONL file.
-
-    Yields:
-        Each successfully parsed top-level dict record, in order.
-    """
-    with open(
-        codex_session_file, "r", encoding="utf-8", errors="replace"
-    ) as f:
-        for raw_line in f:
-            raw_line = raw_line.strip()
-            if not raw_line:
-                continue
-            try:
-                data = json.loads(raw_line)
-            except (ValueError, RecursionError):
-                # ValueError covers json.JSONDecodeError plus
-                # non-decode failures like huge integer literals.
-                continue
-            if isinstance(data, dict):
-                yield data
-
-
 def _extract_item_payload(
     data: dict[str, Any],
 ) -> Optional[dict[str, Any]]:
@@ -279,7 +250,9 @@ def _is_legacy_header(data: dict[str, Any]) -> bool:
     )
 
 
-def harvest_rollout_meta(codex_session_file: Path) -> dict[str, Any]:
+def harvest_rollout_meta(
+    codex_session_file: Union[Path, CodexHistory],
+) -> dict[str, Any]:
     """Harvest session metadata from a rollout file (streaming pass).
 
     Session metadata is harvested from the first session_meta record,
@@ -294,13 +267,15 @@ def harvest_rollout_meta(codex_session_file: Path) -> dict[str, Any]:
     directory, branch -> "", timestamp -> now).
 
     Args:
-        codex_session_file: Path to the Codex rollout JSONL file.
+        codex_session_file: Path to the Codex rollout JSONL file, or
+            its resolved history.
 
     Returns:
         Dict with ``cwd``, ``branch``, ``source_id`` and ``timestamp``
         keys (values may be None when unavailable).
     """
-    file_uuid = get_session_uuid(codex_session_file.stem)
+    history = resolve_codex_history(codex_session_file)
+    file_uuid = get_session_uuid(history.newest_path.stem)
     meta: dict[str, Any] = {
         "cwd": None,
         "branch": None,
@@ -310,7 +285,7 @@ def harvest_rollout_meta(codex_session_file: Path) -> dict[str, Any]:
     meta_harvested = False
     meta_authoritative = False
 
-    for data in _iter_rollout_records(codex_session_file):
+    for data in _iter_rollout_records(history):
         line_type = data.get("type")
 
         if line_type == "session_meta":
@@ -435,7 +410,7 @@ def _is_compaction_boundary(data: dict[str, Any]) -> bool:
 
 
 def _scan_rollout(
-    codex_session_file: Path,
+    codex_session_file: Union[Path, CodexHistory],
 ) -> tuple[
     Optional[int], Optional[tuple[int, Optional[int], str]], int
 ]:
@@ -568,7 +543,8 @@ def _iter_compaction_messages(
 
 
 def iter_flat_messages(
-    codex_session_file: Path, default_timestamp: Optional[str]
+    codex_session_file: Union[Path, CodexHistory],
+    default_timestamp: Optional[str],
 ) -> Iterator[dict[str, Any]]:
     """Stream the flattened transcript messages of a rollout file.
 
@@ -593,10 +569,11 @@ def iter_flat_messages(
     Yields:
         Dicts with ``role``, ``text`` and ``timestamp`` keys.
     """
-    boundary, goal, total = _scan_rollout(codex_session_file)
-    for idx, data in enumerate(
-        _iter_rollout_records(codex_session_file)
-    ):
+    # Resolve a paginated chain once so both passes read the same
+    # files even if Codex starts a new segment in between.
+    history = resolve_codex_history(codex_session_file)
+    boundary, goal, total = _scan_rollout(history)
+    for idx, data in enumerate(_iter_rollout_records(history)):
         if idx >= total:
             # Appended by a live session after the scan pass: porting
             # these could straddle a compaction the scan never saw.
@@ -831,6 +808,8 @@ def port_codex_session_to_claude(
 
     Raises:
         FileNotFoundError: If the Codex session file does not exist.
+        CodexHistoryChainError: If the session's paginated history
+            chain is broken (a ValueError).
         ValueError: If no portable messages are found in the file, or
             no usable project directory name can be derived.
         OSError: On filesystem failures while creating or writing the
@@ -840,10 +819,14 @@ def port_codex_session_to_claude(
     if not codex_path.is_file():
         raise FileNotFoundError(f"Codex session not found: {codex_path}")
 
-    meta = harvest_rollout_meta(codex_path)
+    # One resolution for every pass: a paginated session's history
+    # spans several rollout files, and a broken chain raises
+    # CodexHistoryChainError rather than porting a partial history.
+    history = resolve_codex_history(codex_path)
+    meta = harvest_rollout_meta(history)
     source_id = meta["source_id"] or get_session_uuid(codex_path.stem)
     transcript = merge_and_alternate(
-        iter_flat_messages(codex_path, meta["timestamp"]), source_id
+        iter_flat_messages(history, meta["timestamp"]), source_id
     )
     try:
         first_msg = next(transcript)

@@ -1421,11 +1421,22 @@ def info(session, agent, json_output):
 
     # Gather session info
     session_id = get_session_uuid(session_file.stem)
-    mod_time = datetime.fromtimestamp(session_file.stat().st_mtime)
     create_time = datetime.fromtimestamp(session_file.stat().st_ctime)
-    file_size = session_file.stat().st_size
-    with session_file.open("rb") as transcript:
-        line_count = sum(1 for _ in transcript)
+    history = None
+    if detected_agent == "codex":
+        # A paginated Codex session's history spans several rollouts.
+        from claude_code_tools.codex_history_chain import resolve_codex_history
+
+        history = resolve_codex_history(session_file)
+    if history is not None and history.is_paginated:
+        mod_time = datetime.fromtimestamp(history.newest_path.stat().st_mtime)
+        file_size = sum(link.path.stat().st_size for link in history.links)
+        line_count = sum(1 for _ in history.iter_text_lines())
+    else:
+        mod_time = datetime.fromtimestamp(session_file.stat().st_mtime)
+        file_size = session_file.stat().st_size
+        with session_file.open("rb") as transcript:
+            line_count = sum(1 for _ in transcript)
 
     # Extract metadata from session
     from claude_code_tools.export_session import extract_session_metadata
@@ -1574,6 +1585,14 @@ def move_session(
     resolved = _resolve_cli_session(session, agent)
     session_file = resolved.session_file
     detected_agent = resolved.agent
+    from claude_code_tools.codex_history_chain import is_codex_single_file
+
+    if detected_agent == "codex" and not is_codex_single_file(session_file):
+        # Rewriting the base would shift the byte offsets its segments
+        # inherit (history_base.end_byte_offset) and corrupt the chain.
+        print("Error: move does not support Codex sessions whose history "
+              f"spans several rollout files: {session_file}", file=sys.stderr)
+        sys.exit(1)
 
     # Read and update the session file
     print(f"Reading session: {session_file}")
@@ -2479,7 +2498,10 @@ def export_all(force, verbose):
         "failures": [],
     }
 
-    with click.progressbar(
+    from claude_code_tools.codex_history_chain import codex_listing_snapshot
+
+    # One rollout-tree listing for the whole batch (not one per session).
+    with codex_listing_snapshot(), click.progressbar(
         sessions,
         label="Exporting",
         show_pos=True,
@@ -2642,7 +2664,11 @@ def _scan_session_files(
 
     # Scan Codex sessions
     if codex_home.exists():
+        from claude_code_tools.codex_history_chain import is_codex_segment_file
+
         for jsonl_path in codex_home.glob("**/*.jsonl"):
+            if is_codex_segment_file(jsonl_path):
+                continue  # a link of its base file's session, not a session
             is_subagent = jsonl_path.name.startswith("agent-")
             try:
                 with open(jsonl_path) as f:

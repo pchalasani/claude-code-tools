@@ -13,6 +13,11 @@ from typing import List, Optional
 from claude_code_tools.smart_trim_core import identify_trimmable_lines_cli, SMART_TRIM_THRESHOLD
 from claude_code_tools.trim_session import detect_agent, inject_lineage_into_first_user_message
 from claude_code_tools.session_utils import get_claude_home, get_session_uuid, resolve_session_path
+from claude_code_tools.codex_history_chain import resolve_codex_history
+from claude_code_tools.trim_session_codex import (
+    history_reference,
+    read_session_lines,
+)
 
 
 def trim_lines(
@@ -40,9 +45,12 @@ def trim_lines(
     Returns:
         Stats dict with num_lines_trimmed and chars_saved
     """
+    # A paginated Codex session is trimmed as its whole history chain,
+    # so the line indices match identify_trimmable_lines_cli's.
+    history = resolve_codex_history(input_file)
     # Use input_file as parent_file if not provided
     if parent_file is None:
-        parent_file = str(input_file.absolute())
+        parent_file = history_reference(input_file, history)
 
     # Initialize descriptions dict if not provided
     if descriptions is None:
@@ -76,8 +84,7 @@ def trim_lines(
 
         return result
 
-    with open(input_file, 'r') as f:
-        lines = f.readlines()
+    lines = read_session_lines(history)
 
     chars_saved = 0
     trimmed_count = 0
