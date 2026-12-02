@@ -6,11 +6,14 @@ byte offset its child inherits. No mocks.
 """
 
 import json
+import sqlite3
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 
 from claude_code_tools.codex_history_chain import (
+    CodexHistory,
     CodexHistoryChainError,
     codex_thread_files,
     codex_thread_id_from_filename,
@@ -37,7 +40,7 @@ FORK = "01a1f000-0000-7000-8000-000000000001"
 
 def _line(record: dict) -> bytes:
     """Encode one JSONL record."""
-    return (json.dumps(record) + "\n").encode("utf-8")
+    return (json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8")
 
 
 def _meta(cwd: str, base: tuple[str, int] | None, sid: str = SESSION) -> bytes:
@@ -145,7 +148,8 @@ def test_parse_segment_and_base_names() -> None:
     parsed = parse_codex_rollout_name(seg)
     assert parsed is not None and parsed.is_segment
     assert (parsed.thread_id, parsed.rollout_id) == (SESSION, SEG1)
-    assert not parse_codex_rollout_name(base).is_segment
+    parsed_base = parse_codex_rollout_name(base)
+    assert parsed_base is not None and not parsed_base.is_segment
     assert is_codex_segment_file(seg) and not is_codex_segment_file(base)
     assert codex_thread_id_from_filename(seg[:-6]) == SESSION
     assert get_session_uuid(seg) == SESSION
@@ -659,3 +663,153 @@ def test_rpc_copy_reports_refused_copy(chain: dict) -> None:
     assert reply["status"] == "error"
     assert "part of a Codex session chain" in reply["message"]
     assert other_base.read_bytes() == before
+
+
+def _select_leaf(home: Path, leaf: Path) -> None:
+    """Record the selected rollout for the stable thread in native SQLite."""
+    with sqlite3.connect(home / "state_5.sqlite") as db:
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS threads(id TEXT PRIMARY KEY, rollout_path TEXT)"
+        )
+        db.execute(
+            "INSERT OR REPLACE INTO threads VALUES (?, ?)", (SESSION, str(leaf))
+        )
+
+
+class SelectedBranch(NamedTuple):
+    """Paths in a native paginated thread after switching branches."""
+
+    home: Path
+    base: Path
+    middle: Path
+    leaf: Path
+    sibling: Path
+
+
+@pytest.fixture
+def selected_branch(tmp_path: Path) -> SelectedBranch:
+    """Build the selected and abandoned lineages from blucca's port fixture."""
+    home = tmp_path / ".codex"
+    base = _rollout(home, "2026/11/07", "07-58-09", SESSION)
+    kept = _meta("/repo", None) + _msg("user", "earlier λ diagnosis")
+    _write(base, kept, _msg("user", "discarded base tail"))
+    middle = _rollout(home, "2026/11/14", "16-38-20", SESSION, SEG1)
+    size = _write(
+        middle, _meta("/repo", (SESSION, len(kept))), _msg("assistant", "middle answer")
+    )
+    # A single-ID leaf can have a rollout ID distinct from its stable thread.
+    leaf = _rollout(home, "2026/11/16", "19-51-16", SEG2)
+    _write(
+        leaf, _meta("/repo", (SEG1, size)),
+        _msg("user", "selected question"), _msg("assistant", "selected answer"),
+    )
+    sibling = _rollout(home, "2026/11/20", "10-00-00", SESSION, FORK)
+    _write(sibling, _meta("/repo", (SEG1, size)), _msg("user", "abandoned sibling"))
+    _select_leaf(home, leaf)
+    return SelectedBranch(home, base, middle, leaf, sibling)
+
+
+def test_native_selected_leaf_and_utf8_cutoff(
+    selected_branch: SelectedBranch,
+) -> None:
+    """An abandoned newer sibling cannot replace SQLite's selected lineage."""
+    _, base, middle, leaf, sibling = selected_branch
+    for entry in (base, sibling, leaf):
+        history = resolve_codex_history(entry)
+        assert [link.path for link in history.links] == [base, middle, leaf]
+        assert _texts(history.iter_text_lines()) == [
+            "earlier λ diagnosis", "middle answer",
+            "selected question", "selected answer",
+        ]
+
+
+def test_native_selection_change_between_port_passes(
+    selected_branch: SelectedBranch,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Both port passes read the leaf selected at the start of the port."""
+    from claude_code_tools import port_codex_to_claude as port
+
+    home, base, _, _, sibling = selected_branch
+    original_scan = port._scan_rollout
+
+    def change_after_scan(
+        history: CodexHistory,
+    ) -> tuple[int | None, tuple[int, int | None, str] | None, int]:
+        result = original_scan(history)
+        _select_leaf(home, sibling)
+        return result
+
+    monkeypatch.setattr(port, "_scan_rollout", change_after_scan)
+    _, output = port_codex_session_to_claude(base, tmp_path / ".claude")
+    rows = [json.loads(line) for line in output.read_text().splitlines()]
+    assert [row["message"]["content"][0]["text"] for row in rows] == [
+        "earlier λ diagnosis", "middle answer", "selected question", "selected answer",
+    ]
+    assert resolve_codex_history(selected_branch.leaf).newest_path == sibling
+
+
+def test_ambiguous_immutable_ancestor(
+    selected_branch: SelectedBranch,
+) -> None:
+    """Two distinct rollouts with the referenced immutable ID are ambiguous."""
+    duplicate = _rollout(selected_branch.home, "2026/11/15", "16-38-20", SESSION, SEG1)
+    _write(duplicate, _meta("/repo", None), _msg("assistant", "wrong ancestor"))
+    with pytest.raises(CodexHistoryChainError, match=SEG1):
+        resolve_codex_history(selected_branch.base)
+
+
+def test_live_writer_overrides_sqlite_selection(
+    selected_branch: SelectedBranch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A writer on the base wins even when SQLite points at a later segment."""
+    from claude_code_tools import codex_live_rollout
+
+    def live_writer(home: Path, thread_id: str) -> Path:
+        assert home == selected_branch.home
+        assert thread_id == SESSION
+        return selected_branch.base
+
+    monkeypatch.setattr(codex_live_rollout, "live_rollout_path", live_writer)
+    history = resolve_codex_history(selected_branch.sibling)
+    assert [link.path for link in history.links] == [selected_branch.base]
+    assert not is_codex_single_file(selected_branch.base)
+
+
+def test_port_command_uses_stable_id_and_sqlite_leaf(
+    selected_branch: SelectedBranch, tmp_path: Path
+) -> None:
+    """Port the selected transcript through the CLI lookup by stable thread ID."""
+    from click.testing import CliRunner
+
+    from claude_code_tools.aichat import main
+    from claude_code_tools.resolve_session import resolve
+
+    home = selected_branch.home
+    record, = resolve(SESSION, "codex", home).records
+    assert Path(record.session_file) == selected_branch.leaf
+    dest = tmp_path / "claude"
+    dest.mkdir()
+    result = CliRunner().invoke(
+        main, ["port", SESSION, "--codex-home", str(home), "--claude-home", str(dest)]
+    )
+    assert result.exit_code == 0, result.output
+    output, = dest.rglob("*.jsonl")
+    messages = [
+        json.loads(line)["message"]["content"][0]["text"]
+        for line in output.read_text().splitlines()
+    ]
+    assert messages == [
+        "earlier λ diagnosis", "middle answer", "selected question", "selected answer"
+    ]
+
+
+def test_missing_selected_leaf_rejects_abandoned_sibling(
+    selected_branch: SelectedBranch, tmp_path: Path
+) -> None:
+    """A stale paginated database row cannot authorize a different lineage."""
+    selected_branch.leaf.unlink()
+    with pytest.raises(CodexHistoryChainError, match="selected rollout"):
+        port_codex_session_to_claude(selected_branch.base, tmp_path / "claude")
+    assert not (tmp_path / "claude").exists()

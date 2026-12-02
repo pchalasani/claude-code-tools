@@ -16,9 +16,9 @@ that was later rewound, for example) is not part of the history.
 
 Each rollout contributes only its local delta: Codex drops the
 ``session_meta`` record of every segment and keeps one canonical
-session meta. The current rollout of a thread is the newest file by
-(filename timestamp, rollout id), matching Codex's own
-``find_thread_path_by_id_str``. All of this mirrors the Codex source
+session meta. The live writer selects the current rollout, followed
+by the thread's SQLite row. Unindexed sessions use the filesystem
+lookup. This mirrors the Codex source
 (``codex-rs/rollout/src/list.rs`` and
 ``codex-rs/thread-store/src/local/model_context.rs``, tag
 ``rust-v0.171.0``).
@@ -36,9 +36,13 @@ import contextlib
 import json
 import os
 import re
+import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Iterator, Optional, Union
+
+from claude_code_tools import codex_live_rollout
+from claude_code_tools.codex_rollout_db import selected_rollout_path
 
 _UUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
 _ROLLOUT_NAME = re.compile(
@@ -105,10 +109,12 @@ class CodexHistory:
     """A resolved Codex session history, oldest rollout first.
 
     Attributes:
-        links: The chain's rollout files, base first, newest last.
+        links: The chain's rollout files, base first, selected leaf last.
+        has_siblings: Other files exist even if the selected leaf is the base.
     """
 
     links: tuple[ChainLink, ...]
+    has_siblings: bool = False
 
     @property
     def base_path(self) -> Path:
@@ -129,7 +135,7 @@ class CodexHistory:
         the first turn): the session's base file then holds none of
         the history, so readers must follow the chain, not the base.
         """
-        if len(self.links) > 1:
+        if len(self.links) != 1 or self.has_siblings:
             return True
         name = parse_codex_rollout_name(self.links[0].path.name)
         return name is not None and name.is_segment
@@ -190,8 +196,8 @@ def parse_codex_rollout_name(name: str) -> Optional[CodexRolloutName]:
     timestamp, thread_id, rollout_id = match.groups()
     return CodexRolloutName(
         timestamp=timestamp,
-        thread_id=thread_id,
-        rollout_id=rollout_id or thread_id,
+        thread_id=thread_id.lower(),
+        rollout_id=(rollout_id or thread_id).lower(),
     )
 
 
@@ -271,7 +277,7 @@ def resolve_codex_history(
     """Resolve the full, ordered history of a Codex session.
 
     Given any rollout file of a session (normally its base file),
-    finds the session's newest rollout and walks ``history_base``
+    finds the session's selected rollout and walks ``history_base``
     back to the base. A rollout that is not paginated resolves to
     itself without any directory scan.
 
@@ -297,18 +303,56 @@ def resolve_codex_history(
     if not parsed.is_segment and not _is_paginated_meta(meta):
         return CodexHistory((ChainLink(path, None),))
 
+    with codex_listing_snapshot():
+        return _resolve_paginated(_absolute(path), parsed, meta)
+
+
+def paginated_thread_id(path: Path) -> str | None:
+    """Read a paginated rollout's stable thread ID from its header."""
+    return _metadata_thread_id(_read_session_meta(path))
+
+
+def _metadata_thread_id(meta: dict | None) -> str | None:
+    """Extract the stable thread UUID when the header identifies a chain."""
+    owner = meta.get("id") if meta and _is_paginated_meta(meta) else None
+    if isinstance(owner, str) and re.fullmatch(_UUID, owner):
+        return owner.lower()
+    return None
+
+
+def _resolve_paginated(
+    path: Path, parsed: CodexRolloutName, meta: dict | None
+) -> CodexHistory:
+    """Walk immutable parent IDs from the selected leaf within one listing."""
     roots = _search_roots(path)
-    # The given file stands for its rollout id; otherwise the first
-    # copy found wins, and sessions/ is searched before
-    # archived_sessions/, so a stale archived copy never shadows it.
-    thread_files = {parsed.rollout_id: (_absolute(path), parsed)}
-    for candidate, name in _iter_rollouts(roots, parsed.thread_id):
-        if name.thread_id == parsed.thread_id:
-            thread_files.setdefault(name.rollout_id, (candidate, name))
-    newest_path, _ = max(
-        thread_files.values(),
-        key=lambda item: (item[1].timestamp, item[1].rollout_id),
+    thread_id = _metadata_thread_id(meta) or parsed.thread_id
+    files = {path: parsed}
+    files.update(
+        (candidate, name)
+        for candidate, name in _iter_rollouts(roots, thread_id)
+        if name.thread_id == thread_id
     )
+    newest_path = None
+    if roots[0][1]:
+        home = roots[0][0].parent
+        try:
+            newest_path = codex_live_rollout.live_rollout_path(home, thread_id)
+            if newest_path is None:
+                newest_path = selected_rollout_path(home, thread_id)
+        except (OSError, ValueError, sqlite3.Error) as error:
+            raise CodexHistoryChainError(
+                f"Cannot select Codex rollout for {thread_id}: {error}"
+            ) from error
+    if newest_path is None:
+        # Native filesystem fallback for copied or unindexed sessions.
+        newest_path = max(
+            files, key=lambda file: (files[file].timestamp, files[file].rollout_id)
+        )
+    elif paginated_thread_id(newest_path) != thread_id:
+        raise CodexHistoryChainError(
+            f"Selected Codex rollout {newest_path} has no matching "
+            f"paginated session_meta for thread {thread_id}"
+        )
 
     links = [ChainLink(newest_path, None)]
     seen = {newest_path.resolve()}
@@ -332,8 +376,7 @@ def resolve_codex_history(
                 )
             break
         parent_id, offset = base
-        found = thread_files.get(parent_id)
-        parent = found[0] if found else _find_rollout(roots, parent_id)
+        parent = _find_rollout(roots, parent_id)
         if parent is None:
             raise CodexHistoryChainError(
                 f"Codex session history is incomplete: rollout "
@@ -351,7 +394,7 @@ def resolve_codex_history(
         links.append(ChainLink(parent, offset))
         current = parent
     links.reverse()
-    return CodexHistory(tuple(links))
+    return CodexHistory(tuple(links), any(file != newest_path for file in files))
 
 
 def write_flat_codex_history(
@@ -598,7 +641,7 @@ def _history_base(
         raise CodexHistoryChainError(
             f"Malformed history_base in {path}: {base!r}"
         )
-    return parent_id, offset
+    return parent_id.lower(), offset
 
 
 def _check_offset(parent: Path, offset: int, child: Path) -> None:
@@ -731,7 +774,13 @@ def _find_rollout(
     A rollout id may belong to another thread (a paginated fork
     inherits its source thread's history).
     """
-    for candidate, name in _iter_rollouts(roots, rollout_id):
-        if name.rollout_id == rollout_id:
-            return candidate
-    return None
+    matches = [
+        candidate for candidate, name in _iter_rollouts(roots, rollout_id)
+        if name.rollout_id == rollout_id
+    ]
+    if len(matches) > 1:
+        raise CodexHistoryChainError(
+            f"Ambiguous ancestor rollout {rollout_id}: "
+            + ", ".join(str(path) for path in matches)
+        )
+    return matches[0] if matches else None

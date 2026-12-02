@@ -11,8 +11,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal, TextIO
 
-from claude_code_tools.codex_history_chain import codex_thread_files
-from claude_code_tools.codex_history_chain import is_codex_segment_file as _seg
+from claude_code_tools.codex_history_chain import (
+    codex_thread_files,
+    is_codex_segment_file as _seg,
+    paginated_thread_id,
+)
+from claude_code_tools.codex_rollout_db import codex_rollout_path, codex_state_database
 from claude_code_tools.helper_sessions import is_helper_session
 from claude_code_tools.resolve_session_names import codex_thread_names
 from claude_code_tools.session_utils import (
@@ -27,7 +31,6 @@ ResultKind = Literal["single", "ambiguous", "not_found"]
 OutputFormat = Literal["auto", "json", "pretty"]
 
 _PARTIAL_ID_RE = re.compile(r"^[0-9a-f-]+$", re.IGNORECASE)
-_CODEX_STATE_RE = re.compile(r"state_(\d+)\.sqlite$")
 
 # Queries containing path separators or glob metacharacters never
 # match ANY tier, even when a session name literally contains them:
@@ -387,33 +390,13 @@ def enumerate_claude_sessions(home: Path) -> list[SessionRecord]:
 
 
 def _codex_state_database(home: Path) -> Path | None:
-    """Return the highest-numbered Codex state database, if present."""
-    candidates: list[tuple[int, Path]] = []
+    """Locate the database and preserve structured resolver errors."""
     try:
-        for path in home.glob("state_*.sqlite"):
-            match = _CODEX_STATE_RE.fullmatch(path.name)
-            if match and path.is_file():
-                candidates.append((int(match.group(1)), path))
+        return codex_state_database(home)
     except OSError as error:
         raise ResolverError(
             "unreadable_home", f"Cannot scan Codex home {home}: {error}"
         ) from error
-    if not candidates:
-        return None
-    return max(candidates, key=lambda item: item[0])[1]
-
-
-def _codex_path(raw_path: object, home: Path) -> Path | None:
-    """Normalize a rollout path read from the Codex database."""
-    if not isinstance(raw_path, str) or not raw_path.strip():
-        return None
-    try:
-        path = Path(raw_path).expanduser()
-        if not path.is_absolute():
-            path = home / path
-        return _absolute(path)
-    except (OSError, RuntimeError, TypeError, ValueError):
-        return None
 
 
 def _deduplicate_records(
@@ -543,7 +526,7 @@ def _enumerate_codex_database(
             session_id = row["id"]
             if not isinstance(session_id, str) or not session_id.strip():
                 continue
-            session_file = _codex_path(row["rollout_path"], home)
+            session_file = codex_rollout_path(row["rollout_path"], home)
             if session_file is None or not session_file.is_file():
                 continue
             newest = session_file  # a paginated row names its newest segment
@@ -555,6 +538,7 @@ def _enumerate_codex_database(
             if (
                 isinstance(canonical_id, str)
                 and canonical_id.casefold() != session_id.casefold()
+                and paginated_thread_id(newest) != session_id.casefold()
             ):
                 # Stale/corrupt row: it claims one ID but points at a
                 # rollout whose filename encodes a different one.
