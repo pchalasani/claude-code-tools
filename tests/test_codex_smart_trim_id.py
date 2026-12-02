@@ -20,7 +20,7 @@ def test_smart_trim_updates_output_identity_before_confirmation(
     )
     source.parent.mkdir(parents=True)
     records = [
-        {"type": "session_meta", "payload": {"id": old_id, "cwd": str(tmp_path)}},
+        {"type": "session_meta", "payload": {"id": old_id, "session_id": old_id, "cwd": str(tmp_path)}},
         {"type": "response_item", "payload": {
             "type": "message", "role": "user", "content": [
                 {"type": "input_text", "text": "Retain this user question"}
@@ -49,6 +49,7 @@ def test_smart_trim_updates_output_identity_before_confirmation(
         assert new_id != old_id
         assert output.name.endswith(f"-{new_id}.jsonl")
         assert output_rows[0]["payload"]["id"] == new_id
+        assert output_rows[0]["payload"]["session_id"] == new_id
         assert kwargs["lines_trimmed"] == 1
         assert kwargs["tokens_saved"] >= 300
         return action
@@ -65,7 +66,9 @@ def test_smart_trim_updates_output_identity_before_confirmation(
     assert source.read_bytes() == original
     # Assertions in the confirmation callback can be caught by the handler;
     # assert the actual file again after it returns.
-    assert json.loads(output.read_text().splitlines()[0])["payload"]["id"] == new_id
+    output_meta = json.loads(output.read_text().splitlines()[0])["payload"]
+    assert output_meta["id"] == new_id
+    assert output_meta["session_id"] == new_id
     if action == "resume":
         assert result is None
         assert resumed == [(new_id, str(tmp_path))]

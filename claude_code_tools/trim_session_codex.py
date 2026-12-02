@@ -408,8 +408,10 @@ def process_codex_session(
 
             # Replace session_id in session_meta events if new_session_id provided
             if new_session_id and data.get("type") == "session_meta":
-                if "payload" in data and "id" in data["payload"]:
-                    data["payload"]["id"] = new_session_id
+                if "payload" in data:
+                    for key in ("id", "session_id"):
+                        if key in data["payload"]:
+                            data["payload"][key] = new_session_id
 
             # Trim assistant messages if needed
             if (
