@@ -68,6 +68,7 @@ from claude_code_tools.trim_session import (
     trim_and_create_session,
     is_trimmed_session,
     get_session_derivation_type,
+    update_session_id_in_file,
 )
 from claude_code_tools.smart_trim_core import (
     identify_trimmable_lines_cli,
@@ -807,6 +808,7 @@ def handle_smart_trim_resume_codex(
         stats = trim_lines(
             session_file, line_indices, output_file, descriptions=descriptions
         )
+        update_session_id_in_file(output_file, new_session_id, "codex")
 
         # Check if savings are worth it (minimum 300 tokens)
         MIN_TOKEN_SAVINGS = 300
