@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Literal, TextIO
 
 from claude_code_tools.codex_history_chain import (
+    _iter_rollouts,
+    codex_listing_snapshot,
     codex_thread_files,
     is_codex_segment_file as _seg,
     paginated_thread_id,
@@ -72,6 +74,7 @@ class SessionRecord:
     archived: bool
     _eligible: bool = True
     _modified_timestamp: float = 0.0
+    _base_filename: str = ""
 
     def with_match(self, matched_by: MatchKind) -> SessionRecord:
         """Return a copy tagged with the winning match tier.
@@ -491,19 +494,10 @@ def _enumerate_codex_database(
                 "invalid_database",
                 f"Codex threads table in {database} lacks: {missing}",
             )
-        selected = [
-            column
-            for column in (
-                "id",
-                "rollout_path",
-                "cwd",
-                "title",
-                "archived",
-                "git_branch",
-                "updated_at",
-            )
-            if column in columns
-        ]
+        fields = (
+            "id", "rollout_path", "cwd", "title", "archived", "git_branch", "updated_at"
+        )
+        selected = [column for column in fields if column in columns]
         rows = connection.execute(
             f"SELECT {', '.join(selected)} FROM threads"
         ).fetchall()
@@ -544,6 +538,14 @@ def _enumerate_codex_database(
             if isinstance(filename_id, str) and filename_id.casefold() != thread_id:
                 if segment or header_id != thread_id:
                     continue
+            base_filename = ""
+            if header_id and (segment or (filename_id or "").casefold() != thread_id):
+                # Keep both lookup names on one indexed record. Conversion still
+                # starts from the selected leaf, including when it has a new ID.
+                candidates = _iter_rollouts(((root, True) for root in roots), thread_id)
+                base_filename = next(
+                    (path.name for path, name in candidates if not name.is_segment), ""
+                )
             session_file = newest
             if segment and not for_codex_port:
                 session_file = _absolute(min(codex_thread_files(newest), key=_seg))
@@ -559,6 +561,7 @@ def _enumerate_codex_database(
                     agent="codex",
                     session_id=session_id,
                     name=title if isinstance(title, str) and title else None,
+                    _base_filename=base_filename,
                     directory=(
                         directory
                         if isinstance(directory, str) and directory
@@ -784,7 +787,8 @@ def enumerate_codex_sessions(
     if database is None:
         return _apply_codex_thread_names(_enumerate_codex_fallback(home), home)
     try:
-        database_records = _enumerate_codex_database(home, database, for_codex_port)
+        with codex_listing_snapshot():
+            database_records = _enumerate_codex_database(home, database, for_codex_port)
     except ResolverError as error:
         if fallback_on_database_error and error.code in (
             "invalid_database",
@@ -911,6 +915,7 @@ def _matches(
             record
             for record in eligible
             if lowered in Path(record.session_file).name.casefold()
+            or lowered in record._base_filename.casefold()
         ]
         if filenames:
             return filenames, "filename"

@@ -292,7 +292,10 @@ def harvest_rollout_meta(
             payload = data.get("payload")
             if not isinstance(payload, dict):
                 continue
-            is_file_meta = _session_meta_id(payload) == file_uuid
+            header_id = _session_meta_id(payload)
+            is_file_meta = header_id is not None and (
+                header_id.casefold() == file_uuid.casefold()
+            )
             if is_file_meta and not meta_authoritative:
                 for key in meta:
                     meta[key] = None

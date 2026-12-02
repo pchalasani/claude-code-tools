@@ -388,7 +388,12 @@ def _selected_leaf(
                 raise CodexHistoryChainError(
                     f"Selected rollout {selected} is outside Codex home {home}"
                 )
-            if paginated_thread_id(selected) != thread_id:
+            name = parse_codex_rollout_name(selected.name)
+            if (
+                name is None
+                or (name.is_segment and name.thread_id != thread_id)
+                or paginated_thread_id(selected) != thread_id
+            ):
                 raise CodexHistoryChainError(
                     f"Selected rollout {selected} does not belong to {thread_id}"
                 )

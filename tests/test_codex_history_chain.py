@@ -859,3 +859,30 @@ def test_single_id_leaf_preserves_same_thread_base_metadata(
     _, output = port_codex_session_to_claude(selected_branch.base, tmp_path / "claude")
     first = json.loads(output.read_text().splitlines()[0])
     assert first["cwd"] == "/repo"
+
+
+def test_base_port_rejects_foreign_segment_name(
+    selected_branch: SelectedBranch,
+) -> None:
+    """A dual-ID segment must name its stable thread in both header and filename."""
+    home, base, _, leaf, _ = selected_branch
+    foreign = _rollout(home, "2026/11/16", "19-51-17", FORK, SEG2)
+    leaf.rename(foreign)
+    _select_leaf(home, foreign)
+    target = home.parent / "claude"
+    with pytest.raises(CodexHistoryChainError, match="does not belong"):
+        port_codex_session_to_claude(base, target)
+    assert not target.exists()
+
+
+def test_uppercase_child_header_wins_over_inherited_metadata(tmp_path: Path) -> None:
+    """An uppercase child ID still identifies its own header in an inline fork."""
+    from claude_code_tools.port_codex_to_claude import harvest_rollout_meta
+
+    path = _rollout(tmp_path, "2026/11/16", "19-51-17", SEG2.upper())
+    header = {"type": "session_meta", "payload": {"id": SESSION, "cwd": "/parent"}}
+    child = {"type": "session_meta", "payload": {"id": SEG2.upper(), "cwd": "/child"}}
+    _write(path, _line(header), _line(child))
+    meta = harvest_rollout_meta(path)
+    assert meta["source_id"] == SEG2.upper()
+    assert meta["cwd"] == "/child"
