@@ -28,6 +28,10 @@ if TYPE_CHECKING:
         SessionRecord,
     )
 
+from claude_code_tools.codex_history_chain import (
+    paginated_thread_id,
+    parse_codex_rollout_name,
+)
 from claude_code_tools.session_utils import (
     _iter_named_session_files,
     detect_agent_from_content,
@@ -720,7 +724,17 @@ def _validate_resolver_content_ids(
         content_id = _session_id_from_content(record.agent, path)
         filename_id = get_session_uuid(discovered_path.stem)
         if content_id is not None and content_id.casefold() != filename_id.casefold():
-            continue
+            # A paginated leaf with one UUID can be named for the rollout.
+            # Its header must identify the same stable thread as the index.
+            if record.agent != "codex":
+                continue
+            name = parse_codex_rollout_name(discovered_path.name)
+            if (
+                name is None
+                or name.is_segment
+                or paginated_thread_id(path) != record.session_id.casefold()
+            ):
+                continue
         valid_records.append(
             replace(record, session_file=str(discovered_path))
         )

@@ -715,7 +715,7 @@ def test_native_selected_leaf_and_utf8_cutoff(
     """An abandoned newer sibling cannot replace SQLite's selected lineage."""
     _, base, middle, leaf, sibling = selected_branch
     for entry in (base, sibling, leaf):
-        history = resolve_codex_history(entry)
+        history = resolve_codex_history(entry, use_selected_rollout=True)
         assert [link.path for link in history.links] == [base, middle, leaf]
         assert _texts(history.iter_text_lines()) == [
             "earlier λ diagnosis", "middle answer",
@@ -747,7 +747,8 @@ def test_native_selection_change_between_port_passes(
     assert [row["message"]["content"][0]["text"] for row in rows] == [
         "earlier λ diagnosis", "middle answer", "selected question", "selected answer",
     ]
-    assert resolve_codex_history(selected_branch.leaf).newest_path == sibling
+    history = resolve_codex_history(selected_branch.leaf, use_selected_rollout=True)
+    assert history.newest_path == sibling
 
 
 def test_ambiguous_immutable_ancestor(
@@ -757,7 +758,7 @@ def test_ambiguous_immutable_ancestor(
     duplicate = _rollout(selected_branch.home, "2026/11/15", "16-38-20", SESSION, SEG1)
     _write(duplicate, _meta("/repo", None), _msg("assistant", "wrong ancestor"))
     with pytest.raises(CodexHistoryChainError, match=SEG1):
-        resolve_codex_history(selected_branch.base)
+        resolve_codex_history(selected_branch.base, use_selected_rollout=True)
 
 
 def test_live_writer_overrides_sqlite_selection(
@@ -772,7 +773,7 @@ def test_live_writer_overrides_sqlite_selection(
         return selected_branch.base
 
     monkeypatch.setattr(codex_live_rollout, "live_rollout_path", live_writer)
-    history = resolve_codex_history(selected_branch.sibling)
+    history = resolve_codex_history(selected_branch.sibling, use_selected_rollout=True)
     assert [link.path for link in history.links] == [selected_branch.base]
     assert not is_codex_single_file(selected_branch.base)
 
@@ -813,3 +814,28 @@ def test_missing_selected_leaf_rejects_abandoned_sibling(
     with pytest.raises(CodexHistoryChainError, match="selected rollout"):
         port_codex_session_to_claude(selected_branch.base, tmp_path / "claude")
     assert not (tmp_path / "claude").exists()
+
+
+def test_disk_only_selection_after_database_damage(
+    selected_branch: SelectedBranch,
+) -> None:
+    """Disk recovery requires one leaf, including a single-ID reverted rollout."""
+    (selected_branch.home / "state_5.sqlite").write_bytes(b"damaged")
+    with pytest.raises(CodexHistoryChainError, match="2 leaves"):
+        resolve_codex_history(selected_branch.base, use_selected_rollout=True)
+    selected_branch.sibling.unlink()
+    history = resolve_codex_history(selected_branch.base, use_selected_rollout=True)
+    assert history.newest_path == selected_branch.leaf
+
+
+def test_copied_database_cannot_select_another_home(
+    selected_branch: SelectedBranch, tmp_path: Path
+) -> None:
+    """An absolute path left in a copied database cannot supply foreign turns."""
+    import shutil
+
+    copy = tmp_path / "backup"
+    shutil.copytree(selected_branch.home, copy)
+    base = copy / selected_branch.base.relative_to(selected_branch.home)
+    with pytest.raises(CodexHistoryChainError, match="outside Codex home"):
+        resolve_codex_history(base, use_selected_rollout=True)

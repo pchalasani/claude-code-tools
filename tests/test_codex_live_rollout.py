@@ -15,6 +15,33 @@ def test_no_writer_lock(tmp_path: Path) -> None:
     assert live_rollout_path(tmp_path, str(uuid4())) is None
 
 
+def test_stale_writer_lock(tmp_path: Path) -> None:
+    """A previous native writer may leave an empty lock file indefinitely."""
+    thread_id = str(uuid4())
+    locks = tmp_path / "thread-writer-locks"
+    locks.mkdir()
+    lock = locks / f"{thread_id}.lock"
+    lock.touch()
+    assert live_rollout_path(tmp_path, thread_id) is None
+    assert lock.read_bytes() == b""
+
+
+def test_active_windows_writer(tmp_path: Path) -> None:
+    """Windows refuses to guess the active rollout while a native lock is held."""
+    msvcrt = pytest.importorskip("msvcrt")
+    thread_id = str(uuid4())
+    locks = tmp_path / "thread-writer-locks"
+    locks.mkdir()
+    with (locks / f"{thread_id}.lock").open("wb") as writer:
+        msvcrt.locking(writer.fileno(), msvcrt.LK_NBLCK, 1)
+        try:
+            with pytest.raises(ValueError, match="active Codex writer on Windows"):
+                live_rollout_path(tmp_path, thread_id)
+        finally:
+            msvcrt.locking(writer.fileno(), msvcrt.LK_UNLCK, 1)
+    assert live_rollout_path(tmp_path, thread_id) is None
+
+
 def test_writer_lock_and_multiple_rollouts(tmp_path: Path) -> None:
     """Select only the owner's writable rollout for this thread, including archives."""
     fcntl = pytest.importorskip("fcntl")
@@ -29,7 +56,6 @@ def test_writer_lock_and_multiple_rollouts(tmp_path: Path) -> None:
     locks.mkdir()
     lock = locks / f"{thread_id}.lock"
     lock.touch()
-    assert live_rollout_path(home, thread_id) is None
 
     def rollout(directory: str, owner: str) -> Path:
         root = home / directory

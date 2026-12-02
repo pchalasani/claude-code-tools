@@ -11,6 +11,19 @@ def _locked(path: Path) -> bool:
     """Check an existing native advisory lock without creating a lock file."""
     try:
         with path.open("rb") as lock:
+            if sys.platform == "win32":
+                import msvcrt
+
+                # Codex locks the entire file, including byte zero of an
+                # empty lock file. Probe only that byte on our read handle.
+                try:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                except PermissionError as exc:
+                    raise ValueError(
+                        f"Cannot identify the active Codex writer on Windows: {path}"
+                    ) from exc
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+                return False
             import fcntl
 
             if sys.platform == "darwin":

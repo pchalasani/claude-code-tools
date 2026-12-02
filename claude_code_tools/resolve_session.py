@@ -529,6 +529,11 @@ def _enumerate_codex_database(
             session_file = codex_rollout_path(row["rollout_path"], home)
             if session_file is None or not session_file.is_file():
                 continue
+            if not session_file.is_relative_to(home) and paginated_thread_id(
+                session_file
+            ) is not None:
+                # Copied state databases can still point into the original home.
+                continue
             newest = session_file  # a paginated row names its newest segment
             if _seg(newest):  # date the record by it; hand out the base file
                 session_file = _absolute(min(codex_thread_files(newest), key=_seg))

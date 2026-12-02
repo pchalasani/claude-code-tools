@@ -39,7 +39,7 @@ def selected_rollout_path(home: Path, thread_id: str) -> Path | None:
     uri = database.absolute().as_uri() + "?mode=ro"
     with closing(sqlite3.connect(uri, uri=True)) as connection:
         row = connection.execute(
-            "SELECT rollout_path FROM threads WHERE id = ? COLLATE NOCASE",
+            "SELECT rollout_path FROM threads WHERE id = ?",
             (thread_id,),
         ).fetchone()
     if row is None:

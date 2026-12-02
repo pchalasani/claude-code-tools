@@ -368,3 +368,47 @@ def test_database_id_prefix_outranks_active_mid_id_fragment(
 
     assert query in active.name
     assert result.session_file == archived.resolve()
+
+
+@pytest.mark.parametrize("matching_header", [True, False])
+def test_port_by_title_validates_paginated_rollout_identity(
+    tmp_path: Path, codex_home: FakeHome, matching_header: bool,
+) -> None:
+    """A single-ID leaf's header must confirm the thread named in the index."""
+    from click.testing import CliRunner
+
+    from claude_code_tools.aichat import main
+    from tests.test_port_session import _msg, _resp, _session_meta, write_rollout_lines
+
+    title = "Review the selected transcript"
+    thread_id = "7214147a-55e6-452f-9370-1154d8e1aac1"
+    rollout_id = "12b3ba25-eda9-4c55-bdc0-ad17e98d2637"
+    # A stale row may agree with the filename yet point to another thread.
+    header_id, file_id = (
+        (thread_id, rollout_id) if matching_header else (rollout_id, thread_id)
+    )
+    meta = json.loads(_session_meta(0, header_id, str(tmp_path)))
+    meta["payload"]["history_mode"] = "paginated"
+    text = "Question in the selected rollout"
+    leaf = write_rollout_lines(
+        codex_home.path, file_id, [json.dumps(meta), _resp(1, _msg("user", text))]
+    )
+    _insert_codex_thread(
+        codex_home.path / "state_5.sqlite", thread_id, leaf, str(tmp_path), title, 1
+    )
+    destination = tmp_path / "claude"
+    destination.mkdir()
+    result = CliRunner().invoke(
+        main,
+        ["port", title, "--codex-home", str(codex_home.path),
+         "--claude-home", str(destination)],
+    )
+    if not matching_header:
+        assert result.exit_code == 1
+        assert "Session not found" in result.output
+        assert not list(destination.rglob("*.jsonl"))
+        return
+    assert result.exit_code == 0, result.output
+    output, = destination.rglob("*.jsonl")
+    first = json.loads(output.read_text().splitlines()[0])
+    assert first["message"]["content"][0]["text"] == text
