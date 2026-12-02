@@ -370,9 +370,11 @@ def test_database_id_prefix_outranks_active_mid_id_fragment(
     assert result.session_file == archived.resolve()
 
 
-@pytest.mark.parametrize("matching_header", [True, False])
+@pytest.mark.parametrize(
+    "scenario", ["selected", "wrong-header", "wrong-owner", "symlink", "copied-home"]
+)
 def test_port_by_title_validates_paginated_rollout_identity(
-    tmp_path: Path, codex_home: FakeHome, matching_header: bool,
+    tmp_path: Path, codex_home: FakeHome, scenario: str,
 ) -> None:
     """A single-ID leaf's header must confirm the thread named in the index."""
     from click.testing import CliRunner
@@ -383,15 +385,23 @@ def test_port_by_title_validates_paginated_rollout_identity(
     title = "Review the selected transcript"
     thread_id = "7214147a-55e6-452f-9370-1154d8e1aac1"
     rollout_id = "12b3ba25-eda9-4c55-bdc0-ad17e98d2637"
-    # A stale row may agree with the filename yet point to another thread.
-    header_id, file_id = (
-        (thread_id, rollout_id) if matching_header else (rollout_id, thread_id)
-    )
+    header_id, file_id = thread_id, rollout_id
+    if scenario == "wrong-header":
+        header_id, file_id = rollout_id, thread_id
+    elif scenario == "wrong-owner":
+        # The row and header claim this segment of another indexed thread.
+        file_id = f"{codex_home.ids[0]}_{rollout_id}"
+    if scenario == "symlink":
+        relocated = tmp_path / "relocated"
+        sessions = codex_home.path / "sessions"
+        sessions.rename(relocated)
+        sessions.symlink_to(relocated, target_is_directory=True)
+    files_home = tmp_path / "original" if scenario == "copied-home" else codex_home.path
     meta = json.loads(_session_meta(0, header_id, str(tmp_path)))
     meta["payload"]["history_mode"] = "paginated"
     text = "Question in the selected rollout"
     leaf = write_rollout_lines(
-        codex_home.path, file_id, [json.dumps(meta), _resp(1, _msg("user", text))]
+        files_home, file_id, [json.dumps(meta), _resp(1, _msg("user", text))]
     )
     _insert_codex_thread(
         codex_home.path / "state_5.sqlite", thread_id, leaf, str(tmp_path), title, 1
@@ -403,7 +413,7 @@ def test_port_by_title_validates_paginated_rollout_identity(
         ["port", title, "--codex-home", str(codex_home.path),
          "--claude-home", str(destination)],
     )
-    if not matching_header:
+    if scenario not in ("selected", "symlink"):
         assert result.exit_code == 1
         assert "Session not found" in result.output
         assert not list(destination.rglob("*.jsonl"))
@@ -412,3 +422,10 @@ def test_port_by_title_validates_paginated_rollout_identity(
     output, = destination.rglob("*.jsonl")
     first = json.loads(output.read_text().splitlines()[0])
     assert first["message"]["content"][0]["text"] == text
+    # Mutating commands share the default resolver, which must never hand them
+    # a lone immutable rollout for a stable thread.
+    with pytest.raises(SessionQueryError, match="Session not found"):
+        resolve_session_query(
+            title, agent="codex", claude_home=str(destination),
+            codex_home=str(codex_home.path),
+        )

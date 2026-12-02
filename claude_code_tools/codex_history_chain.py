@@ -165,6 +165,13 @@ class CodexHistory:
             and base.thread_id == newest.thread_id
         )
         if not keep_base_meta:
+            # A reverted rollout's single-ID filename can change while its
+            # session_meta still identifies the base's stable thread.
+            owner = paginated_thread_id(self.newest_path)
+            keep_base_meta = owner is not None and owner == paginated_thread_id(
+                self.base_path
+            )
+        if not keep_base_meta:
             # A paginated fork: the oldest links belong to the source
             # thread, so the canonical meta is the newest rollout's.
             meta_line = _first_line(self.newest_path)

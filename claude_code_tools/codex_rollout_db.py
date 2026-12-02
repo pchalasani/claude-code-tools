@@ -42,6 +42,13 @@ def selected_rollout_path(home: Path, thread_id: str) -> Path | None:
             "SELECT rollout_path FROM threads WHERE id = ?",
             (thread_id,),
         ).fetchone()
+        if row is None:
+            # The native UUID spelling hits the primary key. Older rows can
+            # use a different case, so pay for a case-insensitive scan on miss.
+            row = connection.execute(
+                "SELECT rollout_path FROM threads WHERE id = ? COLLATE NOCASE",
+                (thread_id,),
+            ).fetchone()
     if row is None:
         return None
     selected = codex_rollout_path(row[0], home)

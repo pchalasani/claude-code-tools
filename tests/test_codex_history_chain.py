@@ -789,7 +789,7 @@ def test_port_command_uses_stable_id_and_sqlite_leaf(
 
     home = selected_branch.home
     record, = resolve(SESSION, "codex", home).records
-    assert Path(record.session_file) == selected_branch.leaf
+    assert Path(record.session_file) == selected_branch.base
     dest = tmp_path / "claude"
     dest.mkdir()
     result = CliRunner().invoke(
@@ -839,3 +839,23 @@ def test_copied_database_cannot_select_another_home(
     base = copy / selected_branch.base.relative_to(selected_branch.home)
     with pytest.raises(CodexHistoryChainError, match="outside Codex home"):
         resolve_codex_history(base, use_selected_rollout=True)
+
+
+def test_uppercase_db_row_overrides_disk_descendant(chain: dict) -> None:
+    """An uppercase indexed UUID can select a base with abandoned descendants."""
+    _select_leaf(chain["home"], chain["base"])
+    with sqlite3.connect(chain["home"] / "state_5.sqlite") as db:
+        db.execute("UPDATE threads SET id = upper(id)")
+    history = resolve_codex_history(chain["seg2"], use_selected_rollout=True)
+    assert [link.path for link in history.links] == [chain["base"]]
+
+
+def test_single_id_leaf_preserves_same_thread_base_metadata(
+    selected_branch: SelectedBranch, tmp_path: Path
+) -> None:
+    """A reverted filename alone does not make the stable thread a fork."""
+    leaf = selected_branch.leaf
+    leaf.write_bytes(leaf.read_bytes().replace(b"/repo", b"/later"))
+    _, output = port_codex_session_to_claude(selected_branch.base, tmp_path / "claude")
+    first = json.loads(output.read_text().splitlines()[0])
+    assert first["cwd"] == "/repo"

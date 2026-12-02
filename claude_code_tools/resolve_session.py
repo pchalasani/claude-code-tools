@@ -456,19 +456,13 @@ def _merge_database_and_disk(
 
 
 def _enumerate_codex_database(
-    home: Path, database: Path
+    home: Path, database: Path, for_codex_port: bool = False
 ) -> list[SessionRecord]:
     """Enumerate Codex threads from a read-only state database.
 
-    Rollouts are accepted when they parse as modern sessions or as
-    legacy 2025-format rollouts — the same validity rule the disk
-    fallback applies — so legacy threads indexed in the database
-    keep their authoritative title, cwd, and archived metadata.
-
-    Rows whose claimed ID contradicts the ID embedded in the
-    referenced rollout's filename are stale or corrupt and are
-    rejected, so ID A can never silently resolve to rollout B's
-    transcript.
+    Legacy and modern rollouts retain their indexed titles and metadata.
+    Only ports can request a paginated leaf named for its immutable rollout
+    ID. Other actions resolve a session by its filename's stable thread ID.
     """
     from claude_code_tools import find_codex_session as codex_sessions
 
@@ -520,6 +514,8 @@ def _enumerate_codex_database(
     finally:
         connection.close()
 
+    roots = [home / name for name in ("sessions", "archived_sessions")]
+    port_roots = [(root.resolve(), root) for root in roots] if for_codex_port else []
     records: list[SessionRecord] = []
     for row in rows:
         try:
@@ -529,25 +525,28 @@ def _enumerate_codex_database(
             session_file = codex_rollout_path(row["rollout_path"], home)
             if session_file is None or not session_file.is_file():
                 continue
-            if not session_file.is_relative_to(home) and paginated_thread_id(
-                session_file
-            ) is not None:
-                # Copied state databases can still point into the original home.
-                continue
-            newest = session_file  # a paginated row names its newest segment
-            if _seg(newest):  # date the record by it; hand out the base file
+            newest = session_file
+            header_id = paginated_thread_id(newest) if for_codex_port else None
+            thread_id = session_id.casefold()
+            segment = _seg(newest)
+            if for_codex_port and (segment or header_id is not None):
+                if header_id != thread_id:
+                    continue
+                # Use the logical root so the walker retains the selected home
+                # when sessions/ points elsewhere. Reject other homes entirely.
+                for physical, logical in port_roots:
+                    if newest.is_relative_to(physical):
+                        newest = logical / newest.relative_to(physical)
+                        break
+                else:
+                    continue
+            filename_id = codex_sessions.extract_session_id_from_filename(newest.name)
+            if isinstance(filename_id, str) and filename_id.casefold() != thread_id:
+                if segment or header_id != thread_id:
+                    continue
+            session_file = newest
+            if segment and not for_codex_port:
                 session_file = _absolute(min(codex_thread_files(newest), key=_seg))
-            canonical_id = codex_sessions.extract_session_id_from_filename(
-                session_file.name
-            )
-            if (
-                isinstance(canonical_id, str)
-                and canonical_id.casefold() != session_id.casefold()
-                and paginated_thread_id(newest) != session_id.casefold()
-            ):
-                # Stale/corrupt row: it claims one ID but points at a
-                # rollout whose filename encodes a different one.
-                continue
             if not is_valid_session(session_file) and not (
                 _is_legacy_codex_rollout(session_file)
             ):
@@ -756,7 +755,8 @@ def _enumerate_codex_fallback(
 
 
 def enumerate_codex_sessions(
-    home: Path, *, fallback_on_database_error: bool = False
+    home: Path, *, fallback_on_database_error: bool = False,
+    for_codex_port: bool = False,
 ) -> list[SessionRecord]:
     """Enumerate Codex sessions from SQLite merged with on-disk rollouts.
 
@@ -774,6 +774,7 @@ def enumerate_codex_sessions(
             or locked state database degrades to disk-only rollout
             enumeration instead of raising, so valid rollouts still
             resolve during database damage or migration.
+        for_codex_port: Accept a selected leaf that names its thread in the header.
 
     Returns:
         All discovered Codex session records.
@@ -783,7 +784,7 @@ def enumerate_codex_sessions(
     if database is None:
         return _apply_codex_thread_names(_enumerate_codex_fallback(home), home)
     try:
-        database_records = _enumerate_codex_database(home, database)
+        database_records = _enumerate_codex_database(home, database, for_codex_port)
     except ResolverError as error:
         if fallback_on_database_error and error.code in (
             "invalid_database",
@@ -930,6 +931,7 @@ def resolve(
     home: str | Path | None = None,
     *,
     fallback_on_database_error: bool = False,
+    for_codex_port: bool = False,
 ) -> ResolveResult:
     """Resolve a query to one session, ambiguity, or no result.
 
@@ -943,6 +945,7 @@ def resolve(
         fallback_on_database_error: When True, a broken Codex state
             database degrades to disk-only rollout enumeration
             instead of raising a structured database error.
+        for_codex_port: Return the selected Codex rollout for a port operation.
 
     Returns:
         A tagged resolution result.
@@ -957,6 +960,7 @@ def resolve(
         else enumerate_codex_sessions(
             resolved_home,
             fallback_on_database_error=fallback_on_database_error,
+            for_codex_port=for_codex_port,
         )
     )
     matches, matched_by = _matches(records, query)
