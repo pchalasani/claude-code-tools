@@ -2,6 +2,8 @@
 
 import json
 import shutil
+import sys
+from types import SimpleNamespace
 from pathlib import Path
 from uuid import uuid4
 
@@ -35,11 +37,30 @@ def test_active_windows_writer(tmp_path: Path) -> None:
     with (locks / f"{thread_id}.lock").open("wb") as writer:
         msvcrt.locking(writer.fileno(), msvcrt.LK_NBLCK, 1)
         try:
-            with pytest.raises(ValueError, match="active Codex writer on Windows"):
+            with pytest.raises(ValueError, match="close the Codex session, then port again"):
                 live_rollout_path(tmp_path, thread_id)
         finally:
             msvcrt.locking(writer.fileno(), msvcrt.LK_UNLCK, 1)
     assert live_rollout_path(tmp_path, thread_id) is None
+
+
+def test_windows_lock_conflict_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Windows lock conflict tells the user how to retry."""
+    from claude_code_tools import codex_live_rollout
+
+    def deny_lock(fd: int, mode: int, length: int) -> None:
+        raise PermissionError
+
+    lock = tmp_path / "thread.lock"
+    lock.touch()
+    monkeypatch.setitem(
+        sys.modules, "msvcrt", SimpleNamespace(locking=deny_lock, LK_NBLCK=2)
+    )
+    monkeypatch.setattr(codex_live_rollout, "sys", SimpleNamespace(platform="win32"))
+    with pytest.raises(ValueError, match="close the Codex session, then port again"):
+        codex_live_rollout._locked(lock)
 
 
 def test_writer_lock_and_multiple_rollouts(tmp_path: Path) -> None:
@@ -57,14 +78,14 @@ def test_writer_lock_and_multiple_rollouts(tmp_path: Path) -> None:
     lock = locks / f"{thread_id}.lock"
     lock.touch()
 
-    def rollout(directory: str, owner: str) -> Path:
+    def rollout(directory: str, owner: str, key: str = "id") -> Path:
         root = home / directory
         root.mkdir(exist_ok=True)
         path = root / f"rollout-2026-11-20T01-02-03-{uuid4()}.jsonl"
-        path.write_text(json.dumps({"type": "session_meta", "payload": {"id": owner}}))
+        path.write_text(json.dumps({"type": "session_meta", "payload": {key: owner}}))
         return path
 
-    target = rollout("archived_sessions", thread_id)
+    target = rollout("archived_sessions", thread_id, "session_id")
     other = rollout("sessions", str(uuid4()))
     sibling = rollout("sessions", thread_id)
     with lock.open("r+") as handle, other.open("a"), sibling.open("r"):

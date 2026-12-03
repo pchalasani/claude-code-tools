@@ -691,6 +691,7 @@ def _codex_fallback_directory(session_file: Path) -> str | None:
 def _enumerate_codex_fallback(
     home: Path,
     *,
+    for_codex_port: bool = False,
     skip_ids: frozenset[str] = frozenset(),
     skip_paths: frozenset[str] = frozenset(),
 ) -> list[SessionRecord]:
@@ -699,10 +700,8 @@ def _enumerate_codex_fallback(
     Used alone without a state database, else merged with it so rollouts
     it has not indexed (e.g. written by ``aichat port``) still resolve.
 
-    Discovery walks rollout FILENAMES first: each session ID comes
-    from the filename, so rollouts already indexed by the database
-    (``skip_ids``/``skip_paths``, casefolded IDs and absolute paths)
-    are never opened; paginated-history segments only date their base.
+    Skip indexed filenames before opening rollouts. For ports, single-ID
+    revert filenames carry a rollout ID; their header identifies the thread.
     """
     from claude_code_tools import find_codex_session as codex_sessions
 
@@ -734,6 +733,8 @@ def _enumerate_codex_fallback(
         ):
             continue
 
+        if for_codex_port:
+            session_id = paginated_thread_id(session_file) or session_id
         try:
             modified, timestamp = _mtime(tip.get(session_id.casefold(), session_file))
         except ResolverError as error:
@@ -784,22 +785,21 @@ def enumerate_codex_sessions(
     """
     _validate_home(home)
     database = _codex_state_database(home)
-    if database is None:
-        return _apply_codex_thread_names(_enumerate_codex_fallback(home), home)
-    try:
-        with codex_listing_snapshot():
-            database_records = _enumerate_codex_database(home, database, for_codex_port)
-    except ResolverError as error:
-        if fallback_on_database_error and error.code in (
-            "invalid_database",
-            "unreadable_database",
-        ):
-            return _apply_codex_thread_names(
-                _enumerate_codex_fallback(home), home
-            )
-        raise
+    database_records: list[SessionRecord] = []
+    if database is not None:
+        try:
+            with codex_listing_snapshot():
+                database_records = _enumerate_codex_database(
+                    home, database, for_codex_port
+                )
+        except ResolverError as error:
+            if not fallback_on_database_error or error.code not in (
+                "invalid_database", "unreadable_database"
+            ):
+                raise
     disk_records = _enumerate_codex_fallback(
         home,
+        for_codex_port=for_codex_port,
         skip_ids=frozenset(
             record.session_id.casefold() for record in database_records
         ),

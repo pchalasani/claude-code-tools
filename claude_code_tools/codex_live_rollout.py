@@ -20,7 +20,8 @@ def _locked(path: Path) -> bool:
                     msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
                 except PermissionError as exc:
                     raise ValueError(
-                        f"Cannot identify the active Codex writer on Windows: {path}"
+                        "Active Codex writer on Windows: close the Codex session, "
+                        "then port again."
                     ) from exc
                 msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
                 return False
@@ -102,8 +103,8 @@ def live_rollout_path(home: Path, thread_id: str) -> Path | None:
                 identity = (int(fields[b"D"], 16), int(fields[b"i"]))
                 if (st.st_dev, st.st_ino) != identity:
                     raise ValueError("descriptor no longer identifies the file")
-                meta = _read_session_meta(path)
-                owner = meta.get("id") if meta is not None else None
+                meta = _read_session_meta(path) or {}
+                owner = meta.get("id") or meta.get("session_id")
                 if not isinstance(owner, str) or not owner:
                     raise ValueError("missing thread id")
             except (OSError, KeyError, ValueError) as exc:

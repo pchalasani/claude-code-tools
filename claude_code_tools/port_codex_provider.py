@@ -263,8 +263,8 @@ def retarget_codex_session(
     source = Path(rollout_file).expanduser()
     if not source.is_file():
         raise FileNotFoundError(f"Codex session not found: {source}")
-    meta = _read_session_meta(source)
-    history = resolve_codex_history(source)  # broken chain raises here
+    history = resolve_codex_history(source, use_selected_rollout=True)
+    meta = _read_session_meta(history.newest_path)
     source_provider = str(meta.get("model_provider") or "openai")
     if source_provider == provider:
         raise ValueError(
@@ -287,7 +287,7 @@ def retarget_codex_session(
     preview: dict[str, Optional[str]] = {"text": None}
     _write_transcript_atomic(
         out_path,
-        _retarget_lines(source, history, provider=provider, new_id=new_id,
+        _retarget_lines(history.newest_path, history, provider=provider, new_id=new_id,
                         now_iso=now_iso, stats=stats, preview=preview),
     )
     _append_history_transactional(

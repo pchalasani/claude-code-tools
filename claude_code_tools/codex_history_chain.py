@@ -322,7 +322,11 @@ def paginated_thread_id(path: Path) -> str | None:
 
 def _metadata_thread_id(meta: dict | None) -> str | None:
     """Extract the stable thread UUID from a paginated header."""
-    owner = meta.get("id") if meta and _is_paginated_meta(meta) else None
+    if meta is None or not _is_paginated_meta(meta):
+        return None
+    owner = meta.get("id")
+    if not isinstance(owner, str) or not owner:
+        owner = meta.get("session_id")
     if isinstance(owner, str) and re.fullmatch(_UUID, owner):
         return owner.lower()
     return None
@@ -415,6 +419,11 @@ def _resolve_paginated(
             thread_files.setdefault(name.rollout_id, (candidate, name))
     if use_selected_rollout:
         thread_id = _metadata_thread_id(meta) or parsed.thread_id
+        if parsed.is_segment and thread_id != parsed.thread_id:
+            raise CodexHistoryChainError(
+                f"Rollout {path} does not belong to its filename thread "
+                f"{parsed.thread_id}: header identifies {thread_id}"
+            )
         newest_path = _selected_leaf(roots, thread_id)
     else:
         newest_path, _ = max(
