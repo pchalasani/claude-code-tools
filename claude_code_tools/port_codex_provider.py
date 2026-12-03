@@ -185,7 +185,7 @@ def _retarget_lines(
                 "model_provider": provider,
             }
             if first:
-                old_id = payload.get("id")
+                old_id = payload.get("id") or payload.get("session_id")
                 payload.update(id=new_id, session_id=new_id,
                                timestamp=now_iso, forked_from_id=old_id)
                 record = {

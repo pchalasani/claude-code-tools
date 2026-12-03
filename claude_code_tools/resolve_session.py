@@ -74,7 +74,7 @@ class SessionRecord:
     archived: bool
     _eligible: bool = True
     _modified_timestamp: float = 0.0
-    _base_filename: str = ""
+    _alternate_filenames: tuple[str, ...] = ()
 
     def with_match(self, matched_by: MatchKind) -> SessionRecord:
         """Return a copy tagged with the winning match tier.
@@ -561,7 +561,7 @@ def _enumerate_codex_database(
                     agent="codex",
                     session_id=session_id,
                     name=title if isinstance(title, str) and title else None,
-                    _base_filename=base_filename,
+                    _alternate_filenames=(base_filename,) if base_filename else (),
                     directory=(
                         directory
                         if isinstance(directory, str) and directory
@@ -657,22 +657,27 @@ def _is_legacy_codex_rollout(session_file: Path) -> bool:
     return False
 
 
-def _codex_rollout_files(sessions_root: Path) -> list[Path]:
-    """List rollout files beneath a Codex sessions tree by name only.
-
-    Rollouts normally use YYYY/MM/DD directories, but any depth is
-    accepted. Paths yielded before an inaccessible directory
-    interrupts traversal are preserved; per-file guards downstream
-    isolate failures in those paths.
-    """
-    rollout_files: list[Path] = []
-    try:
-        for path in sessions_root.rglob("rollout-*.jsonl"):
-            rollout_files.append(path)
-    except OSError:
-        pass
-    rollout_files.sort(reverse=True)
-    return rollout_files
+def _codex_rollout_files(
+    home: Path, for_codex_port: bool
+) -> Iterator[tuple[Path, Path, Path]]:
+    """Yield each file with its logical and physical sessions roots."""
+    roots = [home / "sessions"]
+    if for_codex_port:
+        roots.append(home / "archived_sessions")
+    for root in roots:
+        if not root.exists():
+            continue
+        if not root.is_dir():
+            detail = f"Codex sessions path is not a directory: {root}"
+            raise ResolverError("invalid_home", detail)
+        files: list[Path] = []
+        try:
+            files.extend(root.rglob("rollout-*.jsonl"))
+        except OSError:
+            pass  # Keep paths found before an unreadable directory.
+        physical_root = root.resolve()
+        for file in sorted(files, reverse=True):
+            yield root, physical_root, file
 
 
 def _codex_fallback_directory(session_file: Path) -> str | None:
@@ -697,26 +702,15 @@ def _enumerate_codex_fallback(
 ) -> list[SessionRecord]:
     """Enumerate Codex rollout files directly from disk.
 
-    Used alone without a state database, else merged with it so rollouts
-    it has not indexed (e.g. written by ``aichat port``) still resolve.
-
-    Skip indexed filenames before opening rollouts. For ports, single-ID
-    revert filenames carry a rollout ID; their header identifies the thread.
+    For port queries, group unindexed paginated rollouts by their header thread ID.
     """
     from claude_code_tools import find_codex_session as codex_sessions
 
-    sessions_root = home / "sessions"
-    if not sessions_root.exists():
-        return []
-    if not sessions_root.is_dir():
-        raise ResolverError(
-            "invalid_home",
-            f"Codex sessions path is not a directory: {sessions_root}",
-        )
-
     records: list[SessionRecord] = []
     tip: dict[str, Path] = {}
-    for rollout in _codex_rollout_files(sessions_root):
+    aliases: dict[str, list[str]] = {}
+    files = _codex_rollout_files(home, for_codex_port)
+    for sessions_root, physical_root, rollout in files:
         session_file = _absolute(rollout)
         session_id = codex_sessions.extract_session_id_from_filename(
             session_file.name
@@ -733,8 +727,14 @@ def _enumerate_codex_fallback(
         ):
             continue
 
-        if for_codex_port:
-            session_id = paginated_thread_id(session_file) or session_id
+        if for_codex_port and (owner := paginated_thread_id(session_file)):
+            if not session_file.is_relative_to(physical_root):
+                continue
+            session_file = sessions_root / session_file.relative_to(physical_root)
+            session_id = owner
+            aliases.setdefault(owner, []).append(session_file.name)
+        elif sessions_root.name == "archived_sessions":
+            continue
         try:
             modified, timestamp = _mtime(tip.get(session_id.casefold(), session_file))
         except ResolverError as error:
@@ -751,11 +751,15 @@ def _enumerate_codex_fallback(
                 session_file=str(session_file),
                 matched_by=None,
                 modified=modified,
-                archived=False,
+                archived=sessions_root.name == "archived_sessions",
                 _modified_timestamp=timestamp,
             )
         )
-    return _deduplicate_records(records)
+    return [
+        replace(row, _alternate_filenames=tuple(aliases[row.session_id.casefold()]))
+        if row.session_id.casefold() in aliases else row
+        for row in _deduplicate_records(records)
+    ]
 
 
 def enumerate_codex_sessions(
@@ -764,13 +768,8 @@ def enumerate_codex_sessions(
 ) -> list[SessionRecord]:
     """Enumerate Codex sessions from SQLite merged with on-disk rollouts.
 
-    The highest-numbered state database is authoritative for session
-    metadata (title, cwd, archived) whenever present, but rollout
-    files missing from it — e.g. sessions written directly to disk by
-    ``aichat port`` — are still enumerated from the sessions tree.
-    Database records win deduplication over their disk counterparts,
-    and rollouts the database already indexed are skipped by filename
-    during disk discovery so they are never re-read.
+    The highest-numbered state database supplies authoritative metadata. Disk
+    discovery skips indexed filenames and adds unindexed rollouts.
 
     Args:
         home: Absolute Codex home directory.
@@ -915,7 +914,7 @@ def _matches(
             record
             for record in eligible
             if lowered in Path(record.session_file).name.casefold()
-            or lowered in record._base_filename.casefold()
+            or any(lowered in name.casefold() for name in record._alternate_filenames)
         ]
         if filenames:
             return filenames, "filename"

@@ -32,6 +32,7 @@ from claude_code_tools.codex_history_chain import (
     paginated_thread_id,
     parse_codex_rollout_name,
 )
+from claude_code_tools.codex_rollout_db import selected_rollout_path
 from claude_code_tools.session_utils import (
     _iter_named_session_files,
     detect_agent_from_content,
@@ -544,6 +545,23 @@ def _codex_has_outranking_id(
         return None
 
 
+def _port_has_different_rollout(
+    candidate: _ValidatedFastCandidate, codex_home: str | None
+) -> bool:
+    """Use normal lookup when a Codex filename points to an unselected base."""
+    if candidate.resolved.agent != "codex":
+        return False
+    try:
+        selected = selected_rollout_path(
+            get_codex_home(codex_home), candidate.session_id
+        )
+        return selected is not None and selected != (
+            candidate.resolved.session_file.resolve()
+        )
+    except (OSError, ValueError, sqlite3.Error):
+        return True
+
+
 def _has_fast_path_conflict(
     query: str,
     candidate: _ValidatedFastCandidate,
@@ -845,7 +863,10 @@ def resolve_session_query(
         fast_candidates_overflowed = bounded is None
         if bounded is not None:
             fast_candidates = bounded
-            if len(fast_candidates) == 1:
+            if len(fast_candidates) == 1 and not (
+                for_codex_port
+                and _port_has_different_rollout(fast_candidates[0], codex_home)
+            ):
                 if _FULL_ID_RE.fullmatch(session):
                     database_conflict = (
                         _codex_has_outranking_id(

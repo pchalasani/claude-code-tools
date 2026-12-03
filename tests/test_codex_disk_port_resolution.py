@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -12,9 +13,10 @@ from claude_code_tools.aichat import main
 from tests.test_port_session import _msg, _resp, _session_meta, write_rollout_lines
 
 
+@pytest.mark.parametrize("archived", [False, True], ids=["active", "archive"])
 @pytest.mark.parametrize("damaged_index", [False, True], ids=["missing", "damaged"])
 def test_port_stable_id_after_single_id_revert(
-    tmp_path: Path, damaged_index: bool
+    tmp_path: Path, damaged_index: bool, archived: bool
 ) -> None:
     """A lone revert's filename carries the rollout ID and its header the thread ID."""
     codex_home = tmp_path / "codex"
@@ -25,9 +27,14 @@ def test_port_stable_id_after_single_id_revert(
     meta = json.loads(_session_meta(0, stable_id, str(tmp_path)))
     meta["payload"]["history_mode"] = "paginated"
     text = "First question after reverting the thread"
-    write_rollout_lines(
+    leaf = write_rollout_lines(
         codex_home, rollout_id, [json.dumps(meta), _resp(1, _msg("user", text))]
     )
+    if archived:
+        archive = codex_home / "archived_sessions"
+        archive.mkdir()
+        leaf.rename(archive / leaf.name)
+        shutil.rmtree(codex_home / "sessions")
     if damaged_index:
         (codex_home / "state_5.sqlite").write_bytes(b"damaged SQLite database")
 
@@ -41,3 +48,35 @@ def test_port_stable_id_after_single_id_revert(
     output, = claude_home.rglob("*.jsonl")
     first = json.loads(output.read_text().splitlines()[0])
     assert first["message"]["content"][0]["text"] == text
+
+
+@pytest.mark.parametrize("symlink", [False, True], ids=["base-filename", "linked-home"])
+def test_port_unindexed_chain_across_days(tmp_path: Path, symlink: bool) -> None:
+    """A base alias or a linked sessions tree still locates the complete chain."""
+    from tests.test_codex_history_chain import (
+        SEG1, SEG2, SESSION, _meta, _msg as message, _rollout, _write,
+    )
+
+    home = tmp_path / "codex"
+    destination = tmp_path / "claude"
+    destination.mkdir()
+    parent_id = SEG1 if symlink else SESSION
+    parent = _rollout(home, "2026/11/07", "07-58-09", parent_id)
+    offset = _write(parent, _meta(str(tmp_path), None), message("user", "before"))
+    leaf = _rollout(home, "2026/11/08", "11-00-00", SEG2)
+    _write(leaf, _meta(str(tmp_path), (parent_id, offset)), message("user", "after"))
+    if symlink:
+        sessions = home / "sessions"
+        target = sessions.rename(tmp_path / "relocated")
+        sessions.symlink_to(target, target_is_directory=True)
+
+    result = CliRunner().invoke(
+        main,
+        ["port", SESSION if symlink else parent.name, "--codex-home", str(home),
+         "--claude-home", str(destination)],
+    )
+
+    assert result.exit_code == 0, result.output
+    output, = destination.rglob("*.jsonl")
+    first = json.loads(output.read_text().splitlines()[0])
+    assert first["message"]["content"][0]["text"] == "before\n\nafter"
