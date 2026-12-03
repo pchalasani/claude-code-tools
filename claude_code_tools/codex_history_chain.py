@@ -317,12 +317,16 @@ def resolve_codex_history(
 
 def paginated_thread_id(path: Path) -> str | None:
     """Read a paginated rollout's stable thread ID from its header."""
-    return _metadata_thread_id(_read_session_meta(path))
+    name = parse_codex_rollout_name(path.name)
+    meta = _read_session_meta(path)
+    if not ((name and name.is_segment) or _is_paginated_meta(meta)):
+        return None
+    return _metadata_thread_id(meta)
 
 
 def _metadata_thread_id(meta: dict | None) -> str | None:
     """Extract the stable thread UUID from a paginated header."""
-    if meta is None or not _is_paginated_meta(meta):
+    if meta is None:
         return None
     owner = meta.get("id")
     if not isinstance(owner, str) or not owner:
@@ -345,6 +349,8 @@ def _disk_leaf(roots: list[tuple[Path, bool]], thread_id: str) -> Path:
                 if name.is_segment and name.thread_id != thread_id:
                     continue
                 meta = _read_session_meta(path)
+                if not name.is_segment and meta and not _is_paginated_meta(meta):
+                    continue
                 if _metadata_thread_id(meta) != thread_id:
                     if name.thread_id == thread_id and meta is None:
                         raise CodexHistoryChainError(
