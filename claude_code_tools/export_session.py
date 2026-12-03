@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Iterator, Optional, Union
 
 from claude_code_tools.codex_rollout_header import (
-    header_id, owning_header, rollout_filename_ids,
+    filename_checked_id, owning_header, rollout_filename_ids,
 )
 from claude_code_tools.codex_history_chain import (
     CodexHistory,
@@ -660,13 +660,23 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
 
             # Forks can replay ancestor headers before or after their owner.
             # A symlink target's corroborated UUID takes priority over the alias.
-            if filename_ids:
+            if agent == "codex":
                 f.seek(0)
                 owner = owning_header(f, session_file)
                 if owner and owner[1].get("type") == "session_meta":
-                    session_id = header_id(owner[1]["payload"])
-                    if session_id.casefold() in filename_ids:
+                    payload = owner[1]["payload"]
+                    session_id = filename_checked_id(payload, filename_ids)
+                    if session_id and (
+                        not filename_ids or session_id.casefold() in filename_ids
+                    ):
                         metadata["session_id"] = session_id
+                        if _nonempty_str(payload.get("cwd")):
+                            metadata["cwd"] = payload["cwd"]
+                        git_info = payload.get("git")
+                        if isinstance(git_info, dict) and _nonempty_str(
+                            git_info.get("branch")
+                        ):
+                            metadata["branch"] = git_info["branch"]
 
     except (OSError, IOError, UnicodeError):
         pass

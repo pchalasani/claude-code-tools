@@ -331,3 +331,28 @@ def test_export_alias_prioritizes_owning_target(tmp_path: Path, branch: str) -> 
     target.write_text("".join(json.dumps(row) + "\n" for row in rows))
     alias.symlink_to(target)
     assert extract_session_metadata(alias, "codex")["session_id"] == owner
+
+
+@pytest.mark.parametrize("field", ["cwd", "renamed_id"])
+def test_branchless_fork_clone_exports_owner(tmp_path: Path, field: str) -> None:
+    """A fork clone retains its own project and identity after a rename."""
+    from claude_code_tools.export_session import extract_session_metadata
+    from claude_code_tools.find_codex_session import clone_session
+    from claude_code_tools.session_utils import get_session_uuid
+
+    ancestor = "aaaa1111-1111-4111-8111-111111111111"
+    owner = "bbbb2222-2222-4222-8222-222222222222"
+    source = tmp_path / f"rollout-2026-11-30T02-00-00-{owner}.jsonl"
+    records = [
+        {"type": "session_meta", "payload": {"id": sid, "cwd": cwd}}
+        for sid, cwd in ((ancestor, "/parent"), (owner, "/child"))
+    ]
+    source.write_text("".join(json.dumps(record) + "\n" for record in records))
+    clone_session(str(source), owner, str(tmp_path), shell_mode=True)
+    output, = set(tmp_path.glob("*.jsonl")) - {source}
+    clone_id = get_session_uuid(output.name)
+    if field == "cwd":
+        assert extract_session_metadata(output, "codex")["cwd"] == "/child"
+    else:
+        output = output.rename(tmp_path / "review.jsonl")
+        assert extract_session_metadata(output, "codex")["session_id"] == clone_id
