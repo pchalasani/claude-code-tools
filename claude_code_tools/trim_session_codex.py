@@ -403,7 +403,12 @@ def process_codex_session(
     with closing(iter_session_lines(history)) as infile, open(
         output_file, "w"
     ) as outfile:
+        if new_session_id and header:
+            rebind_header(header[1], new_session_id)
+            outfile.write(json.dumps(header[1]) + "\n")
         for line_num, line in enumerate(infile, start=1):
+            if header and line_num == header[0]:
+                continue
             try:
                 data = json.loads(line)
             except json.JSONDecodeError:
@@ -411,9 +416,6 @@ def process_codex_session(
                 continue
 
             exempt = keep_from_line is not None and line_num >= keep_from_line
-
-            if new_session_id and header and line_num == header[0]:
-                rebind_header(data, new_session_id)
 
             # Trim assistant messages if needed
             if (

@@ -9,9 +9,10 @@ from io import StringIO
 from pathlib import Path
 from typing import Any, Iterator, Optional, Union
 
-from claude_code_tools.codex_rollout_header import owning_session_id
+from claude_code_tools.codex_rollout_header import header_id
 from claude_code_tools.codex_history_chain import (
     CodexHistory,
+    codex_thread_id_from_filename,
     iter_codex_history_lines,
     resolve_codex_history,
 )
@@ -530,6 +531,7 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
     # taken from it alone -- otherwise an interactive fork of a headless
     # ancestor inherits is_exec_run and vanishes from default search results.
     codex_meta_seen = False
+    filename_id = codex_thread_id_from_filename(session_file.name)
 
     try:
         with open(
@@ -632,6 +634,14 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
                         metadata["branch"] = git_info["branch"]
                     if _nonempty_str(payload.get("cwd")):
                         metadata["cwd"] = payload["cwd"]
+                    # Once the owning UUID is seen, a replayed parent cannot
+                    # replace it. Nonstandard filenames retain their old fallback.
+                    session_id = header_id(payload)
+                    if session_id and (
+                        not filename_id
+                        or metadata["session_id"].casefold() != filename_id.casefold()
+                    ):
+                        metadata["session_id"] = session_id
                     if not codex_meta_seen:
                         codex_meta_seen = True
                         if _is_codex_subagent_payload(payload):
@@ -652,11 +662,6 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
                 # Stop once we have the essential metadata (cwd and branch).
                 if metadata["cwd"] and metadata["branch"]:
                     break
-
-            if agent == "codex":
-                f.seek(0)
-                if session_id := owning_session_id(f, session_file):
-                    metadata["session_id"] = session_id
 
     except (OSError, IOError, UnicodeError):
         pass

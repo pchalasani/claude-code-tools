@@ -117,8 +117,8 @@ def test_fork_copy_preserves_ancestor(
         claude_home=str(tmp_path / "claude"),
     )
     assert resolved.session_file == output
-    assert copied[owners.index(child)] == {"id": new_id, "session_id": new_id}
-    assert copied[owners.index(parent)] == headers[owners.index(parent)]["payload"]
+    assert copied[0] == {"id": new_id, "session_id": new_id}
+    assert copied[1] == headers[owners.index(parent)]["payload"]
     assert source.read_bytes() == original
 
 
@@ -164,8 +164,9 @@ def test_clone_legacy_rollout_reopens(tmp_path: Path) -> None:
     assert _is_legacy_codex_rollout(output)
 
 
-def test_finder_uses_legacy_clone_filename(tmp_path: Path) -> None:
-    """An old clone with its parent's legacy header still resumes its own UUID."""
+@pytest.mark.parametrize("legacy", [False, True])
+def test_finder_uses_old_clone_filename(tmp_path: Path, legacy: bool) -> None:
+    """An old copy retaining its parent's ID still resumes its own UUID."""
     from claude_code_tools.find_codex_session import (
         extract_session_id_from_filename,
         extract_session_metadata,
@@ -174,7 +175,10 @@ def test_finder_uses_legacy_clone_filename(tmp_path: Path) -> None:
     child = "11111111-1111-4111-8111-111111111111"
     old_id = "22222222-2222-4222-8222-222222222222"
     path = tmp_path / f"rollout-2026-11-30T01-02-03-{child}.jsonl"
-    header = {"id": old_id, "timestamp": "2026-11-30T01:02:03Z", "git": {}}
+    header = (
+        {"id": old_id, "timestamp": "2026-11-30T01:02:03Z", "git": {}}
+        if legacy else {"type": "session_meta", "payload": {"session_id": old_id}}
+    )
     path.write_text(json.dumps(header) + "\n")
     meta = extract_session_metadata(path)
     selected = meta["id"] if meta else extract_session_id_from_filename(path.name)

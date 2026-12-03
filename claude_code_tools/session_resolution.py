@@ -28,7 +28,7 @@ if TYPE_CHECKING:
         SessionRecord,
     )
 
-from claude_code_tools.codex_rollout_header import owning_session_id
+from claude_code_tools.codex_rollout_header import header_id
 from claude_code_tools.session_utils import (
     _iter_named_session_files,
     detect_agent_from_content,
@@ -306,8 +306,6 @@ def _session_id_from_content(agent: str, session_file: Path) -> str | None:
 
     try:
         with session_file.open("r", encoding="utf-8", errors="replace") as transcript:
-            if agent == "codex":
-                return owning_session_id(transcript, session_file)
             for line in transcript:
                 try:
                     record = json.loads(line)
@@ -315,7 +313,20 @@ def _session_id_from_content(agent: str, session_file: Path) -> str | None:
                     continue
                 if not isinstance(record, dict):
                     continue
-                session_id = record.get("sessionId")
+                if agent == "claude":
+                    session_id = record.get("sessionId")
+                elif record.get("type") == "session_meta":
+                    payload = record.get("payload")
+                    session_id = (
+                        header_id(payload) if isinstance(payload, dict) else None
+                    )
+                elif "timestamp" in record and (
+                    isinstance(record.get("git"), dict)
+                    or isinstance(record.get("instructions"), str)
+                ):
+                    session_id = record.get("id")
+                else:
+                    session_id = None
                 if isinstance(session_id, str) and session_id.strip():
                     return session_id.strip()
     except (OSError, UnicodeError):

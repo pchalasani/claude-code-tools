@@ -196,7 +196,8 @@ def update_session_id_in_file(
         if header is not None:
             number, record = header
             rebind_header(record, new_session_id)
-            lines[number - 1] = json.dumps(record) + "\n"
+            del lines[number - 1]
+            lines.insert(0, json.dumps(record) + "\n")
             with file_path.open("w") as output:
                 output.writelines(lines)
         return
