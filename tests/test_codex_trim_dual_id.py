@@ -66,7 +66,9 @@ def test_new_codex_copy_rebinds_present_identity_keys(
 
 
 @pytest.mark.parametrize("ancestor_first", [False, True])
-@pytest.mark.parametrize("operation", ["clone", "trim", "trim-bare", "smart-trim"])
+@pytest.mark.parametrize(
+    "operation", ["clone", "trim", "trim-bare", "trim-alias", "smart-trim"]
+)
 def test_fork_copy_preserves_ancestor(
     tmp_path: Path, ancestor_first: bool, operation: str,
     monkeypatch: pytest.MonkeyPatch,
@@ -97,6 +99,10 @@ def test_fork_copy_preserves_ancestor(
     }
     source.write_text("".join(json.dumps(row) + "\n" for row in [*headers, message]))
     original = source.read_bytes()
+    if operation == "trim-alias":
+        alias = tmp_path / "review.jsonl"
+        alias.symlink_to(source)
+        source = alias
     if operation == "clone":
         clone_session(str(source), child, str(tmp_path), shell_mode=True)
         output, = set(sessions.glob("*.jsonl")) - {source}

@@ -54,6 +54,10 @@ def owning_header(
 ) -> tuple[int, dict[str, Any]] | None:
     """Find the source filename's header, falling back to the first header."""
     source_id = get_session_uuid(source.name).casefold() if source else None
+    target_id = source_id
+    if source and source.is_symlink():
+        target_id = get_session_uuid(source.resolve().name).casefold()
+    alias_match = None
     first = None
     first_with_id = None
     for number, line in enumerate(lines, start=1):
@@ -73,9 +77,11 @@ def owning_header(
             continue
         if first_with_id is None:
             first_with_id = number, record
-        if source_id is None or session_id.casefold() == source_id:
+        if target_id is None or session_id.casefold() == target_id:
             return number, record
-    return first_with_id or first
+        if alias_match is None and session_id.casefold() == source_id:
+            alias_match = number, record
+    return alias_match or first_with_id or first
 
 
 def rebind_header(record: dict[str, Any], new_id: str) -> None:
