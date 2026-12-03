@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from claude_code_tools import codex_live_rollout
+
 from claude_code_tools.codex_history_chain import CodexHistoryChainError
 from claude_code_tools.port_codex_to_claude import port_codex_session_to_claude
 from tests.test_codex_history_chain import (
@@ -21,13 +23,14 @@ from tests.test_codex_history_chain import (
 )
 
 
+@pytest.mark.parametrize("segment_id", [SEG1, FORK], ids=["distinct", "repeated"])
 @pytest.mark.parametrize("marked", [True, False], ids=["marked", "unmarked"])
 def test_explicit_segment_rejects_contradictory_owner(
-    tmp_path: Path, marked: bool
+    tmp_path: Path, marked: bool, segment_id: str
 ) -> None:
     """Passing a contradictory segment must not port the header owner's transcript."""
     home = tmp_path / "codex"
-    entry = _rollout(home, "2026/11/16", "19-51-17", FORK, SEG1)
+    entry = _rollout(home, "2026/11/16", "19-51-17", FORK, segment_id)
     header = json.loads(_meta("/repo", None))
     if not marked:
         header["payload"].pop("history_mode")
@@ -62,3 +65,50 @@ def test_port_reads_session_id_on_revert(tmp_path: Path, indexed: bool) -> None:
 
     _, output = port_codex_session_to_claude(leaf, tmp_path / "claude")
     assert "selected conversation" in output.read_text(encoding="utf-8")
+
+
+def _unmarked_base(home: Path) -> Path:
+    """Write the original rollout of a thread that subsequently paginated."""
+    base = _rollout(home, "2026/11/16", "19-51-16", SESSION)
+    header = {"type": "session_meta", "payload": {"id": SESSION, "cwd": "/repo"}}
+    _write(base, _line(header), _msg("user", "unmarked base"))
+    return base
+
+
+def test_unmarked_base_honors_active_writer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An explicit base path must surface the platform's idle-thread requirement."""
+    home = tmp_path / "codex"
+    base = _unmarked_base(home)
+
+    def active_writer(home_path: Path, thread_id: str) -> Path:
+        assert (home_path, thread_id) == (home, SESSION)
+        raise ValueError("close the Codex session, then port again")
+
+    monkeypatch.setattr(codex_live_rollout, "live_rollout_path", active_writer)
+    target = tmp_path / "claude"
+    with pytest.raises(CodexHistoryChainError, match="close the Codex session"):
+        port_codex_session_to_claude(base, target)
+    assert not target.exists()
+
+
+def test_writer_can_select_unmarked_base_over_indexed_leaf(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A port from an indexed leaf follows a live writer back to the old base."""
+    home = tmp_path / "codex"
+    base = _unmarked_base(home)
+    leaf = _rollout(home, "2026/11/16", "19-51-17", SEG2)
+    _write(leaf, _meta("/repo", None), _msg("user", "discarded leaf"))
+    _select_leaf(home, leaf)
+
+    def live_writer(home_path: Path, thread_id: str) -> Path:
+        assert (home_path, thread_id) == (home, SESSION)
+        return base
+
+    monkeypatch.setattr(codex_live_rollout, "live_rollout_path", live_writer)
+    _, output = port_codex_session_to_claude(leaf, tmp_path / "claude")
+    transcript = output.read_text(encoding="utf-8")
+    assert "unmarked base" in transcript
+    assert "discarded leaf" not in transcript

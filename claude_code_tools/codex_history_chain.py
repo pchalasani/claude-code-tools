@@ -79,16 +79,18 @@ class CodexRolloutName:
         thread_id: The session (thread) id.
         rollout_id: The rollout id; equals ``thread_id`` for a base
             file.
+        has_segment_suffix: Whether the filename includes a second UUID.
     """
 
     timestamp: str
     thread_id: str
     rollout_id: str
+    has_segment_suffix: bool = False
 
     @property
     def is_segment(self) -> bool:
-        """Whether this names a segment (not a base) rollout file."""
-        return self.rollout_id != self.thread_id
+        """Whether this names a segment, including a repeated UUID suffix."""
+        return self.has_segment_suffix or self.rollout_id != self.thread_id
 
 
 @dataclass(frozen=True)
@@ -204,6 +206,7 @@ def parse_codex_rollout_name(name: str) -> Optional[CodexRolloutName]:
         timestamp=timestamp,
         thread_id=thread_id.lower(),
         rollout_id=(rollout_id or thread_id).lower(),
+        has_segment_suffix=rollout_id is not None,
     )
 
 
@@ -308,7 +311,7 @@ def resolve_codex_history(
     if parsed is None:
         return CodexHistory((ChainLink(path, None),))
     meta = _read_session_meta(path)
-    if not parsed.is_segment and not _is_paginated_meta(meta):
+    if not (use_selected_rollout or parsed.is_segment or _is_paginated_meta(meta)):
         return CodexHistory((ChainLink(path, None),))
 
     with codex_listing_snapshot():
@@ -375,9 +378,9 @@ def _disk_leaf(roots: list[tuple[Path, bool]], thread_id: str) -> Path:
 
 
 def _selected_leaf(
-    roots: list[tuple[Path, bool]], thread_id: str
+    roots: list[tuple[Path, bool]], thread_id: str, plain_fallback: Path | None
 ) -> Path:
-    """Find the live or indexed rollout, or recover an unambiguous disk chain."""
+    """Prefer native selection, then a plain file or a unique paginated chain."""
     if roots[0][1]:
         home = roots[0][0].parent
         try:
@@ -399,15 +402,24 @@ def _selected_leaf(
                     f"Selected rollout {selected} is outside Codex home {home}"
                 )
             name = parse_codex_rollout_name(selected.name)
-            if (
-                name is None
-                or (name.is_segment and name.thread_id != thread_id)
-                or paginated_thread_id(selected) != thread_id
-            ):
+            meta = _read_session_meta(selected)
+            # Plain legacy rollouts use filename identity: an inline fork
+            # can begin with its parent's header, or have no session_meta.
+            owner = None
+            if name is not None:
+                if name.is_segment or _is_paginated_meta(meta):
+                    owner = _metadata_thread_id(meta)
+                    if name.is_segment and name.thread_id != owner:
+                        owner = None
+                else:
+                    owner = name.thread_id
+            if owner != thread_id:
                 raise CodexHistoryChainError(
                     f"Selected rollout {selected} does not belong to {thread_id}"
                 )
             return selected
+    if plain_fallback is not None:
+        return plain_fallback
     return _disk_leaf(roots, thread_id)
 
 
@@ -416,22 +428,23 @@ def _resolve_paginated(
 ) -> CodexHistory:
     """Walk the parent references from the requested leaf within one listing."""
     roots = _search_roots(path)
-    # The given file stands for its rollout id; otherwise the first
-    # copy found wins, and sessions/ is searched before
-    # archived_sessions/, so a stale archived copy never shadows it.
-    thread_files = {parsed.rollout_id: (_absolute(path), parsed)}
-    for candidate, name in _iter_rollouts(roots, parsed.thread_id):
-        if name.thread_id == parsed.thread_id:
-            thread_files.setdefault(name.rollout_id, (candidate, name))
+    thread_files = {}
     if use_selected_rollout:
-        thread_id = _metadata_thread_id(meta) or parsed.thread_id
+        paginated = parsed.is_segment or _is_paginated_meta(meta)
+        header_id = _metadata_thread_id(meta) if paginated else None
+        thread_id = header_id or parsed.thread_id
         if parsed.is_segment and thread_id != parsed.thread_id:
             raise CodexHistoryChainError(
                 f"Rollout {path} does not belong to its filename thread "
                 f"{parsed.thread_id}: header identifies {thread_id}"
             )
-        newest_path = _selected_leaf(roots, thread_id)
+        newest_path = _selected_leaf(roots, thread_id, None if paginated else path)
     else:
+        # Prefer the supplied file to another copy with the same rollout ID.
+        thread_files[parsed.rollout_id] = (path, parsed)
+        for candidate, name in _iter_rollouts(roots, parsed.thread_id):
+            if name.thread_id == parsed.thread_id:
+                thread_files.setdefault(name.rollout_id, (candidate, name))
         newest_path, _ = max(
             thread_files.values(),
             key=lambda item: (item[1].timestamp, item[1].rollout_id),
@@ -835,7 +848,7 @@ def _listing(
         if parsed is None:
             continue
         by_id.setdefault(parsed.thread_id, []).append((candidate, parsed))
-        if parsed.is_segment:
+        if parsed.thread_id != parsed.rollout_id:
             by_id.setdefault(parsed.rollout_id, []).append((candidate, parsed))
     if _snapshot is not None:
         _snapshot[key] = by_id

@@ -80,3 +80,30 @@ def test_port_unindexed_chain_across_days(tmp_path: Path, symlink: bool) -> None
     output, = destination.rglob("*.jsonl")
     first = json.loads(output.read_text().splitlines()[0])
     assert first["message"]["content"][0]["text"] == "before\n\nafter"
+
+
+def test_port_id_prefix_beats_another_threads_filename(tmp_path: Path) -> None:
+    """Disk-only stable-ID prefixes outrank a substring in another thread's ID."""
+    home = tmp_path / "codex"
+    dest = tmp_path / "claude"
+    dest.mkdir()
+    for thread, rollout, text in [
+        ("abcd147a-55e6-452f-9370-1154d8e1aac1",
+         "12b3ba25-eda9-4c55-bdc0-ad17e98d2637", "prefix"),
+        ("90abcd7a-55e6-452f-9370-1154d8e1aac1",
+         "90abcd7a-55e6-452f-9370-1154d8e1aac1", "substring"),
+    ]:
+        meta = json.loads(_session_meta(0, thread, str(tmp_path)))
+        meta["payload"]["history_mode"] = "paginated"
+        write_rollout_lines(
+            home, rollout, [json.dumps(meta), _resp(1, _msg("user", text))]
+        )
+
+    result = CliRunner().invoke(
+        main, ["port", "abcd", "--codex-home", str(home), "--claude-home", str(dest)]
+    )
+
+    assert result.exit_code == 0, result.output
+    output, = dest.rglob("*.jsonl")
+    first = json.loads(output.read_text().splitlines()[0])
+    assert first["message"]["content"][0]["text"] == "prefix"
