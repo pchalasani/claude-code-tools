@@ -416,7 +416,7 @@ def main():
 
     # Update sessionId in all lines to match the new filename UUID
     from claude_code_tools.trim_session import update_session_id_in_file
-    update_session_id_in_file(output_file, new_uuid, agent)
+    update_session_id_in_file(output_file, new_uuid, agent, source_file=session_file)
 
     print(f"✅ Smart trim complete!")
     print(f"   Lines trimmed: {stats['num_lines_trimmed']}")

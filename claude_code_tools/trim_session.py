@@ -21,6 +21,7 @@ from . import trim_session_claude as claude_processor
 from . import trim_session_codex as codex_processor
 from .session_utils import get_claude_home, resolve_session_path
 from .session_lineage import get_full_lineage_chain
+from .codex_rollout_header import owning_header, rebind_header
 
 
 def inject_lineage_into_first_user_message(
@@ -172,6 +173,7 @@ def update_session_id_in_file(
     file_path: Path,
     new_session_id: str,
     agent: str,
+    source_file: Optional[Path] = None,
 ) -> None:
     """
     Update session ID in all lines of a session file.
@@ -183,11 +185,21 @@ def update_session_id_in_file(
         file_path: Path to the session file to update
         new_session_id: The new session ID (should match filename UUID)
         agent: Agent type ('claude' or 'codex')
+        source_file: Original rollout path for identifying a fork's own header.
     """
     # Read all lines
     with open(file_path, "r") as f:
         lines = f.readlines()
 
+    if agent == "codex":
+        header = owning_header(lines, source_file)
+        if header is not None:
+            number, record = header
+            rebind_header(record, new_session_id)
+            lines[number - 1] = json.dumps(record) + "\n"
+            with file_path.open("w") as output:
+                output.writelines(lines)
+        return
     modified_lines = []
     for line in lines:
         line = line.rstrip("\n")
@@ -205,13 +217,6 @@ def update_session_id_in_file(
             # Claude: sessionId is in every line
             if "sessionId" in data:
                 data["sessionId"] = new_session_id
-        elif agent == "codex":
-            # Codex: session ID is in session_meta payload.id
-            if data.get("type") == "session_meta":
-                if "payload" in data:
-                    for key in ("id", "session_id"):
-                        if key in data["payload"]:
-                            data["payload"][key] = new_session_id
 
         modified_lines.append(json.dumps(data) + "\n")
 

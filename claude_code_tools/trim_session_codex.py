@@ -3,10 +3,11 @@
 import json
 from contextlib import closing
 from pathlib import Path
-from typing import Any, Dict, Iterator, Optional, Set, Tuple, Union
+from typing import Any, Dict, Generator, Optional, Set, Tuple, Union
 
 from .codex_history_chain import CodexHistory, resolve_codex_history
 from .export_session import CODEX_WRAPPER_TEXT_PREFIXES
+from .codex_rollout_header import owning_header, rebind_header
 
 # Keys of a paginated session_meta that tie a rollout to its chain. A
 # trimmed copy is one self-contained legacy rollout, so they are dropped.
@@ -37,7 +38,7 @@ def _flatten_meta_line(line: str) -> str:
     return json.dumps(data) + "\n"
 
 
-def iter_session_lines(source: Union[Path, CodexHistory]) -> Iterator[str]:
+def iter_session_lines(source: Union[Path, CodexHistory]) -> Generator[str, None, None]:
     """Yield the lines of a session to trim.
 
     A paginated Codex session yields its whole history chain (base to
@@ -393,6 +394,11 @@ def process_codex_session(
     # Records at or after this line are the kept tail and are never trimmed.
     keep_from_line = _keep_from_line(history, keep_last)
 
+    header = None
+    if new_session_id:
+        with closing(iter_session_lines(history)) as lines:
+            header = owning_header(lines, input_file)
+
     # Second pass: process and trim
     with closing(iter_session_lines(history)) as infile, open(
         output_file, "w"
@@ -406,12 +412,8 @@ def process_codex_session(
 
             exempt = keep_from_line is not None and line_num >= keep_from_line
 
-            # Replace session_id in session_meta events if new_session_id provided
-            if new_session_id and data.get("type") == "session_meta":
-                if "payload" in data:
-                    for key in ("id", "session_id"):
-                        if key in data["payload"]:
-                            data["payload"][key] = new_session_id
+            if new_session_id and header and line_num == header[0]:
+                rebind_header(data, new_session_id)
 
             # Trim assistant messages if needed
             if (

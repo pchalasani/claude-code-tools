@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -20,7 +21,9 @@ def test_smart_trim_updates_output_identity_before_confirmation(
     )
     source.parent.mkdir(parents=True)
     records = [
-        {"type": "session_meta", "payload": {"id": old_id, "session_id": old_id, "cwd": str(tmp_path)}},
+        {"type": "session_meta", "payload": {
+            "id": old_id, "session_id": old_id, "cwd": str(tmp_path),
+        }},
         {"type": "response_item", "payload": {
             "type": "message", "role": "user", "content": [
                 {"type": "input_text", "text": "Retain this user question"}
@@ -41,7 +44,7 @@ def test_smart_trim_updates_output_identity_before_confirmation(
         (2, "long expendable output", "long output")
     ])
 
-    def confirm(**kwargs):
+    def confirm(**kwargs: Any) -> str:
         captured.update(kwargs)
         output = Path(kwargs["output_file"])
         output_rows = [json.loads(line) for line in output.read_text().splitlines()]
@@ -55,7 +58,9 @@ def test_smart_trim_updates_output_identity_before_confirmation(
         return action
 
     monkeypatch.setattr(node_menu_ui, "run_trim_confirm_ui", confirm)
-    monkeypatch.setattr(finder, "resume_session", lambda sid, cwd: resumed.append((sid, cwd)))
+    monkeypatch.setattr(
+        finder, "resume_session", lambda sid, cwd: resumed.append((sid, cwd))
+    )
     result = finder.handle_smart_trim_resume_codex({
         "session_id": old_id, "file_path": str(source), "cwd": str(tmp_path)
     }, codex_home)
@@ -72,7 +77,8 @@ def test_smart_trim_updates_output_identity_before_confirmation(
     if action == "resume":
         assert result is None
         assert resumed == [(new_id, str(tmp_path))]
-        history = [json.loads(line) for line in (codex_home / "history.jsonl").read_text().splitlines()]
+        history_path = codex_home / "history.jsonl"
+        history = [json.loads(line) for line in history_path.read_text().splitlines()]
         assert history[-1]["session_id"] == new_id
     else:
         assert result == "back"

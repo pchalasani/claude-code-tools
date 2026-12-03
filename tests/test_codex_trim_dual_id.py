@@ -12,7 +12,9 @@ from claude_code_tools.trim_session import (
 )
 
 
-@pytest.mark.parametrize("identity_keys", [("id", "session_id"), ("id",), ("session_id",)])
+@pytest.mark.parametrize(
+    "identity_keys", [("id", "session_id"), ("id",), ("session_id",)]
+)
 @pytest.mark.parametrize("operation", ["trim", "helper"])
 def test_new_codex_copy_rebinds_present_identity_keys(
     tmp_path: Path, identity_keys: tuple[str, ...], operation: str
@@ -61,3 +63,91 @@ def test_new_codex_copy_rebinds_present_identity_keys(
             assert key not in meta
     assert meta["cwd"] == str(tmp_path)
     assert source.read_bytes() == original
+
+
+@pytest.mark.parametrize("ancestor_first", [False, True])
+@pytest.mark.parametrize("operation", ["clone", "trim"])
+def test_fork_copy_preserves_ancestor(
+    tmp_path: Path, ancestor_first: bool, operation: str
+) -> None:
+    """Keep replayed parent metadata intact in either native header order."""
+    from claude_code_tools.find_codex_session import (
+        clone_session, extract_session_metadata,
+    )
+    from claude_code_tools.session_utils import get_session_uuid
+
+    child = "abcd1111-1111-4111-8111-111111111111"
+    parent = "abcd2222-2222-4222-8222-222222222222"
+    source = tmp_path / f"rollout-2026-11-30T01-02-03-{child}.jsonl"
+    owners = [parent, child] if ancestor_first else [child, parent]
+    headers = [
+        {"type": "session_meta", "payload": {"id": sid.upper(), "session_id": sid}}
+        for sid in owners
+    ]
+    message = {
+        "type": "response_item", "payload": {
+            "type": "message", "role": "assistant",
+            "content": [{"type": "output_text", "text": "x" * 8000}],
+        },
+    }
+    source.write_text("".join(json.dumps(row) + "\n" for row in [*headers, message]))
+    original = source.read_bytes()
+    if operation == "clone":
+        clone_session(str(source), child, str(tmp_path), shell_mode=True)
+        output, = set(tmp_path.glob("*.jsonl")) - {source}
+    else:
+        result = trim_and_create_session(
+            "codex", source, None, 1000, output_dir=tmp_path,
+            trim_assistant_messages=1,
+        )
+        output = Path(result["output_file"])
+    copied = [json.loads(row)["payload"] for row in output.read_text().splitlines()[:2]]
+    new_id = get_session_uuid(output.name)
+    assert new_id != child
+    meta = extract_session_metadata(output)
+    assert meta and meta["id"] == new_id
+    assert copied[owners.index(child)] == {"id": new_id, "session_id": new_id}
+    assert copied[owners.index(parent)] == headers[owners.index(parent)]["payload"]
+    assert source.read_bytes() == original
+
+
+def test_clone_preserves_utf8_search_and_single_key_identity(tmp_path: Path) -> None:
+    """The finder reopens a clone by its new ID and finds retained Unicode text."""
+    from claude_code_tools.find_codex_session import (
+        clone_session,
+        extract_session_metadata,
+        search_keywords_in_file,
+    )
+    from claude_code_tools.session_utils import get_session_uuid
+
+    sid = "11111111-1111-4111-8111-111111111111"
+    source = tmp_path / f"rollout-2026-11-30T01-02-03-{sid}.jsonl"
+    header = {"type": "session_meta", "payload": {"session_id": sid}}
+    message = {
+        "type": "response_item", "payload": {
+            "type": "message", "role": "user",
+            "content": [{"type": "input_text", "text": "café saved"}],
+        },
+    }
+    text = json.dumps(message, ensure_ascii=False)
+    source.write_text(json.dumps(header) + "\n" + text)
+    clone_session(str(source), sid, str(tmp_path), shell_mode=True)
+    output, = set(tmp_path.glob("*.jsonl")) - {source}
+    assert search_keywords_in_file(output, ["café"])[0]
+    meta = extract_session_metadata(output)
+    assert meta and meta["id"] == get_session_uuid(output.name)
+
+
+def test_clone_legacy_rollout_reopens(tmp_path: Path) -> None:
+    """The native legacy header and the clone's filename name the same session."""
+    from claude_code_tools.find_codex_session import clone_session
+    from claude_code_tools.resolve_session import _is_legacy_codex_rollout
+
+    sid = "11111111-1111-4111-8111-111111111111"
+    source = tmp_path / f"rollout-2026-11-30T01-02-03-{sid}.jsonl"
+    header = {"id": sid, "timestamp": "2026-11-30T01:02:03Z", "git": {}}
+    source.write_text(json.dumps(header) + "\n")
+    assert _is_legacy_codex_rollout(source)
+    clone_session(str(source), sid, str(tmp_path), shell_mode=True)
+    output, = set(tmp_path.glob("*.jsonl")) - {source}
+    assert _is_legacy_codex_rollout(output)
