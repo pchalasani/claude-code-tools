@@ -438,3 +438,31 @@ def test_valid_alias_recovers_malformed_primary_id(
     assert records[1] == rows[1]
     found = find(source)
     assert found and found["id"] == export(source, "codex")["session_id"] == owner
+
+
+def test_finder_prefers_primary_over_filename_matching_alternate(tmp_path: Path) -> None:
+    """A conflicting alternate spelling is not evidence of a historical copy."""
+    from claude_code_tools.find_codex_session import extract_session_metadata
+
+    owner = "aaaa1111-1111-4111-8111-111111111111"
+    other = "bbbb2222-2222-4222-8222-222222222222"
+    file = tmp_path / f"rollout-2026-11-30T01-00-00-{other}.jsonl"
+    file.write_text(json.dumps({
+        "type": "session_meta", "payload": {"id": owner, "session_id": other},
+    }) + "\n")
+    meta = extract_session_metadata(file)
+    assert meta and meta["id"] == owner
+
+
+@pytest.mark.parametrize("primary", [None, " "])
+def test_export_blank_primary_uses_uuid_in_descriptive_file(
+    tmp_path: Path, primary: str | None
+) -> None:
+    from claude_code_tools.export_session import extract_session_metadata
+
+    owner = "aaaa1111-1111-4111-8111-111111111111"
+    file = tmp_path / "review.jsonl"
+    file.write_text(json.dumps({
+        "type": "session_meta", "payload": {"id": primary, "session_id": owner},
+    }) + "\n")
+    assert extract_session_metadata(file, "codex")["session_id"] == owner

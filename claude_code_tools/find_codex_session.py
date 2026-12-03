@@ -34,7 +34,7 @@ from claude_code_tools.session_menu import (
 )
 from claude_code_tools.node_menu_ui import run_node_menu_ui
 from claude_code_tools.codex_rollout_header import (
-    header_fields, header_id, owning_header, rollout_filename_ids,
+    finder_header_id, header_fields, owning_header,
 )
 from claude_code_tools.codex_history_chain import (
     codex_listing_snapshot,
@@ -136,20 +136,10 @@ def extract_session_metadata(session_file: Path) -> Optional[dict]:
     payload = header_fields(header[1])
     if payload is None:
         return None
-    session_id = header_id(payload)
-    if (
-        payload.get("history_mode") != "paginated"
-        and payload.get("history_base") is None
-        and session_id.casefold() not in rollout_filename_ids(session_file)
-    ):
-        # Old standalone copies retain the parent ID inside a new rollout file.
-        # An arbitrarily named or bare UUID target is not evidence of a copy.
-        target = session_file.resolve() if session_file.is_symlink() else session_file
-        session_id = codex_thread_id_from_filename(target.name) or session_id
     git_info = payload.get("git")
     branch = git_info.get("branch") if isinstance(git_info, dict) else None
     return {
-        "id": session_id,
+        "id": finder_header_id(payload, session_file),
         "cwd": _string_or_empty(payload.get("cwd")),
         "branch": _string_or_empty(branch),
         "timestamp": _string_or_empty(payload.get("timestamp")),
