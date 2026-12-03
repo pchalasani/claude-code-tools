@@ -40,11 +40,6 @@ from claude_code_tools.codex_history_chain import (
     CodexHistory,
     resolve_codex_history,
 )
-from claude_code_tools.port_claude_to_codex import (
-    _append_history_transactional,
-    _new_codex_session_id,
-    _utc_now_codex_timestamp,
-)
 from claude_code_tools.port_codex_to_claude import _write_transcript_atomic
 from claude_code_tools.session_utils import get_codex_home
 
@@ -185,7 +180,7 @@ def _retarget_lines(
                 "model_provider": provider,
             }
             if first:
-                old_id = payload.get("id")
+                old_id = payload.get("id") or payload.get("session_id")
                 payload.update(id=new_id, session_id=new_id,
                                timestamp=now_iso, forked_from_id=old_id)
                 record = {
@@ -263,8 +258,8 @@ def retarget_codex_session(
     source = Path(rollout_file).expanduser()
     if not source.is_file():
         raise FileNotFoundError(f"Codex session not found: {source}")
-    meta = _read_session_meta(source)
-    history = resolve_codex_history(source)  # broken chain raises here
+    history = resolve_codex_history(source, use_selected_rollout=True)
+    meta = _read_session_meta(history.newest_path)
     source_provider = str(meta.get("model_provider") or "openai")
     if source_provider == provider:
         raise ValueError(
@@ -275,6 +270,14 @@ def retarget_codex_session(
         home_dir = get_codex_home(str(codex_home))
     else:
         home_dir = _codex_home_of(source.absolute()) or get_codex_home(None)
+    # Output helpers need POSIX locking. Check the source writer first so a
+    # Windows lock conflict can report the retry instruction.
+    from claude_code_tools.port_claude_to_codex import (
+        _append_history_transactional,
+        _new_codex_session_id,
+        _utc_now_codex_timestamp,
+    )
+
     new_id = _new_codex_session_id()
     now_iso = _utc_now_codex_timestamp()
     now_local = datetime.datetime.now()
@@ -287,7 +290,7 @@ def retarget_codex_session(
     preview: dict[str, Optional[str]] = {"text": None}
     _write_transcript_atomic(
         out_path,
-        _retarget_lines(source, history, provider=provider, new_id=new_id,
+        _retarget_lines(history.newest_path, history, provider=provider, new_id=new_id,
                         now_iso=now_iso, stats=stats, preview=preview),
     )
     _append_history_transactional(

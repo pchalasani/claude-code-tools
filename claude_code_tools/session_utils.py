@@ -814,12 +814,8 @@ def is_valid_session(filepath: Path) -> bool:
                     entry_type == "session_meta"
                     and isinstance(payload, dict)
                     and any(
-                        isinstance(value, str) and bool(value.strip())
-                        for value in (
-                            payload.get("id"),
-                            payload.get("cwd"),
-                            payload.get("timestamp"),
-                        )
+                        isinstance(payload.get(field), str) and payload[field].strip()
+                        for field in ("id", "session_id", "cwd", "timestamp")
                     )
                 ):
                     return True

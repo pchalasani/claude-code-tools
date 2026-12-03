@@ -368,3 +368,105 @@ def test_database_id_prefix_outranks_active_mid_id_fragment(
 
     assert query in active.name
     assert result.session_file == archived.resolve()
+
+
+@pytest.mark.parametrize(
+    "scenario", ["selected", "wrong-header", "wrong-owner", "symlink", "copied-home"]
+)
+def test_port_by_title_validates_paginated_rollout_identity(
+    tmp_path: Path, codex_home: FakeHome, scenario: str,
+) -> None:
+    """A single-ID leaf's header must confirm the thread named in the index."""
+    from click.testing import CliRunner
+
+    from claude_code_tools.aichat import main
+    from tests.test_port_session import _msg, _resp, _session_meta, write_rollout_lines
+
+    title = "Review the selected transcript"
+    thread_id = "7214147a-55e6-452f-9370-1154d8e1aac1"
+    rollout_id = "12b3ba25-eda9-4c55-bdc0-ad17e98d2637"
+    header_id, file_id = thread_id, rollout_id
+    if scenario == "wrong-header":
+        header_id, file_id = rollout_id, thread_id
+    elif scenario == "wrong-owner":
+        # The row and header claim this segment of another indexed thread.
+        file_id = f"{codex_home.ids[0]}_{rollout_id}"
+    if scenario == "symlink":
+        relocated = tmp_path / "relocated"
+        sessions = codex_home.path / "sessions"
+        sessions.rename(relocated)
+        sessions.symlink_to(relocated, target_is_directory=True)
+    files_home = tmp_path / "original" if scenario == "copied-home" else codex_home.path
+    meta = json.loads(_session_meta(0, header_id, str(tmp_path)))
+    meta["payload"]["history_mode"] = "paginated"
+    text = "Question in the selected rollout"
+    leaf = write_rollout_lines(
+        files_home, file_id, [json.dumps(meta), _resp(1, _msg("user", text))]
+    )
+    _insert_codex_thread(
+        codex_home.path / "state_5.sqlite", thread_id, leaf, str(tmp_path), title, 1
+    )
+    destination = tmp_path / "claude"
+    destination.mkdir()
+    result = CliRunner().invoke(
+        main,
+        ["port", title, "--codex-home", str(codex_home.path),
+         "--claude-home", str(destination)],
+    )
+    if scenario not in ("selected", "symlink"):
+        assert result.exit_code == 1
+        assert "Session not found" in result.output
+        assert not list(destination.rglob("*.jsonl"))
+        return
+    assert result.exit_code == 0, result.output
+    output, = destination.rglob("*.jsonl")
+    first = json.loads(output.read_text().splitlines()[0])
+    assert first["message"]["content"][0]["text"] == text
+    # Mutating commands share the default resolver, which must never hand them
+    # a lone immutable rollout for a stable thread.
+    with pytest.raises(SessionQueryError, match="Session not found"):
+        resolve_session_query(
+            title, agent="codex", claude_home=str(destination),
+            codex_home=str(codex_home.path),
+        )
+
+
+@pytest.mark.parametrize("dual_id", [True, False])
+def test_port_matches_base_filename_after_leaf_selection(
+    tmp_path: Path, codex_home: FakeHome, dual_id: bool,
+) -> None:
+    """Both base lookup forms port the same selected branch, including after revert."""
+    from click.testing import CliRunner
+
+    from claude_code_tools.aichat import main
+    from tests.test_port_session import _msg, _resp, _session_meta, write_rollout_lines
+
+    stable = "7214147a-55e6-452f-9370-1154d8e1aac1"
+    rollout = "12b3ba25-eda9-4c55-bdc0-ad17e98d2637"
+    meta = json.loads(_session_meta(0, stable, str(tmp_path)))
+    meta["payload"]["history_mode"] = "paginated"
+    base = _write_codex_session(
+        codex_home.path, stable, str(tmp_path), 1_720_000_000.0,
+        [meta, json.loads(_resp(1, _msg("user", "unselected base")))],
+    )
+    base = base.rename(base.with_name(base.name.replace("10-00-00", "09-46-36")))
+    title = "Decided branch"
+    text = "Question on the selected branch"
+    leaf = write_rollout_lines(
+        codex_home.path, f"{stable}_{rollout}" if dual_id else rollout,
+        [json.dumps(meta), _resp(1, _msg("user", text))],
+    )
+    _insert_codex_thread(
+        codex_home.path / "state_5.sqlite", stable, leaf, str(tmp_path), title, 1
+    )
+    for index, query in enumerate((base.name, "2026-07-14T09-46", title, leaf.name)):
+        destination = tmp_path / f"output-{index}"
+        destination.mkdir()
+        result = CliRunner().invoke(
+            main, ["port", query, "--codex-home", str(codex_home.path),
+                   "--claude-home", str(destination)],
+        )
+        assert result.exit_code == 0, result.output
+        output, = destination.rglob("*.jsonl")
+        first = json.loads(output.read_text().splitlines()[0])
+        assert first["message"]["content"][0]["text"] == text
