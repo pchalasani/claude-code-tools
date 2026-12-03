@@ -532,6 +532,7 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
     # taken from it alone -- otherwise an interactive fork of a headless
     # ancestor inherits is_exec_run and vanishes from default search results.
     codex_meta_seen = False
+    codex_id_matched = False
     filename_id = rollout_filename_id(session_file) if agent == "codex" else None
 
     try:
@@ -638,11 +639,9 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
                     # Once the owning UUID is seen, a replayed parent cannot
                     # replace it. Nonstandard filenames retain their old fallback.
                     session_id = filename_checked_id(payload, filename_id)
-                    if session_id and (
-                        not filename_id
-                        or metadata["session_id"].casefold() != filename_id.casefold()
-                    ):
+                    if session_id and not codex_id_matched:
                         metadata["session_id"] = session_id
+                        codex_id_matched = session_id.casefold() == filename_id
                     if not codex_meta_seen:
                         codex_meta_seen = True
                         if _is_codex_subagent_payload(payload):

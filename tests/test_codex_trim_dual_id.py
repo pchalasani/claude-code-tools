@@ -74,7 +74,9 @@ def test_fork_copy_preserves_ancestor(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Keep replayed parent metadata intact in either native header order."""
-    from claude_code_tools.export_session import extract_session_metadata as export_meta
+    from claude_code_tools.export_session import (
+        extract_session_metadata as export_meta,
+    )
     from claude_code_tools.find_codex_session import (
         clone_session, extract_session_metadata,
     )
@@ -260,3 +262,23 @@ def test_resolve_fork_with_one_alternate_id(
         claude_home=str(tmp_path / "claude"),
     )
     assert resolved.session_file == path
+
+
+def test_renamed_rollout_retains_header_identity(tmp_path: Path) -> None:
+    """A backup prefix and an unmatched bare filename cannot supply an owner."""
+    from claude_code_tools.export_session import (
+        extract_session_metadata as export_meta,
+    )
+    from claude_code_tools.find_codex_session import extract_session_metadata
+
+    owner = "aaaa1111-1111-4111-8111-111111111111"
+    other = "bbbb2222-2222-4222-8222-222222222222"
+    header = json.dumps({"type": "session_meta", "payload": {"id": owner}}) + "\n"
+    backup = tmp_path / f"rollout-backup-{other}.jsonl"
+    bare = tmp_path / f"{other}.jsonl"
+    backup.write_text(header)
+    bare.write_text(header)
+    meta = extract_session_metadata(backup)
+    assert meta
+    ids = meta["id"], export_meta(bare, "codex")["session_id"]
+    assert ids == (owner, owner)

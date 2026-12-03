@@ -8,17 +8,20 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from .session_utils import get_session_uuid
+from .codex_history_chain import codex_thread_id_from_filename
 
 
 def rollout_filename_id(path: Path) -> str | None:
     """Read the UUID from a rollout or bare UUID filename, resolving aliases."""
     names = (path.resolve().name, path.name) if path.is_symlink() else (path.name,)
     for name in names:
+        candidate = codex_thread_id_from_filename(name) or Path(name).stem
         try:
-            return str(UUID(get_session_uuid(name)))
+            normalized = str(UUID(candidate))
         except ValueError:
             continue
+        if normalized == candidate.casefold():
+            return normalized
     return None
 
 
