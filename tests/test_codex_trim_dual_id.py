@@ -282,3 +282,27 @@ def test_renamed_rollout_retains_header_identity(tmp_path: Path) -> None:
     assert meta
     ids = meta["id"], export_meta(bare, "codex")["session_id"]
     assert ids == (owner, owner)
+
+
+def test_clone_legacy_rollout_with_optional_fields(tmp_path: Path) -> None:
+    """A copied legacy header retains its shape when optional metadata is null."""
+    from claude_code_tools.find_codex_session import clone_session
+    from claude_code_tools.session_utils import get_session_uuid
+
+    owner = "aaaa1111-1111-4111-8111-111111111111"
+    path = tmp_path / f"rollout-2025-08-27T19-44-13-{owner}.jsonl"
+    header = {
+        "id": owner, "timestamp": "2025-08-27T19:44:13Z",
+        "instructions": None, "git": None,
+    }
+    records = [
+        header, {"record_type": "state"},
+        {"type": "message", "role": "user", "content": [
+            {"type": "input_text", "text": "saved question"}
+        ]},
+    ]
+    path.write_text("".join(json.dumps(row) + "\n" for row in records))
+    clone_session(str(path), owner, str(tmp_path), shell_mode=True)
+    output, = set(tmp_path.glob("*.jsonl")) - {path}
+    actual = [json.loads(row) for row in output.read_text().splitlines()]
+    assert actual == [{**header, "id": get_session_uuid(output.name)}, *records[1:]]

@@ -35,10 +35,6 @@ def header_fields(record: dict[str, Any]) -> dict[str, Any] | None:
         and "record_type" not in record
         and isinstance(record.get("id"), str)
         and isinstance(record.get("timestamp"), str)
-        and (
-            isinstance(record.get("git"), dict)
-            or isinstance(record.get("instructions"), str)
-        )
     ):
         return record
     return None
