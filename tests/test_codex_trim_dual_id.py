@@ -66,7 +66,7 @@ def test_new_codex_copy_rebinds_present_identity_keys(
 
 
 @pytest.mark.parametrize("ancestor_first", [False, True])
-@pytest.mark.parametrize("operation", ["clone", "trim", "smart-trim"])
+@pytest.mark.parametrize("operation", ["clone", "trim", "trim-bare", "smart-trim"])
 def test_fork_copy_preserves_ancestor(
     tmp_path: Path, ancestor_first: bool, operation: str,
     monkeypatch: pytest.MonkeyPatch,
@@ -82,7 +82,8 @@ def test_fork_copy_preserves_ancestor(
     parent = "abcd2222-2222-4222-8222-222222222222"
     sessions = tmp_path / "sessions"
     sessions.mkdir()
-    source = sessions / f"rollout-2026-11-30T01-02-03-{child.upper()}.jsonl"
+    prefix = "" if operation == "trim-bare" else "rollout-2026-11-30T01-02-03-"
+    source = sessions / f"{prefix}{child.upper()}.jsonl"
     owners = [parent, child] if ancestor_first else [child, parent]
     headers = [
         {"type": "session_meta", "payload": {"id": sid.upper(), "session_id": sid}}

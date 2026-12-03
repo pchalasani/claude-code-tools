@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from .codex_history_chain import codex_thread_id_from_filename
+from .session_utils import get_session_uuid
 
 
 def header_fields(record: dict[str, Any]) -> dict[str, Any] | None:
@@ -53,8 +53,7 @@ def owning_header(
     lines: Iterable[str], source: Path | None
 ) -> tuple[int, dict[str, Any]] | None:
     """Find the source filename's header, falling back to the first header."""
-    source_id = codex_thread_id_from_filename(source.name) if source else None
-    source_id = source_id.casefold() if source_id else None
+    source_id = get_session_uuid(source.name).casefold() if source else None
     first = None
     first_with_id = None
     for number, line in enumerate(lines, start=1):
