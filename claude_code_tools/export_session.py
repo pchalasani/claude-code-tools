@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Iterator, Optional, Union
 
 from claude_code_tools.codex_rollout_header import (
-    filename_checked_id, rollout_filename_ids,
+    header_id, owning_header, rollout_filename_ids,
 )
 from claude_code_tools.codex_history_chain import (
     CodexHistory,
@@ -532,7 +532,6 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
     # taken from it alone -- otherwise an interactive fork of a headless
     # ancestor inherits is_exec_run and vanishes from default search results.
     codex_meta_seen = False
-    codex_id_matched = False
     filename_ids = rollout_filename_ids(session_file) if agent == "codex" else ()
 
     try:
@@ -636,12 +635,8 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
                         metadata["branch"] = git_info["branch"]
                     if _nonempty_str(payload.get("cwd")):
                         metadata["cwd"] = payload["cwd"]
-                    # Once the owning UUID is seen, a replayed parent cannot
-                    # replace it. Nonstandard filenames retain their old fallback.
-                    session_id = filename_checked_id(payload, filename_ids)
-                    if session_id and not codex_id_matched:
-                        metadata["session_id"] = session_id
-                        codex_id_matched = session_id.casefold() in filename_ids
+                    if _nonempty_str(payload.get("id")):
+                        metadata["session_id"] = payload["id"]
                     if not codex_meta_seen:
                         codex_meta_seen = True
                         if _is_codex_subagent_payload(payload):
@@ -662,6 +657,16 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
                 # Stop once we have the essential metadata (cwd and branch).
                 if metadata["cwd"] and metadata["branch"]:
                     break
+
+            # Forks can replay ancestor headers before or after their owner.
+            # A symlink target's corroborated UUID takes priority over the alias.
+            if filename_ids:
+                f.seek(0)
+                owner = owning_header(f, session_file)
+                if owner and owner[1].get("type") == "session_meta":
+                    session_id = header_id(owner[1]["payload"])
+                    if session_id.casefold() in filename_ids:
+                        metadata["session_id"] = session_id
 
     except (OSError, IOError, UnicodeError):
         pass

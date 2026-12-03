@@ -311,3 +311,23 @@ def test_clone_legacy_rollout_with_optional_fields(tmp_path: Path) -> None:
     output, = set(tmp_path.glob("*.jsonl")) - {path}
     actual = [json.loads(row) for row in output.read_text().splitlines()]
     assert actual == [{**header, "id": get_session_uuid(output.name)}, *records[1:]]
+
+
+@pytest.mark.parametrize("branch", ["", "main"])
+def test_export_alias_prioritizes_owning_target(tmp_path: Path, branch: str) -> None:
+    """A symlink named for a replayed parent still exports the target's UUID."""
+    from claude_code_tools.export_session import extract_session_metadata
+
+    ancestor = "aaaa1111-1111-4111-8111-111111111111"
+    owner = "bbbb2222-2222-4222-8222-222222222222"
+    target = tmp_path / f"rollout-2026-11-30T02-00-00-{owner}.jsonl"
+    alias = tmp_path / f"rollout-2026-11-30T01-00-00-{ancestor}.jsonl"
+    rows = [
+        {"type": "session_meta", "payload": {
+            "id": sid, "cwd": str(tmp_path), "git": {"branch": branch},
+        }}
+        for sid in (ancestor, owner)
+    ]
+    target.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    alias.symlink_to(target)
+    assert extract_session_metadata(alias, "codex")["session_id"] == owner
