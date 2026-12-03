@@ -79,7 +79,9 @@ def test_fork_copy_preserves_ancestor(
 
     child = "abcd1111-1111-4111-8111-111111111111"
     parent = "abcd2222-2222-4222-8222-222222222222"
-    source = tmp_path / f"rollout-2026-11-30T01-02-03-{child.upper()}.jsonl"
+    sessions = tmp_path / "sessions"
+    sessions.mkdir()
+    source = sessions / f"rollout-2026-11-30T01-02-03-{child.upper()}.jsonl"
     owners = [parent, child] if ancestor_first else [child, parent]
     headers = [
         {"type": "session_meta", "payload": {"id": sid.upper(), "session_id": sid}}
@@ -95,10 +97,10 @@ def test_fork_copy_preserves_ancestor(
     original = source.read_bytes()
     if operation == "clone":
         clone_session(str(source), child, str(tmp_path), shell_mode=True)
-        output, = set(tmp_path.glob("*.jsonl")) - {source}
+        output, = set(sessions.glob("*.jsonl")) - {source}
     else:
         result = trim_and_create_session(
-            "codex", source, None, 1000, output_dir=tmp_path,
+            "codex", source, None, 1000, output_dir=sessions,
             trim_assistant_messages=1,
         )
         output = Path(result["output_file"])
@@ -108,6 +110,13 @@ def test_fork_copy_preserves_ancestor(
     meta = extract_session_metadata(output)
     assert meta and meta["id"] == new_id
     assert export_meta(output, "codex")["session_id"] == new_id
+    from claude_code_tools.session_resolution import resolve_session_query
+
+    resolved = resolve_session_query(
+        new_id, agent="codex", codex_home=str(tmp_path),
+        claude_home=str(tmp_path / "claude"),
+    )
+    assert resolved.session_file == output
     assert copied[owners.index(child)] == {"id": new_id, "session_id": new_id}
     assert copied[owners.index(parent)] == headers[owners.index(parent)]["payload"]
     assert source.read_bytes() == original

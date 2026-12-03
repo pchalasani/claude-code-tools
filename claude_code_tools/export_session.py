@@ -9,7 +9,7 @@ from io import StringIO
 from pathlib import Path
 from typing import Any, Iterator, Optional, Union
 
-from claude_code_tools.codex_rollout_header import header_id, owning_header
+from claude_code_tools.codex_rollout_header import owning_session_id
 from claude_code_tools.codex_history_chain import (
     CodexHistory,
     iter_codex_history_lines,
@@ -524,15 +524,18 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
     # Track session start timestamp from JSON metadata
     session_start_timestamp: str | None = None
 
+    # A forked Codex rollout replays its ancestors' session_meta records into
+    # the same file (1951 of 6880 real rollouts carry more than one, up to 29).
+    # Only the first one describes THIS session, so the launch-kind flags are
+    # taken from it alone -- otherwise an interactive fork of a headless
+    # ancestor inherits is_exec_run and vanishes from default search results.
+    codex_meta_seen = False
+
     try:
         with open(
             session_file, "r", encoding="utf-8", errors="replace"
         ) as f:
-            owner = None
-            if agent == "codex":
-                owner = owning_header(f, session_file)
-                f.seek(0)
-            for number, line in enumerate(f, start=1):
+            for line in f:
                 line = line.strip()
                 if not line:
                     continue
@@ -618,7 +621,7 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
                 # Tolerate malformed shapes (null payload, null/non-dict
                 # git) so session finders never misreport such rollouts
                 # as missing.
-                if owner and number == owner[0] and data.get("type") == "session_meta":
+                if agent == "codex" and data.get("type") == "session_meta":
                     payload = data.get("payload")
                     if not isinstance(payload, dict):
                         payload = {}
@@ -629,12 +632,12 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
                         metadata["branch"] = git_info["branch"]
                     if _nonempty_str(payload.get("cwd")):
                         metadata["cwd"] = payload["cwd"]
-                    if session_id := header_id(payload):
-                        metadata["session_id"] = session_id
-                    if _is_codex_subagent_payload(payload):
-                        metadata["is_sidechain"] = True
-                    if _is_codex_exec_payload(payload):
-                        metadata["is_exec_run"] = True
+                    if not codex_meta_seen:
+                        codex_meta_seen = True
+                        if _is_codex_subagent_payload(payload):
+                            metadata["is_sidechain"] = True
+                        if _is_codex_exec_payload(payload):
+                            metadata["is_exec_run"] = True
                     if session_start_timestamp is None and _nonempty_str(
                         data.get("timestamp")
                     ):
@@ -647,10 +650,13 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
                     session_start_timestamp = data["timestamp"]
 
                 # Stop once we have the essential metadata (cwd and branch).
-                if metadata["cwd"] and metadata["branch"] and (
-                    owner is None or number >= owner[0]
-                ):
+                if metadata["cwd"] and metadata["branch"]:
                     break
+
+            if agent == "codex":
+                f.seek(0)
+                if session_id := owning_session_id(f, session_file):
+                    metadata["session_id"] = session_id
 
     except (OSError, IOError, UnicodeError):
         pass
