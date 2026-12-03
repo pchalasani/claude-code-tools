@@ -408,3 +408,33 @@ def test_copy_prioritizes_valid_uuid_over_malformed_header(tmp_path: Path) -> No
     records = [json.loads(line) for line in copy.read_text().splitlines()]
     assert records[0]["payload"] == {"id": clone, "cwd": "/child"}
     assert records[1] == rows[0]
+
+
+@pytest.mark.parametrize("descriptive", [False, True])
+def test_valid_alias_recovers_malformed_primary_id(
+    tmp_path: Path, descriptive: bool
+) -> None:
+    """Retain the real owner if only the primary spelling of its UUID is bad."""
+    from claude_code_tools.export_session import extract_session_metadata as export
+    from claude_code_tools.find_codex_session import extract_session_metadata as find
+
+    owner = "aaaa1111-1111-4111-8111-111111111111"
+    parent = "bbbb2222-2222-4222-8222-222222222222"
+    clone = "cccc3333-3333-4333-8333-333333333333"
+    name = "review" if descriptive else f"rollout-2026-11-30T01-00-00-{owner}"
+    source = tmp_path / f"{name}.jsonl"
+    rows = [
+        {"type": "session_meta", "payload": {
+            "id": "invalid", "session_id": owner, "cwd": "/child",
+        }},
+        {"type": "session_meta", "payload": {"id": parent, "cwd": "/parent"}},
+    ]
+    source.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    copy = tmp_path / f"{clone}.jsonl"
+    shutil.copyfile(source, copy)
+    update_session_id_in_file(copy, clone, "codex", source)
+    records = [json.loads(line) for line in copy.read_text().splitlines()]
+    assert records[0]["payload"] == {"id": clone, "session_id": clone, "cwd": "/child"}
+    assert records[1] == rows[1]
+    found = find(source)
+    assert found and found["id"] == export(source, "codex")["session_id"] == owner

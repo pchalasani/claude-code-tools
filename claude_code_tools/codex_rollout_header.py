@@ -48,11 +48,15 @@ def header_fields(record: dict[str, Any]) -> dict[str, Any] | None:
 
 def header_id(fields: dict[str, Any]) -> str:
     """Read the owning UUID with the older session_id spelling as fallback."""
+    fallback = ""
     for key in ("id", "session_id"):
         value = fields.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return ""
+        if isinstance(value, str):
+            value = value.strip()
+            if _is_uuid(value):
+                return value
+            fallback = fallback or value
+    return fallback
 
 
 def filename_checked_id(
@@ -60,9 +64,9 @@ def filename_checked_id(
 ) -> str | None:
     """Use a legacy session_id alias only when the filename corroborates it."""
     value = fields.get("id")
-    if isinstance(value, str) and value.strip():
-        return value.strip()
     candidate = header_id(fields)
+    if isinstance(value, str) and value.strip():
+        return candidate
     if candidate.casefold() in filename_ids:
         return candidate
     return None
