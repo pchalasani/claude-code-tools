@@ -377,3 +377,17 @@ def test_speech_after_a_pause_is_not_clipped() -> None:
     for _ in range(10):
         out = agc.process(speech)
         assert np.abs(out).max() < 0.999
+
+
+def test_mm_hmm_is_a_filler() -> None:
+    from voxtype.logic import strip_fillers
+
+    said = "Mm-hmm. Yes, update the notes. Mm, mhm. Hmm."
+    assert strip_fillers(said) == "Yes, update the notes."
+    assert strip_fillers("A hmmm and a summit.") == "A hmmm and a summit."
+
+
+def test_cleanup_has_room_to_reason() -> None:
+    from voxtype.postprocess_cerebras import completion_budget
+
+    assert completion_budget("Yes, update the notes.") > 2000

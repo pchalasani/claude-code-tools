@@ -43,7 +43,10 @@ def contains_phrase(text: str, phrase: str) -> bool:
     return _find_subsequence(normalize_words(text), normalize_words(phrase)) >= 0
 
 
-FILLER_WORDS = ("uh", "um", "uhm", "umm", "erm", "mmm", "hmm")
+FILLER_WORDS = (
+    "uh", "um", "uhm", "umm", "erm", "mmm", "hmm", "mm", "mm-hmm", "mhm",
+    "hm",
+)
 
 # Leading/trailing punctuation runs around a whitespace-delimited token
 # (underscore is a word char in \w, so it is listed explicitly).
