@@ -68,15 +68,6 @@ def owning_header(
     return first_with_id or first
 
 
-def owning_session_id(lines: Iterable[str], source: Path) -> str | None:
-    """Read the owning Codex header's identity from transcript lines."""
-    header = owning_header(lines, source)
-    fields = header_fields(header[1]) if header is not None else None
-    if fields is None:
-        return None
-    return header_id(fields) or None
-
-
 def rebind_header(record: dict[str, Any], new_id: str) -> None:
     """Replace the identity keys present on a single owning header."""
     fields = header_fields(record)

@@ -149,7 +149,9 @@ def test_clone_preserves_utf8_search_and_single_key_identity(tmp_path: Path) -> 
 
     sid = "11111111-1111-4111-8111-111111111111"
     source = tmp_path / f"rollout-2026-11-30T01-02-03-{sid}.jsonl"
-    header = {"type": "session_meta", "payload": {"session_id": sid}}
+    header = {"type": "session_meta", "payload": {
+        "session_id": sid, "git": {"branch": "série"},
+    }}
     message = {
         "type": "response_item", "payload": {
             "type": "message", "role": "user",
@@ -157,11 +159,12 @@ def test_clone_preserves_utf8_search_and_single_key_identity(tmp_path: Path) -> 
         },
     }
     text = json.dumps(message, ensure_ascii=False)
-    source.write_text(json.dumps(header) + "\n" + text)
+    source.write_text(json.dumps(header, ensure_ascii=False) + "\n" + text)
     clone_session(str(source), sid, str(tmp_path), shell_mode=True)
     output, = set(tmp_path.glob("*.jsonl")) - {source}
     assert output.read_bytes().endswith(b"\n")
     assert search_keywords_in_file(output, ["café"])[0]
+    assert search_keywords_in_file(output, ["série"])[0]
     meta = extract_session_metadata(output)
     assert meta and meta["id"] == get_session_uuid(output.name)
 
@@ -191,19 +194,33 @@ def test_finder_uses_old_clone_filename(tmp_path: Path, shape: str) -> None:
 
     child = "11111111-1111-4111-8111-111111111111"
     old_id = "22222222-2222-4222-8222-222222222222"
-    path = tmp_path / f"rollout-2026-11-30T01-02-03-{child}.jsonl"
+    sessions = tmp_path / "sessions"
+    sessions.mkdir()
+    path = sessions / f"rollout-2026-11-30T01-02-03-{child}.jsonl"
     header = (
         {"id": old_id, "timestamp": "2026-11-30T01:02:03Z", "git": {}}
-        if shape == "legacy" else {"type": "session_meta", "payload": {shape: old_id}}
+        if shape == "legacy"
+        else {"type": "session_meta", "payload": {shape: old_id, "cwd": str(tmp_path)}}
     )
     path.write_text(json.dumps(header) + "\n")
     meta = extract_session_metadata(path)
     selected = meta["id"] if meta else extract_session_id_from_filename(path.name)
     assert selected == child
+    if shape == "session_id":
+        from claude_code_tools.session_resolution import resolve_session_query
+
+        resolved = resolve_session_query(
+            child, agent="codex", codex_home=str(tmp_path),
+            claude_home=str(tmp_path / "claude"),
+        )
+        assert resolved.session_file == path
 
 
-def test_resolve_fork_with_session_id_only_parent(tmp_path: Path) -> None:
-    """An ancestor's alternate ID spelling cannot hide the requested thread."""
+@pytest.mark.parametrize("owner_first", [False, True])
+def test_resolve_fork_with_one_alternate_id(
+    tmp_path: Path, owner_first: bool
+) -> None:
+    """Accept the alternate ID only when it names the requested file."""
     from claude_code_tools.session_resolution import resolve_session_query
 
     parent = "aaaa1111-1111-4111-8111-111111111111"
@@ -211,9 +228,10 @@ def test_resolve_fork_with_session_id_only_parent(tmp_path: Path) -> None:
     sessions = tmp_path / "sessions"
     sessions.mkdir()
     path = sessions / f"rollout-2026-11-30T01-02-03-{child}.jsonl"
+    first, second = (child, parent) if owner_first else (parent, child)
     records = [
-        {"type": "session_meta", "payload": {"session_id": parent}},
-        {"type": "session_meta", "payload": {"id": child, "cwd": str(tmp_path)}},
+        {"type": "session_meta", "payload": {"session_id": first}},
+        {"type": "session_meta", "payload": {"id": second, "cwd": str(tmp_path)}},
     ]
     path.write_text("".join(json.dumps(row) + "\n" for row in records))
     resolved = resolve_session_query(

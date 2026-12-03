@@ -197,10 +197,12 @@ def update_session_id_in_file(
             number, record = header
             rebind_header(record, new_session_id)
             del lines[number - 1]
-            lines.insert(0, json.dumps(record) + "\n")
+            lines.insert(0, json.dumps(record, ensure_ascii=False) + "\n")
             if not lines[-1].endswith("\n"):
                 lines[-1] += "\n"
-            with file_path.open("w") as output:
+            with file_path.open(
+                "w", encoding="utf-8", errors="backslashreplace"
+            ) as output:
                 output.writelines(lines)
         return
     modified_lines = []
