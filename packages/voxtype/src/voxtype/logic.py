@@ -62,12 +62,13 @@ def strip_fillers(text: str) -> str:
     fillers embedded in real words ("umbrella", "gum") are untouched.
     Returns "" if the utterance was nothing but fillers.
     """
-    kept = [
-        token
-        for token in text.split()
-        if _TOKEN_EDGE_PUNCT_RE.sub("", token).lower()
-        not in FILLER_WORDS
-    ]
+    kept: list[str] = []
+    for token in text.split():
+        word = _TOKEN_EDGE_PUNCT_RE.sub("", token).lower()
+        # "mm" after a number is millimeters ("a 10 mm bit").
+        unit = word == "mm" and kept and kept[-1][-1:].isdigit()
+        if word not in FILLER_WORDS or unit:
+            kept.append(token)
     return " ".join(kept)
 
 
