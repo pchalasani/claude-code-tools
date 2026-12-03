@@ -333,7 +333,7 @@ def test_export_alias_prioritizes_owning_target(tmp_path: Path, branch: str) -> 
     assert extract_session_metadata(alias, "codex")["session_id"] == owner
 
 
-@pytest.mark.parametrize("field", ["cwd", "renamed_id"])
+@pytest.mark.parametrize("field", ["cwd", "renamed_id", "bare_id"])
 def test_branchless_fork_clone_exports_owner(tmp_path: Path, field: str) -> None:
     """A fork clone retains its own project and identity after a rename."""
     from claude_code_tools.export_session import extract_session_metadata
@@ -354,5 +354,31 @@ def test_branchless_fork_clone_exports_owner(tmp_path: Path, field: str) -> None
     if field == "cwd":
         assert extract_session_metadata(output, "codex")["cwd"] == "/child"
     else:
-        output = output.rename(tmp_path / "review.jsonl")
+        name = "review" if field == "renamed_id" else owner
+        output = output.rename(tmp_path / f"{name}.jsonl")
         assert extract_session_metadata(output, "codex")["session_id"] == clone_id
+
+
+def test_export_trimmed_fork_retains_immediate_lineage(tmp_path: Path) -> None:
+    """Replayed ancestor lineage must stay on the ancestor header."""
+    from claude_code_tools.export_session import extract_session_metadata
+
+    owner = "aaaa1111-1111-4111-8111-111111111111"
+    ancestor = "bbbb2222-2222-4222-8222-222222222222"
+    source = tmp_path / f"rollout-2026-11-30T01-00-00-{owner}.jsonl"
+    rows = [
+        {"type": "session_meta", "payload": {"id": ancestor},
+         "trim_metadata": {"parent_file": "/synthetic/grandparent.jsonl"}},
+        {"type": "session_meta", "payload": {"id": owner}},
+        {"type": "response_item", "payload": {
+            "type": "message", "role": "assistant",
+            "content": [{"type": "output_text", "text": "x" * 8000}],
+        }},
+    ]
+    source.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    result = trim_and_create_session(
+        "codex", source, None, 1000, output_dir=tmp_path / "copies",
+        trim_assistant_messages=1,
+    )
+    meta = extract_session_metadata(Path(result["output_file"]), "codex")
+    assert Path(meta["parent_session_file"]).resolve() == source.resolve()

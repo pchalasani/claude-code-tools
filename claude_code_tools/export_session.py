@@ -526,19 +526,20 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
     # Track session start timestamp from JSON metadata
     session_start_timestamp: str | None = None
 
-    # A forked Codex rollout replays its ancestors' session_meta records into
-    # the same file (1951 of 6880 real rollouts carry more than one, up to 29).
-    # Only the first one describes THIS session, so the launch-kind flags are
-    # taken from it alone -- otherwise an interactive fork of a headless
-    # ancestor inherits is_exec_run and vanishes from default search results.
-    codex_meta_seen = False
     filename_ids = rollout_filename_ids(session_file) if agent == "codex" else ()
 
     try:
         with open(
             session_file, "r", encoding="utf-8", errors="replace"
         ) as f:
-            for line in f:
+            owner_line = None
+            if agent == "codex":
+                owner = owning_header(f, session_file)
+                if owner and owner[1].get("type") == "session_meta":
+                    owner_line = owner[0]
+                f.seek(0)
+
+            for number, line in enumerate(f, start=1):
                 line = line.strip()
                 if not line:
                     continue
@@ -552,6 +553,14 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
                 # Valid JSONL records like null / [] / 1 are not
                 # session lines: skip them instead of crashing.
                 if not isinstance(data, dict):
+                    continue
+
+                # A fork replays ancestor headers. Their working directory,
+                # identity and lineage describe a different session.
+                if (
+                    owner_line is not None and number != owner_line
+                    and data.get("type") == "session_meta"
+                ):
                     continue
 
                 # Extract cwd (first line with a usable string value)
@@ -635,14 +644,13 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
                         metadata["branch"] = git_info["branch"]
                     if _nonempty_str(payload.get("cwd")):
                         metadata["cwd"] = payload["cwd"]
-                    if _nonempty_str(payload.get("id")):
-                        metadata["session_id"] = payload["id"]
-                    if not codex_meta_seen:
-                        codex_meta_seen = True
-                        if _is_codex_subagent_payload(payload):
-                            metadata["is_sidechain"] = True
-                        if _is_codex_exec_payload(payload):
-                            metadata["is_exec_run"] = True
+                    session_id = filename_checked_id(payload, filename_ids)
+                    if session_id:
+                        metadata["session_id"] = session_id
+                    if _is_codex_subagent_payload(payload):
+                        metadata["is_sidechain"] = True
+                    if _is_codex_exec_payload(payload):
+                        metadata["is_exec_run"] = True
                     if session_start_timestamp is None and _nonempty_str(
                         data.get("timestamp")
                     ):
@@ -655,28 +663,11 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
                     session_start_timestamp = data["timestamp"]
 
                 # Stop once we have the essential metadata (cwd and branch).
-                if metadata["cwd"] and metadata["branch"]:
+                if (
+                    metadata["cwd"] and metadata["branch"]
+                    and (owner_line is None or number >= owner_line)
+                ):
                     break
-
-            # Forks can replay ancestor headers before or after their owner.
-            # A symlink target's corroborated UUID takes priority over the alias.
-            if agent == "codex":
-                f.seek(0)
-                owner = owning_header(f, session_file)
-                if owner and owner[1].get("type") == "session_meta":
-                    payload = owner[1]["payload"]
-                    session_id = filename_checked_id(payload, filename_ids)
-                    if session_id and (
-                        not filename_ids or session_id.casefold() in filename_ids
-                    ):
-                        metadata["session_id"] = session_id
-                        if _nonempty_str(payload.get("cwd")):
-                            metadata["cwd"] = payload["cwd"]
-                        git_info = payload.get("git")
-                        if isinstance(git_info, dict) and _nonempty_str(
-                            git_info.get("branch")
-                        ):
-                            metadata["branch"] = git_info["branch"]
 
     except (OSError, IOError, UnicodeError):
         pass
