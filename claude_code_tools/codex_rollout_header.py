@@ -11,17 +11,22 @@ from uuid import UUID
 from .codex_history_chain import codex_thread_id_from_filename
 
 
+def _is_uuid(value: str) -> bool:
+    """Whether the value spells a canonical Codex UUID, ignoring case."""
+    try:
+        return str(UUID(value)) == value.casefold()
+    except ValueError:
+        return False
+
+
 def rollout_filename_ids(path: Path) -> tuple[str, ...]:
     """Return recognized UUIDs in target-first order for a symlink or file."""
     names = (path.resolve().name, path.name) if path.is_symlink() else (path.name,)
     ids = []
     for name in names:
         candidate = codex_thread_id_from_filename(name) or Path(name).stem
-        try:
-            normalized = str(UUID(candidate))
-        except ValueError:
-            continue
-        if normalized == candidate.casefold() and normalized not in ids:
+        normalized = candidate.casefold()
+        if _is_uuid(candidate) and normalized not in ids:
             ids.append(normalized)
     return tuple(ids)
 
@@ -71,6 +76,7 @@ def owning_header(
     alias_match = None
     first = None
     first_with_id = None
+    first_with_uuid = None
     for number, line in enumerate(lines, start=1):
         try:
             record = json.loads(line)
@@ -88,11 +94,15 @@ def owning_header(
             continue
         if first_with_id is None:
             first_with_id = number, record
-        if not source_ids or session_id.casefold() == source_ids[0]:
+        if _is_uuid(session_id) and first_with_uuid is None:
+            first_with_uuid = number, record
+            if not source_ids:
+                return first_with_uuid
+        if source_ids and session_id.casefold() == source_ids[0]:
             return number, record
         if alias_match is None and session_id.casefold() in source_ids:
             alias_match = number, record
-    return alias_match or first_with_id or first
+    return alias_match or first_with_uuid or first_with_id or first
 
 
 def rebind_header(record: dict[str, Any], new_id: str) -> None:

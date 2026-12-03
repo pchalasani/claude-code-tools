@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Iterator, Optional, Union
 
 from claude_code_tools.codex_rollout_header import (
-    filename_checked_id, owning_header, rollout_filename_ids,
+    filename_checked_id, header_fields, owning_header, rollout_filename_ids,
 )
 from claude_code_tools.codex_history_chain import (
     CodexHistory,
@@ -535,7 +535,7 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
             owner_line = None
             if agent == "codex":
                 owner = owning_header(f, session_file)
-                if owner and owner[1].get("type") == "session_meta":
+                if owner:
                     owner_line = owner[0]
                 f.seek(0)
 
@@ -559,7 +559,7 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
                 # identity and lineage describe a different session.
                 if (
                     owner_line is not None and number != owner_line
-                    and data.get("type") == "session_meta"
+                    and header_fields(data) is not None
                 ):
                     continue
 

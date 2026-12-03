@@ -359,7 +359,10 @@ def test_branchless_fork_clone_exports_owner(tmp_path: Path, field: str) -> None
         assert extract_session_metadata(output, "codex")["session_id"] == clone_id
 
 
-def test_export_trimmed_fork_retains_immediate_lineage(tmp_path: Path) -> None:
+@pytest.mark.parametrize("legacy_parent", [False, True])
+def test_export_trimmed_fork_retains_immediate_lineage(
+    tmp_path: Path, legacy_parent: bool
+) -> None:
     """Replayed ancestor lineage must stay on the ancestor header."""
     from claude_code_tools.export_session import extract_session_metadata
 
@@ -375,6 +378,11 @@ def test_export_trimmed_fork_retains_immediate_lineage(tmp_path: Path) -> None:
             "content": [{"type": "output_text", "text": "x" * 8000}],
         }},
     ]
+    if legacy_parent:
+        rows[0] = {
+            "id": ancestor, "timestamp": "2025-08-27T19:44:13Z",
+            "trim_metadata": {"parent_file": "/synthetic/grandparent.jsonl"},
+        }
     source.write_text("".join(json.dumps(row) + "\n" for row in rows))
     result = trim_and_create_session(
         "codex", source, None, 1000, output_dir=tmp_path / "copies",
@@ -382,3 +390,21 @@ def test_export_trimmed_fork_retains_immediate_lineage(tmp_path: Path) -> None:
     )
     meta = extract_session_metadata(Path(result["output_file"]), "codex")
     assert Path(meta["parent_session_file"]).resolve() == source.resolve()
+
+
+def test_copy_prioritizes_valid_uuid_over_malformed_header(tmp_path: Path) -> None:
+    """Use the first native UUID if a renamed file starts with a malformed ID."""
+    source = tmp_path / "review.jsonl"
+    owner = "aaaa1111-1111-4111-8111-111111111111"
+    clone = "bbbb2222-2222-4222-8222-222222222222"
+    rows = [
+        {"type": "session_meta", "payload": {"id": sid, "cwd": cwd}}
+        for sid, cwd in (("invalid", "/broken"), (owner, "/child"))
+    ]
+    source.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    copy = tmp_path / f"{clone}.jsonl"
+    shutil.copyfile(source, copy)
+    update_session_id_in_file(copy, clone, "codex", source)
+    records = [json.loads(line) for line in copy.read_text().splitlines()]
+    assert records[0]["payload"] == {"id": clone, "cwd": "/child"}
+    assert records[1] == rows[0]
