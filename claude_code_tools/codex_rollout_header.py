@@ -43,6 +43,7 @@ def owning_header(
 ) -> tuple[int, dict[str, Any]] | None:
     """Find the source filename's header, falling back to the first header."""
     source_id = codex_thread_id_from_filename(source.name) if source else None
+    source_id = source_id.casefold() if source_id else None
     first = None
     for number, line in enumerate(lines, start=1):
         try:

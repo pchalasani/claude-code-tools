@@ -129,7 +129,9 @@ def extract_session_metadata(session_file: Path) -> Optional[dict]:
             header = owning_header(transcript, session_file)
     except OSError:
         return None
-    if header is None:
+    if header is None or header[1].get("type") != "session_meta":
+        # Legacy copies can still carry the original's ID. Their filename
+        # identifies them in the finder.
         return None
     payload = header_fields(header[1])
     if payload is None:

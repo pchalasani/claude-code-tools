@@ -71,6 +71,7 @@ def test_fork_copy_preserves_ancestor(
     tmp_path: Path, ancestor_first: bool, operation: str
 ) -> None:
     """Keep replayed parent metadata intact in either native header order."""
+    from claude_code_tools.export_session import extract_session_metadata as export_meta
     from claude_code_tools.find_codex_session import (
         clone_session, extract_session_metadata,
     )
@@ -78,7 +79,7 @@ def test_fork_copy_preserves_ancestor(
 
     child = "abcd1111-1111-4111-8111-111111111111"
     parent = "abcd2222-2222-4222-8222-222222222222"
-    source = tmp_path / f"rollout-2026-11-30T01-02-03-{child}.jsonl"
+    source = tmp_path / f"rollout-2026-11-30T01-02-03-{child.upper()}.jsonl"
     owners = [parent, child] if ancestor_first else [child, parent]
     headers = [
         {"type": "session_meta", "payload": {"id": sid.upper(), "session_id": sid}}
@@ -106,6 +107,7 @@ def test_fork_copy_preserves_ancestor(
     assert new_id != child
     meta = extract_session_metadata(output)
     assert meta and meta["id"] == new_id
+    assert export_meta(output, "codex")["session_id"] == new_id
     assert copied[owners.index(child)] == {"id": new_id, "session_id": new_id}
     assert copied[owners.index(parent)] == headers[owners.index(parent)]["payload"]
     assert source.read_bytes() == original
@@ -151,3 +153,20 @@ def test_clone_legacy_rollout_reopens(tmp_path: Path) -> None:
     clone_session(str(source), sid, str(tmp_path), shell_mode=True)
     output, = set(tmp_path.glob("*.jsonl")) - {source}
     assert _is_legacy_codex_rollout(output)
+
+
+def test_finder_uses_legacy_clone_filename(tmp_path: Path) -> None:
+    """An old clone with its parent's legacy header still resumes its own UUID."""
+    from claude_code_tools.find_codex_session import (
+        extract_session_id_from_filename,
+        extract_session_metadata,
+    )
+
+    child = "11111111-1111-4111-8111-111111111111"
+    old_id = "22222222-2222-4222-8222-222222222222"
+    path = tmp_path / f"rollout-2026-11-30T01-02-03-{child}.jsonl"
+    header = {"id": old_id, "timestamp": "2026-11-30T01:02:03Z", "git": {}}
+    path.write_text(json.dumps(header) + "\n")
+    meta = extract_session_metadata(path)
+    selected = meta["id"] if meta else extract_session_id_from_filename(path.name)
+    assert selected == child
