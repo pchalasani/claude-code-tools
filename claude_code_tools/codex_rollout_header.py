@@ -33,8 +33,8 @@ def header_id(fields: dict[str, Any]) -> str:
     """Read the owning UUID with the older session_id spelling as fallback."""
     for key in ("id", "session_id"):
         value = fields.get(key)
-        if isinstance(value, str) and value:
-            return value
+        if isinstance(value, str) and value.strip():
+            return value.strip()
     return ""
 
 
@@ -45,6 +45,7 @@ def owning_header(
     source_id = codex_thread_id_from_filename(source.name) if source else None
     source_id = source_id.casefold() if source_id else None
     first = None
+    first_with_id = None
     for number, line in enumerate(lines, start=1):
         try:
             record = json.loads(line)
@@ -57,9 +58,23 @@ def owning_header(
             continue
         if first is None:
             first = number, record
-        if source_id is None or header_id(fields).casefold() == source_id:
+        session_id = header_id(fields)
+        if not session_id:
+            continue
+        if first_with_id is None:
+            first_with_id = number, record
+        if source_id is None or session_id.casefold() == source_id:
             return number, record
-    return first
+    return first_with_id or first
+
+
+def owning_session_id(lines: Iterable[str], source: Path) -> str | None:
+    """Read the owning Codex header's identity from transcript lines."""
+    header = owning_header(lines, source)
+    fields = header_fields(header[1]) if header is not None else None
+    if fields is None:
+        return None
+    return header_id(fields) or None
 
 
 def rebind_header(record: dict[str, Any], new_id: str) -> None:

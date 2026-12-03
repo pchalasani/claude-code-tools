@@ -160,6 +160,7 @@ def test_clone_preserves_utf8_search_and_single_key_identity(tmp_path: Path) -> 
     source.write_text(json.dumps(header) + "\n" + text)
     clone_session(str(source), sid, str(tmp_path), shell_mode=True)
     output, = set(tmp_path.glob("*.jsonl")) - {source}
+    assert output.read_bytes().endswith(b"\n")
     assert search_keywords_in_file(output, ["café"])[0]
     meta = extract_session_metadata(output)
     assert meta and meta["id"] == get_session_uuid(output.name)
@@ -199,3 +200,24 @@ def test_finder_uses_old_clone_filename(tmp_path: Path, shape: str) -> None:
     meta = extract_session_metadata(path)
     selected = meta["id"] if meta else extract_session_id_from_filename(path.name)
     assert selected == child
+
+
+def test_resolve_fork_with_session_id_only_parent(tmp_path: Path) -> None:
+    """An ancestor's alternate ID spelling cannot hide the requested thread."""
+    from claude_code_tools.session_resolution import resolve_session_query
+
+    parent = "aaaa1111-1111-4111-8111-111111111111"
+    child = "bbbb2222-2222-4222-8222-222222222222"
+    sessions = tmp_path / "sessions"
+    sessions.mkdir()
+    path = sessions / f"rollout-2026-11-30T01-02-03-{child}.jsonl"
+    records = [
+        {"type": "session_meta", "payload": {"session_id": parent}},
+        {"type": "session_meta", "payload": {"id": child, "cwd": str(tmp_path)}},
+    ]
+    path.write_text("".join(json.dumps(row) + "\n" for row in records))
+    resolved = resolve_session_query(
+        child, agent="codex", codex_home=str(tmp_path),
+        claude_home=str(tmp_path / "claude"),
+    )
+    assert resolved.session_file == path
