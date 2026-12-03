@@ -6,8 +6,20 @@ import json
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 from .session_utils import get_session_uuid
+
+
+def rollout_filename_id(path: Path) -> str | None:
+    """Read the UUID from a rollout or bare UUID filename, resolving aliases."""
+    names = (path.resolve().name, path.name) if path.is_symlink() else (path.name,)
+    for name in names:
+        try:
+            return str(UUID(get_session_uuid(name)))
+        except ValueError:
+            continue
+    return None
 
 
 def header_fields(record: dict[str, Any]) -> dict[str, Any] | None:
@@ -53,11 +65,7 @@ def owning_header(
     lines: Iterable[str], source: Path | None
 ) -> tuple[int, dict[str, Any]] | None:
     """Find the source filename's header, falling back to the first header."""
-    source_id = get_session_uuid(source.name).casefold() if source else None
-    target_id = source_id
-    if source and source.is_symlink():
-        target_id = get_session_uuid(source.resolve().name).casefold()
-    alias_match = None
+    source_id = rollout_filename_id(source) if source is not None else None
     first = None
     first_with_id = None
     for number, line in enumerate(lines, start=1):
@@ -77,11 +85,9 @@ def owning_header(
             continue
         if first_with_id is None:
             first_with_id = number, record
-        if target_id is None or session_id.casefold() == target_id:
+        if source_id is None or session_id.casefold() == source_id:
             return number, record
-        if alias_match is None and session_id.casefold() == source_id:
-            alias_match = number, record
-    return alias_match or first_with_id or first
+    return first_with_id or first
 
 
 def rebind_header(record: dict[str, Any], new_id: str) -> None:

@@ -9,10 +9,11 @@ from io import StringIO
 from pathlib import Path
 from typing import Any, Iterator, Optional, Union
 
-from claude_code_tools.codex_rollout_header import filename_checked_id
+from claude_code_tools.codex_rollout_header import (
+    filename_checked_id, rollout_filename_id,
+)
 from claude_code_tools.codex_history_chain import (
     CodexHistory,
-    codex_thread_id_from_filename,
     iter_codex_history_lines,
     resolve_codex_history,
 )
@@ -531,7 +532,7 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
     # taken from it alone -- otherwise an interactive fork of a headless
     # ancestor inherits is_exec_run and vanishes from default search results.
     codex_meta_seen = False
-    filename_id = codex_thread_id_from_filename(session_file.name)
+    filename_id = rollout_filename_id(session_file) if agent == "codex" else None
 
     try:
         with open(

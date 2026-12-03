@@ -133,6 +133,15 @@ def test_fork_copy_preserves_ancestor(
     meta = extract_session_metadata(output)
     assert meta and meta["id"] == new_id
     assert export_meta(output, "codex")["session_id"] == new_id
+    bare_alias = tmp_path / f"{new_id}.jsonl"
+    shutil.copyfile(output, bare_alias)
+    bare_export_id = export_meta(bare_alias, "codex")["session_id"]
+    misleading_name = f"rollout-2026-11-30T02-00-00-{parent}.jsonl"
+    misleading_alias = tmp_path / misleading_name
+    misleading_alias.symlink_to(output)
+    alias_meta = extract_session_metadata(misleading_alias)
+    assert alias_meta
+    assert (alias_meta["id"], bare_export_id) == (new_id, new_id)
     from claude_code_tools.session_resolution import resolve_session_query
 
     resolved = resolve_session_query(

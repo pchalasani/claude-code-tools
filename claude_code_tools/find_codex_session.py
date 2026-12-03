@@ -34,7 +34,7 @@ from claude_code_tools.session_menu import (
 )
 from claude_code_tools.node_menu_ui import run_node_menu_ui
 from claude_code_tools.codex_rollout_header import (
-    header_fields, header_id, owning_header,
+    header_fields, header_id, owning_header, rollout_filename_id,
 )
 from claude_code_tools.codex_history_chain import (
     codex_listing_snapshot,
@@ -142,7 +142,7 @@ def extract_session_metadata(session_file: Path) -> Optional[dict]:
         and payload.get("history_base") is None
     ):
         # Standalone copies from older versions can retain either parent ID.
-        session_id = codex_thread_id_from_filename(session_file.name) or session_id
+        session_id = rollout_filename_id(session_file) or session_id
     git_info = payload.get("git")
     branch = git_info.get("branch") if isinstance(git_info, dict) else None
     return {
