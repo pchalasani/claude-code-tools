@@ -523,17 +523,18 @@ def _enumerate_codex_database(
             header_id = paginated_thread_id(newest) if for_codex_port else None
             thread_id = session_id.casefold()
             segment = _seg(newest)
-            if for_codex_port and (segment or header_id is not None):
-                if header_id != thread_id:
+            if for_codex_port:
+                paginated = segment or header_id is not None
+                if paginated and header_id != thread_id:
                     continue
-                # Use the logical root so the walker retains the selected home
-                # when sessions/ points elsewhere. Reject other homes entirely.
+                # Writer selection needs the logical home, even for a plain base.
                 for physical, logical in port_roots:
                     if newest.is_relative_to(physical):
                         newest = logical / newest.relative_to(physical)
                         break
                 else:
-                    continue
+                    if paginated:
+                        continue
             filename_id = codex_sessions.extract_session_id_from_filename(newest.name)
             if isinstance(filename_id, str) and filename_id.casefold() != thread_id:
                 if segment or header_id != thread_id:
@@ -727,14 +728,17 @@ def _enumerate_codex_fallback(
         ):
             continue
 
-        if for_codex_port and (owner := paginated_thread_id(session_file)):
-            if not session_file.is_relative_to(physical_root):
+        if for_codex_port:
+            owner = paginated_thread_id(session_file)
+            if session_file.is_relative_to(physical_root):
+                session_file = sessions_root / session_file.relative_to(physical_root)
+            elif owner:
                 continue
-            session_file = sessions_root / session_file.relative_to(physical_root)
-            session_id = owner
-            aliases.setdefault(owner, []).append(session_file.name)
-        elif sessions_root.name == "archived_sessions":
-            continue
+            if owner:
+                session_id = owner
+                aliases.setdefault(owner, []).append(session_file.name)
+            elif sessions_root.name == "archived_sessions":
+                continue
         try:
             modified, timestamp = _mtime(tip.get(session_id.casefold(), session_file))
         except ResolverError as error:
@@ -767,9 +771,6 @@ def enumerate_codex_sessions(
     for_codex_port: bool = False,
 ) -> list[SessionRecord]:
     """Enumerate Codex sessions from SQLite merged with on-disk rollouts.
-
-    The highest-numbered state database supplies authoritative metadata. Disk
-    discovery skips indexed filenames and adds unindexed rollouts.
 
     Args:
         home: Absolute Codex home directory.

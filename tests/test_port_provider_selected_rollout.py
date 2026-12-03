@@ -73,3 +73,40 @@ def test_provider_port_records_session_id_only_parent(tmp_path: Path) -> None:
     first = json.loads(output.read_text(encoding="utf-8").splitlines()[0])
     assert first["payload"]["forked_from_id"] == SESSION
     assert first["continue_metadata"]["parent_session_id"] == SESSION
+
+
+def test_provider_checks_writer_before_loading_posix_output_helpers(
+    selected_branch: SelectedBranch, tmp_path: Path
+) -> None:
+    """The CLI can report a Windows lock conflict before opening any output."""
+    import subprocess
+    import sys
+
+    lock_dir = selected_branch.home / "thread-writer-locks"
+    lock_dir.mkdir()
+    (lock_dir / f"{SESSION}.lock").touch()
+    dest = tmp_path / "claude"
+    dest.mkdir()
+    before = set(selected_branch.home.rglob("*.jsonl"))
+    # Exercise import order in a fresh process without a Unix locking module.
+    driver = """
+import sys
+from types import SimpleNamespace
+from claude_code_tools import codex_live_rollout
+def locked(*args):
+    raise PermissionError
+sys.modules['fcntl'] = None
+sys.modules['msvcrt'] = SimpleNamespace(locking=locked, LK_NBLCK=2)
+codex_live_rollout.sys = SimpleNamespace(platform='win32')
+from claude_code_tools.aichat import main
+main()
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", driver, "port", str(selected_branch.base),
+         "--provider", "local-test", "--codex-home", str(selected_branch.home),
+         "--claude-home", str(dest)],
+        capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 1
+    assert "close the Codex session, then port again" in result.stdout + result.stderr
+    assert set(selected_branch.home.rglob("*.jsonl")) == before

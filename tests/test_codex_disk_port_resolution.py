@@ -107,3 +107,55 @@ def test_port_id_prefix_beats_another_threads_filename(tmp_path: Path) -> None:
     output, = dest.rglob("*.jsonl")
     first = json.loads(output.read_text().splitlines()[0])
     assert first["message"]["content"][0]["text"] == "prefix"
+
+
+@pytest.mark.parametrize("indexed", [False, True], ids=["disk-filename", "index-title"])
+def test_port_plain_base_in_linked_tree_uses_writer(
+    tmp_path: Path, indexed: bool
+) -> None:
+    """The writer's branch wins even when the looked-up base lacks history markers."""
+    from tests.resolve_session_helpers import (
+        _create_threads_database, _insert_codex_thread,
+    )
+    from tests.test_codex_history_chain import SEG1, SESSION
+
+    fcntl = pytest.importorskip("fcntl")
+    if not shutil.which("lsof"):
+        pytest.skip("writer descriptor inspection requires lsof")
+    home = tmp_path / "codex"
+    home.mkdir()
+    storage = tmp_path / "relocated"
+    storage.mkdir()
+    (home / "sessions").symlink_to(storage, target_is_directory=True)
+    destination = tmp_path / "claude"
+    destination.mkdir()
+    header = _session_meta(0, SESSION, str(tmp_path))
+    base = write_rollout_lines(
+        home, SESSION, [header, _resp(1, _msg("user", "stale base"))]
+    )
+    paginated = json.loads(header)
+    paginated["payload"]["history_mode"] = "paginated"
+    leaf = write_rollout_lines(
+        home, f"{SESSION}_{SEG1}",
+        [json.dumps(paginated), _resp(2, _msg("user", "writer branch"))],
+    )
+    query = base.name
+    if indexed:
+        database = home / "state_5.sqlite"
+        _create_threads_database(database)
+        query = "Indexed thread title"
+        _insert_codex_thread(database, SESSION, base, str(tmp_path), query, 1)
+    lock = home / "thread-writer-locks" / f"{SESSION}.lock"
+    lock.parent.mkdir()
+    with lock.open("w+") as handle, leaf.open("a"):
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        result = CliRunner().invoke(
+            main,
+            ["port", query, "--codex-home", str(home),
+             "--claude-home", str(destination)],
+        )
+
+    assert result.exit_code == 0, result.output
+    output, = destination.rglob("*.jsonl")
+    first = json.loads(output.read_text().splitlines()[0])
+    assert first["message"]["content"][0]["text"] == "writer branch"

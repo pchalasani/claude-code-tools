@@ -112,3 +112,34 @@ def test_writer_can_select_unmarked_base_over_indexed_leaf(
     transcript = output.read_text(encoding="utf-8")
     assert "unmarked base" in transcript
     assert "discarded leaf" not in transcript
+
+
+@pytest.mark.parametrize("owner_field", ["id", "session_id"])
+def test_port_resolves_metadata_only_revert_by_owner(
+    tmp_path: Path, owner_field: str
+) -> None:
+    """Resolve an unindexed leaf and port the conversation inherited from its parent."""
+    from claude_code_tools.port_service import port_codex_session, resolve_port_session
+
+    home = tmp_path / "codex"
+    parent = _rollout(home, "2026/11/16", "19-51-16", FORK)
+    size = _write(parent, _meta("/repo", None, sid=FORK), _msg("user", "inherited"))
+    leaf = _rollout(home, "2026/11/16", "19-51-17", SEG2)
+    payload = {
+        "id": None,
+        owner_field: SESSION,
+        "history_base": {"thread_id": FORK, "end_byte_offset": size},
+    }
+    header = {
+        "timestamp": "2026-11-16T19:51:17Z",
+        "type": "session_meta",
+        "payload": payload,
+    }
+    _write(leaf, _line(header))
+
+    dest = str(tmp_path / "claude")
+    Path(dest).mkdir()
+    resolved = resolve_port_session(SESSION, claude_home=dest, codex_home=str(home))
+    assert Path(resolved.session_file) == leaf
+    result = port_codex_session(resolved.session_file, claude_home=dest)
+    assert "inherited" in result.output_file.read_text(encoding="utf-8")

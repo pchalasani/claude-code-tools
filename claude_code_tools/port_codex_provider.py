@@ -40,11 +40,6 @@ from claude_code_tools.codex_history_chain import (
     CodexHistory,
     resolve_codex_history,
 )
-from claude_code_tools.port_claude_to_codex import (
-    _append_history_transactional,
-    _new_codex_session_id,
-    _utc_now_codex_timestamp,
-)
 from claude_code_tools.port_codex_to_claude import _write_transcript_atomic
 from claude_code_tools.session_utils import get_codex_home
 
@@ -275,6 +270,14 @@ def retarget_codex_session(
         home_dir = get_codex_home(str(codex_home))
     else:
         home_dir = _codex_home_of(source.absolute()) or get_codex_home(None)
+    # Output helpers need POSIX locking. Check the source writer first so a
+    # Windows lock conflict can report the retry instruction.
+    from claude_code_tools.port_claude_to_codex import (
+        _append_history_transactional,
+        _new_codex_session_id,
+        _utc_now_codex_timestamp,
+    )
+
     new_id = _new_codex_session_id()
     now_iso = _utc_now_codex_timestamp()
     now_local = datetime.datetime.now()
