@@ -207,7 +207,12 @@ def test_finder_uses_old_clone_filename(tmp_path: Path, shape: str) -> None:
     selected = meta["id"] if meta else extract_session_id_from_filename(path.name)
     assert selected == child
     if shape == "session_id":
+        from claude_code_tools.export_session import (
+            extract_session_metadata as export_meta,
+        )
         from claude_code_tools.session_resolution import resolve_session_query
+
+        assert export_meta(path, "codex")["session_id"] == path.stem
 
         resolved = resolve_session_query(
             child, agent="codex", codex_home=str(tmp_path),

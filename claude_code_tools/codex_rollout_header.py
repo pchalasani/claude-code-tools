@@ -38,6 +38,17 @@ def header_id(fields: dict[str, Any]) -> str:
     return ""
 
 
+def filename_checked_id(fields: dict[str, Any], filename_id: str | None) -> str | None:
+    """Use a legacy session_id alias only when the filename corroborates it."""
+    value = fields.get("id")
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    candidate = header_id(fields)
+    if filename_id and candidate.casefold() == filename_id.casefold():
+        return candidate
+    return None
+
+
 def owning_header(
     lines: Iterable[str], source: Path | None
 ) -> tuple[int, dict[str, Any]] | None:

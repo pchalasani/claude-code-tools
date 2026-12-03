@@ -9,7 +9,7 @@ from io import StringIO
 from pathlib import Path
 from typing import Any, Iterator, Optional, Union
 
-from claude_code_tools.codex_rollout_header import header_id
+from claude_code_tools.codex_rollout_header import filename_checked_id
 from claude_code_tools.codex_history_chain import (
     CodexHistory,
     codex_thread_id_from_filename,
@@ -636,7 +636,7 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
                         metadata["cwd"] = payload["cwd"]
                     # Once the owning UUID is seen, a replayed parent cannot
                     # replace it. Nonstandard filenames retain their old fallback.
-                    session_id = header_id(payload)
+                    session_id = filename_checked_id(payload, filename_id)
                     if session_id and (
                         not filename_id
                         or metadata["session_id"].casefold() != filename_id.casefold()

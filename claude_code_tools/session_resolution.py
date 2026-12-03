@@ -28,7 +28,7 @@ if TYPE_CHECKING:
         SessionRecord,
     )
 
-from claude_code_tools.codex_rollout_header import header_id
+from claude_code_tools.codex_rollout_header import filename_checked_id
 from claude_code_tools.session_utils import (
     _iter_named_session_files,
     detect_agent_from_content,
@@ -319,14 +319,9 @@ def _session_id_from_content(agent: str, session_file: Path) -> str | None:
                     payload = record.get("payload")
                     if not isinstance(payload, dict):
                         continue
-                    session_id = payload.get("id")
-                    # Older copies may retain the parent's session_id alias.
-                    # Only trust that alias when it agrees with this filename.
-                    candidate = header_id(payload)
-                    if candidate.casefold() == get_session_uuid(
-                        session_file.name
-                    ).casefold():
-                        session_id = candidate
+                    session_id = filename_checked_id(
+                        payload, get_session_uuid(session_file.name)
+                    )
                 elif "timestamp" in record and (
                     isinstance(record.get("git"), dict)
                     or isinstance(record.get("instructions"), str)
