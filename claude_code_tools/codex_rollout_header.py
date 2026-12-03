@@ -11,18 +11,19 @@ from uuid import UUID
 from .codex_history_chain import codex_thread_id_from_filename
 
 
-def rollout_filename_id(path: Path) -> str | None:
-    """Read the UUID from a rollout or bare UUID filename, resolving aliases."""
+def rollout_filename_ids(path: Path) -> tuple[str, ...]:
+    """Return recognized UUIDs in target-first order for a symlink or file."""
     names = (path.resolve().name, path.name) if path.is_symlink() else (path.name,)
+    ids = []
     for name in names:
         candidate = codex_thread_id_from_filename(name) or Path(name).stem
         try:
             normalized = str(UUID(candidate))
         except ValueError:
             continue
-        if normalized == candidate.casefold():
-            return normalized
-    return None
+        if normalized == candidate.casefold() and normalized not in ids:
+            ids.append(normalized)
+    return tuple(ids)
 
 
 def header_fields(record: dict[str, Any]) -> dict[str, Any] | None:
@@ -49,13 +50,15 @@ def header_id(fields: dict[str, Any]) -> str:
     return ""
 
 
-def filename_checked_id(fields: dict[str, Any], filename_id: str | None) -> str | None:
+def filename_checked_id(
+    fields: dict[str, Any], filename_ids: tuple[str, ...]
+) -> str | None:
     """Use a legacy session_id alias only when the filename corroborates it."""
     value = fields.get("id")
     if isinstance(value, str) and value.strip():
         return value.strip()
     candidate = header_id(fields)
-    if filename_id and candidate.casefold() == filename_id.casefold():
+    if candidate.casefold() in filename_ids:
         return candidate
     return None
 
@@ -64,7 +67,8 @@ def owning_header(
     lines: Iterable[str], source: Path | None
 ) -> tuple[int, dict[str, Any]] | None:
     """Find the source filename's header, falling back to the first header."""
-    source_id = rollout_filename_id(source) if source is not None else None
+    source_ids = rollout_filename_ids(source) if source is not None else ()
+    alias_match = None
     first = None
     first_with_id = None
     for number, line in enumerate(lines, start=1):
@@ -84,9 +88,11 @@ def owning_header(
             continue
         if first_with_id is None:
             first_with_id = number, record
-        if source_id is None or session_id.casefold() == source_id:
+        if not source_ids or session_id.casefold() == source_ids[0]:
             return number, record
-    return first_with_id or first
+        if alias_match is None and session_id.casefold() in source_ids:
+            alias_match = number, record
+    return alias_match or first_with_id or first
 
 
 def rebind_header(record: dict[str, Any], new_id: str) -> None:

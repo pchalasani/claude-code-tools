@@ -280,8 +280,13 @@ def test_renamed_rollout_retains_header_identity(tmp_path: Path) -> None:
     bare.write_text(header)
     meta = extract_session_metadata(backup)
     assert meta
+    link = tmp_path / f"rollout-2026-11-30T02-00-00-{owner}.jsonl"
+    link.symlink_to(bare)
+    alias_meta = extract_session_metadata(link)
+    bare_meta = extract_session_metadata(bare)
+    assert alias_meta and bare_meta
     ids = meta["id"], export_meta(bare, "codex")["session_id"]
-    assert ids == (owner, owner)
+    assert (alias_meta["id"], bare_meta["id"], *ids) == (owner,) * 4
 
 
 def test_clone_legacy_rollout_with_optional_fields(tmp_path: Path) -> None:

@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     )
 
 from claude_code_tools.codex_rollout_header import (
-    filename_checked_id, rollout_filename_id,
+    filename_checked_id, rollout_filename_ids,
 )
 from claude_code_tools.session_utils import (
     _iter_named_session_files,
@@ -322,7 +322,7 @@ def _session_id_from_content(agent: str, session_file: Path) -> str | None:
                     if not isinstance(payload, dict):
                         continue
                     session_id = filename_checked_id(
-                        payload, rollout_filename_id(session_file)
+                        payload, rollout_filename_ids(session_file)
                     )
                 elif "timestamp" in record and (
                     isinstance(record.get("git"), dict)

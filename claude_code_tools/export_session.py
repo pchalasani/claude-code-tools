@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Iterator, Optional, Union
 
 from claude_code_tools.codex_rollout_header import (
-    filename_checked_id, rollout_filename_id,
+    filename_checked_id, rollout_filename_ids,
 )
 from claude_code_tools.codex_history_chain import (
     CodexHistory,
@@ -533,7 +533,7 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
     # ancestor inherits is_exec_run and vanishes from default search results.
     codex_meta_seen = False
     codex_id_matched = False
-    filename_id = rollout_filename_id(session_file) if agent == "codex" else None
+    filename_ids = rollout_filename_ids(session_file) if agent == "codex" else ()
 
     try:
         with open(
@@ -638,10 +638,10 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
                         metadata["cwd"] = payload["cwd"]
                     # Once the owning UUID is seen, a replayed parent cannot
                     # replace it. Nonstandard filenames retain their old fallback.
-                    session_id = filename_checked_id(payload, filename_id)
+                    session_id = filename_checked_id(payload, filename_ids)
                     if session_id and not codex_id_matched:
                         metadata["session_id"] = session_id
-                        codex_id_matched = session_id.casefold() == filename_id
+                        codex_id_matched = session_id.casefold() in filename_ids
                     if not codex_meta_seen:
                         codex_meta_seen = True
                         if _is_codex_subagent_payload(payload):
