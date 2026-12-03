@@ -66,9 +66,10 @@ def test_new_codex_copy_rebinds_present_identity_keys(
 
 
 @pytest.mark.parametrize("ancestor_first", [False, True])
-@pytest.mark.parametrize("operation", ["clone", "trim"])
+@pytest.mark.parametrize("operation", ["clone", "trim", "smart-trim"])
 def test_fork_copy_preserves_ancestor(
-    tmp_path: Path, ancestor_first: bool, operation: str
+    tmp_path: Path, ancestor_first: bool, operation: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Keep replayed parent metadata intact in either native header order."""
     from claude_code_tools.export_session import extract_session_metadata as export_meta
@@ -98,6 +99,21 @@ def test_fork_copy_preserves_ancestor(
     if operation == "clone":
         clone_session(str(source), child, str(tmp_path), shell_mode=True)
         output, = set(sessions.glob("*.jsonl")) - {source}
+    elif operation == "smart-trim":
+        import sys
+        from claude_code_tools import smart_trim
+        from claude_code_tools.trim_session import is_trimmed_session
+
+        monkeypatch.setattr(
+            sys, "argv", ["smart-trim", str(source), "--output-dir", str(sessions)]
+        )
+        monkeypatch.setattr(
+            smart_trim, "identify_trimmable_lines_cli",
+            lambda *args, **kwargs: [(2, "long output", "text")],
+        )
+        smart_trim.main()
+        output, = set(sessions.rglob("*.jsonl")) - {source}
+        assert is_trimmed_session(output)
     else:
         result = trim_and_create_session(
             "codex", source, None, 1000, output_dir=sessions,
@@ -164,8 +180,8 @@ def test_clone_legacy_rollout_reopens(tmp_path: Path) -> None:
     assert _is_legacy_codex_rollout(output)
 
 
-@pytest.mark.parametrize("legacy", [False, True])
-def test_finder_uses_old_clone_filename(tmp_path: Path, legacy: bool) -> None:
+@pytest.mark.parametrize("shape", ["legacy", "id", "session_id"])
+def test_finder_uses_old_clone_filename(tmp_path: Path, shape: str) -> None:
     """An old copy retaining its parent's ID still resumes its own UUID."""
     from claude_code_tools.find_codex_session import (
         extract_session_id_from_filename,
@@ -177,7 +193,7 @@ def test_finder_uses_old_clone_filename(tmp_path: Path, legacy: bool) -> None:
     path = tmp_path / f"rollout-2026-11-30T01-02-03-{child}.jsonl"
     header = (
         {"id": old_id, "timestamp": "2026-11-30T01:02:03Z", "git": {}}
-        if legacy else {"type": "session_meta", "payload": {"session_id": old_id}}
+        if shape == "legacy" else {"type": "session_meta", "payload": {shape: old_id}}
     )
     path.write_text(json.dumps(header) + "\n")
     meta = extract_session_metadata(path)

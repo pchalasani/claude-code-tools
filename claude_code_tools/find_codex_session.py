@@ -137,10 +137,11 @@ def extract_session_metadata(session_file: Path) -> Optional[dict]:
     if payload is None:
         return None
     session_id = header_id(payload)
-    if not payload.get("id") and not (
-        payload.get("history_mode") == "paginated" or payload.get("history_base")
+    if (
+        payload.get("history_mode") != "paginated"
+        and payload.get("history_base") is None
     ):
-        # Some old copies retain only their parent's session_id.
+        # Standalone copies from older versions can retain either parent ID.
         session_id = codex_thread_id_from_filename(session_file.name) or session_id
     git_info = payload.get("git")
     branch = git_info.get("branch") if isinstance(git_info, dict) else None
