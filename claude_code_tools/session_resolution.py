@@ -846,10 +846,8 @@ def resolve_session_query(
         if bounded is not None:
             fast_candidates = bounded
             # A reverted thread's stable ID may occur only in its header.
-            # Rank partial port IDs against those records before choosing a file.
-            if len(fast_candidates) == 1 and (
-                not for_codex_port or _FULL_ID_RE.fullmatch(session)
-            ):
+            # For ports, even a full filename ID can name an abandoned base.
+            if len(fast_candidates) == 1 and not for_codex_port:
                 if _FULL_ID_RE.fullmatch(session):
                     database_conflict = (
                         _codex_has_outranking_id(

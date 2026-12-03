@@ -404,8 +404,9 @@ def _codex_state_database(home: Path) -> Path | None:
 
 def _deduplicate_records(
     records: list[SessionRecord],
+    preferred_paths: set[str] | frozenset[str] = frozenset(),
 ) -> list[SessionRecord]:
-    """Keep the newest record for each session ID or canonical file path."""
+    """Prefer a known paginated path, then the newest eligible record per ID."""
     unique: list[SessionRecord] = []
     seen_ids: set[str] = set()
     seen_paths: set[str] = set()
@@ -413,6 +414,7 @@ def _deduplicate_records(
         records,
         key=lambda record: (
             record._eligible,
+            record.session_file in preferred_paths,
             record._modified_timestamp,
         ),
         reverse=True,
@@ -710,12 +712,11 @@ def _enumerate_codex_fallback(
     records: list[SessionRecord] = []
     tip: dict[str, Path] = {}
     aliases: dict[str, list[str]] = {}
+    paginated_paths: set[str] = set()
     files = _codex_rollout_files(home, for_codex_port)
     for sessions_root, physical_root, rollout in files:
         session_file = _absolute(rollout)
-        session_id = codex_sessions.extract_session_id_from_filename(
-            session_file.name
-        )
+        session_id = codex_sessions.extract_session_id_from_filename(session_file.name)
         if not isinstance(session_id, str) or not session_id:
             continue
         if _seg(session_file):
@@ -736,9 +737,10 @@ def _enumerate_codex_fallback(
                 continue
             if owner:
                 session_id = owner
-                aliases.setdefault(owner, []).append(session_file.name)
+                paginated_paths.add(str(session_file))
             elif sessions_root.name == "archived_sessions":
                 continue
+            aliases.setdefault(session_id.casefold(), []).append(session_file.name)
         try:
             modified, timestamp = _mtime(tip.get(session_id.casefold(), session_file))
         except ResolverError as error:
@@ -762,7 +764,7 @@ def _enumerate_codex_fallback(
     return [
         replace(row, _alternate_filenames=tuple(aliases[row.session_id.casefold()]))
         if row.session_id.casefold() in aliases else row
-        for row in _deduplicate_records(records)
+        for row in _deduplicate_records(records, paginated_paths)
     ]
 
 

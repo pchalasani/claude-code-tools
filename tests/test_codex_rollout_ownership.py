@@ -23,15 +23,20 @@ from tests.test_codex_history_chain import (
 )
 
 
-@pytest.mark.parametrize("segment_id", [SEG1, FORK], ids=["distinct", "repeated"])
+@pytest.mark.parametrize(
+    ("segment_id", "header_owner"),
+    [(SEG1, SESSION), (FORK, SESSION), (SEG1, SESSION.replace("-", ""))],
+    ids=["distinct", "repeated", "noncanonical-header"],
+)
 @pytest.mark.parametrize("marked", [True, False], ids=["marked", "unmarked"])
 def test_explicit_segment_rejects_contradictory_owner(
-    tmp_path: Path, marked: bool, segment_id: str
+    tmp_path: Path, marked: bool, segment_id: str, header_owner: str
 ) -> None:
     """Passing a contradictory segment must not port the header owner's transcript."""
     home = tmp_path / "codex"
     entry = _rollout(home, "2026/11/16", "19-51-17", FORK, segment_id)
     header = json.loads(_meta("/repo", None))
+    header["payload"].update(id=header_owner, session_id=header_owner)
     if not marked:
         header["payload"].pop("history_mode")
     _write(entry, _line(header))

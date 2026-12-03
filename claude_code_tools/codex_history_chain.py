@@ -432,12 +432,12 @@ def _resolve_paginated(
     if use_selected_rollout:
         paginated = parsed.is_segment or _is_paginated_meta(meta)
         header_id = _metadata_thread_id(meta) if paginated else None
-        thread_id = header_id or parsed.thread_id
-        if parsed.is_segment and thread_id != parsed.thread_id:
+        if parsed.is_segment and header_id != parsed.thread_id:
             raise CodexHistoryChainError(
                 f"Rollout {path} does not belong to its filename thread "
-                f"{parsed.thread_id}: header identifies {thread_id}"
+                f"{parsed.thread_id}: header identifies {header_id!r}"
             )
+        thread_id = header_id or parsed.thread_id
         newest_path = _selected_leaf(roots, thread_id, None if paginated else path)
     else:
         # Prefer the supplied file to another copy with the same rollout ID.

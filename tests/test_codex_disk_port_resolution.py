@@ -159,3 +159,43 @@ def test_port_plain_base_in_linked_tree_uses_writer(
     output, = destination.rglob("*.jsonl")
     first = json.loads(output.read_text().splitlines()[0])
     assert first["message"]["content"][0]["text"] == "writer branch"
+
+
+@pytest.mark.parametrize("query_kind", ["id", "title", "base-filename"])
+@pytest.mark.parametrize("base_newer", [False, True], ids=["revert-newer", "base-newer"])
+def test_plain_base_and_single_id_revert_without_sqlite(
+    tmp_path: Path, base_newer: bool, query_kind: str
+) -> None:
+    """Every lookup for the same thread exports the revert, independent of mtimes."""
+    import os
+
+    from tests.test_codex_history_chain import SEG1, SESSION
+
+    home = tmp_path / "codex"
+    dest = tmp_path / "claude"
+    dest.mkdir()
+    header = _session_meta(0, SESSION, str(tmp_path))
+    base = write_rollout_lines(
+        home, SESSION, [header, _resp(1, _msg("user", "discarded transcript"))]
+    )
+    revert = json.loads(header)
+    revert["payload"]["history_mode"] = "paginated"
+    leaf = write_rollout_lines(
+        home, SEG1, [json.dumps(revert), _resp(2, _msg("user", "selected transcript"))]
+    )
+    os.utime(base, (200, 200) if base_newer else (100, 100))
+    os.utime(leaf, (150, 150))
+    title = "Post-revert thread"
+    (home / "session_index.jsonl").write_text(
+        json.dumps({"id": SESSION, "thread_name": title}) + "\n"
+    )
+    query = {"id": SESSION, "title": title, "base-filename": base.name}[query_kind]
+
+    result = CliRunner().invoke(
+        main, ["port", query, "--codex-home", str(home), "--claude-home", str(dest)]
+    )
+
+    assert result.exit_code == 0, result.output
+    output, = dest.rglob("*.jsonl")
+    first = json.loads(output.read_text().splitlines()[0])
+    assert first["message"]["content"][0]["text"] == "selected transcript"
