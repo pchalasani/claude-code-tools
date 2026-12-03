@@ -208,8 +208,10 @@ def update_session_id_in_file(
         elif agent == "codex":
             # Codex: session ID is in session_meta payload.id
             if data.get("type") == "session_meta":
-                if "payload" in data and "id" in data["payload"]:
-                    data["payload"]["id"] = new_session_id
+                if "payload" in data:
+                    for key in ("id", "session_id"):
+                        if key in data["payload"]:
+                            data["payload"][key] = new_session_id
 
         modified_lines.append(json.dumps(data) + "\n")
 
