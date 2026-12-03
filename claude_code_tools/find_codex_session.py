@@ -21,8 +21,6 @@ import re
 import shlex
 import sys
 import time
-import termios
-import tty
 from datetime import datetime
 from pathlib import Path
 from typing import Optional, Tuple
@@ -47,6 +45,8 @@ from claude_code_tools.codex_history_chain import (
 
 def _read_key() -> str:
     """Read a single keypress (Enter/Esc)."""
+    import termios
+    import tty
     fd = sys.stdin.fileno()
     old = termios.tcgetattr(fd)
     try:

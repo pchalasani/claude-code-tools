@@ -75,13 +75,19 @@ def test_provider_port_records_session_id_only_parent(tmp_path: Path) -> None:
     assert first["continue_metadata"]["parent_session_id"] == SESSION
 
 
+@pytest.mark.parametrize("query", ["path", SESSION, "Selected branch"])
 def test_provider_checks_writer_before_loading_posix_output_helpers(
-    selected_branch: SelectedBranch, tmp_path: Path
+    selected_branch: SelectedBranch, tmp_path: Path, query: str
 ) -> None:
     """The CLI can report a Windows lock conflict before opening any output."""
     import subprocess
     import sys
 
+    with sqlite3.connect(selected_branch.home / "state_5.sqlite") as db:
+        db.execute("ALTER TABLE threads ADD COLUMN title TEXT")
+        db.execute("UPDATE threads SET title = ?", ("Selected branch",))
+    if query == "path":
+        query = str(selected_branch.base)
     lock_dir = selected_branch.home / "thread-writer-locks"
     lock_dir.mkdir()
     (lock_dir / f"{SESSION}.lock").touch()
@@ -95,14 +101,14 @@ from types import SimpleNamespace
 from claude_code_tools import codex_live_rollout
 def locked(*args):
     raise PermissionError
-sys.modules['fcntl'] = None
+sys.modules['fcntl'] = sys.modules['termios'] = sys.modules['tty'] = None
 sys.modules['msvcrt'] = SimpleNamespace(locking=locked, LK_NBLCK=2)
 codex_live_rollout.sys = SimpleNamespace(platform='win32')
 from claude_code_tools.aichat import main
 main()
 """
     result = subprocess.run(
-        [sys.executable, "-c", driver, "port", str(selected_branch.base),
+        [sys.executable, "-c", driver, "port", query,
          "--provider", "local-test", "--codex-home", str(selected_branch.home),
          "--claude-home", str(dest)],
         capture_output=True, text=True, timeout=30,
