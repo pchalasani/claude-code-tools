@@ -11,8 +11,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal, TextIO
 
-from claude_code_tools.codex_history_chain import codex_thread_files
-from claude_code_tools.codex_history_chain import is_codex_segment_file as _seg
+from claude_code_tools.codex_history_chain import (
+    _iter_rollouts,
+    codex_listing_snapshot,
+    codex_thread_files,
+    is_codex_segment_file as _seg,
+    paginated_thread_id,
+)
+from claude_code_tools.codex_rollout_db import codex_rollout_path, codex_state_database
 from claude_code_tools.helper_sessions import is_helper_session
 from claude_code_tools.resolve_session_names import codex_thread_names
 from claude_code_tools.session_utils import (
@@ -27,7 +33,6 @@ ResultKind = Literal["single", "ambiguous", "not_found"]
 OutputFormat = Literal["auto", "json", "pretty"]
 
 _PARTIAL_ID_RE = re.compile(r"^[0-9a-f-]+$", re.IGNORECASE)
-_CODEX_STATE_RE = re.compile(r"state_(\d+)\.sqlite$")
 
 # Queries containing path separators or glob metacharacters never
 # match ANY tier, even when a session name literally contains them:
@@ -69,6 +74,7 @@ class SessionRecord:
     archived: bool
     _eligible: bool = True
     _modified_timestamp: float = 0.0
+    _alternate_filenames: tuple[str, ...] = ()
 
     def with_match(self, matched_by: MatchKind) -> SessionRecord:
         """Return a copy tagged with the winning match tier.
@@ -387,39 +393,20 @@ def enumerate_claude_sessions(home: Path) -> list[SessionRecord]:
 
 
 def _codex_state_database(home: Path) -> Path | None:
-    """Return the highest-numbered Codex state database, if present."""
-    candidates: list[tuple[int, Path]] = []
+    """Locate the database and preserve structured resolver errors."""
     try:
-        for path in home.glob("state_*.sqlite"):
-            match = _CODEX_STATE_RE.fullmatch(path.name)
-            if match and path.is_file():
-                candidates.append((int(match.group(1)), path))
+        return codex_state_database(home)
     except OSError as error:
         raise ResolverError(
             "unreadable_home", f"Cannot scan Codex home {home}: {error}"
         ) from error
-    if not candidates:
-        return None
-    return max(candidates, key=lambda item: item[0])[1]
-
-
-def _codex_path(raw_path: object, home: Path) -> Path | None:
-    """Normalize a rollout path read from the Codex database."""
-    if not isinstance(raw_path, str) or not raw_path.strip():
-        return None
-    try:
-        path = Path(raw_path).expanduser()
-        if not path.is_absolute():
-            path = home / path
-        return _absolute(path)
-    except (OSError, RuntimeError, TypeError, ValueError):
-        return None
 
 
 def _deduplicate_records(
     records: list[SessionRecord],
+    preferred_paths: set[str] | frozenset[str] = frozenset(),
 ) -> list[SessionRecord]:
-    """Keep the newest record for each session ID or canonical file path."""
+    """Prefer a known paginated path, then the newest eligible record per ID."""
     unique: list[SessionRecord] = []
     seen_ids: set[str] = set()
     seen_paths: set[str] = set()
@@ -427,6 +414,7 @@ def _deduplicate_records(
         records,
         key=lambda record: (
             record._eligible,
+            record.session_file in preferred_paths,
             record._modified_timestamp,
         ),
         reverse=True,
@@ -473,19 +461,13 @@ def _merge_database_and_disk(
 
 
 def _enumerate_codex_database(
-    home: Path, database: Path
+    home: Path, database: Path, for_codex_port: bool = False
 ) -> list[SessionRecord]:
     """Enumerate Codex threads from a read-only state database.
 
-    Rollouts are accepted when they parse as modern sessions or as
-    legacy 2025-format rollouts — the same validity rule the disk
-    fallback applies — so legacy threads indexed in the database
-    keep their authoritative title, cwd, and archived metadata.
-
-    Rows whose claimed ID contradicts the ID embedded in the
-    referenced rollout's filename are stale or corrupt and are
-    rejected, so ID A can never silently resolve to rollout B's
-    transcript.
+    Legacy and modern rollouts retain their indexed titles and metadata.
+    Only ports can request a paginated leaf named for its immutable rollout
+    ID. Other actions resolve a session by its filename's stable thread ID.
     """
     from claude_code_tools import find_codex_session as codex_sessions
 
@@ -514,19 +496,10 @@ def _enumerate_codex_database(
                 "invalid_database",
                 f"Codex threads table in {database} lacks: {missing}",
             )
-        selected = [
-            column
-            for column in (
-                "id",
-                "rollout_path",
-                "cwd",
-                "title",
-                "archived",
-                "git_branch",
-                "updated_at",
-            )
-            if column in columns
-        ]
+        fields = (
+            "id", "rollout_path", "cwd", "title", "archived", "git_branch", "updated_at"
+        )
+        selected = [column for column in fields if column in columns]
         rows = connection.execute(
             f"SELECT {', '.join(selected)} FROM threads"
         ).fetchall()
@@ -537,28 +510,48 @@ def _enumerate_codex_database(
     finally:
         connection.close()
 
+    roots = [home / name for name in ("sessions", "archived_sessions")]
+    port_roots = [(root.resolve(), root) for root in roots] if for_codex_port else []
     records: list[SessionRecord] = []
     for row in rows:
         try:
             session_id = row["id"]
             if not isinstance(session_id, str) or not session_id.strip():
                 continue
-            session_file = _codex_path(row["rollout_path"], home)
+            session_file = codex_rollout_path(row["rollout_path"], home)
             if session_file is None or not session_file.is_file():
                 continue
-            newest = session_file  # a paginated row names its newest segment
-            if _seg(newest):  # date the record by it; hand out the base file
+            newest = session_file
+            header_id = paginated_thread_id(newest) if for_codex_port else None
+            thread_id = session_id.casefold()
+            segment = _seg(newest)
+            if for_codex_port:
+                paginated = segment or header_id is not None
+                if paginated and header_id != thread_id:
+                    continue
+                # Writer selection needs the logical home, even for a plain base.
+                for physical, logical in port_roots:
+                    if newest.is_relative_to(physical):
+                        newest = logical / newest.relative_to(physical)
+                        break
+                else:
+                    if paginated:
+                        continue
+            filename_id = codex_sessions.extract_session_id_from_filename(newest.name)
+            if isinstance(filename_id, str) and filename_id.casefold() != thread_id:
+                if segment or header_id != thread_id:
+                    continue
+            base_filename = ""
+            if header_id and (segment or (filename_id or "").casefold() != thread_id):
+                # Keep both lookup names on one indexed record. Conversion still
+                # starts from the selected leaf, including when it has a new ID.
+                candidates = _iter_rollouts(((root, True) for root in roots), thread_id)
+                base_filename = next(
+                    (path.name for path, name in candidates if not name.is_segment), ""
+                )
+            session_file = newest
+            if segment and not for_codex_port:
                 session_file = _absolute(min(codex_thread_files(newest), key=_seg))
-            canonical_id = codex_sessions.extract_session_id_from_filename(
-                session_file.name
-            )
-            if (
-                isinstance(canonical_id, str)
-                and canonical_id.casefold() != session_id.casefold()
-            ):
-                # Stale/corrupt row: it claims one ID but points at a
-                # rollout whose filename encodes a different one.
-                continue
             if not is_valid_session(session_file) and not (
                 _is_legacy_codex_rollout(session_file)
             ):
@@ -571,6 +564,7 @@ def _enumerate_codex_database(
                     agent="codex",
                     session_id=session_id,
                     name=title if isinstance(title, str) and title else None,
+                    _alternate_filenames=(base_filename,) if base_filename else (),
                     directory=(
                         directory
                         if isinstance(directory, str) and directory
@@ -666,22 +660,27 @@ def _is_legacy_codex_rollout(session_file: Path) -> bool:
     return False
 
 
-def _codex_rollout_files(sessions_root: Path) -> list[Path]:
-    """List rollout files beneath a Codex sessions tree by name only.
-
-    Rollouts normally use YYYY/MM/DD directories, but any depth is
-    accepted. Paths yielded before an inaccessible directory
-    interrupts traversal are preserved; per-file guards downstream
-    isolate failures in those paths.
-    """
-    rollout_files: list[Path] = []
-    try:
-        for path in sessions_root.rglob("rollout-*.jsonl"):
-            rollout_files.append(path)
-    except OSError:
-        pass
-    rollout_files.sort(reverse=True)
-    return rollout_files
+def _codex_rollout_files(
+    home: Path, for_codex_port: bool
+) -> Iterator[tuple[Path, Path, Path]]:
+    """Yield each file with its logical and physical sessions roots."""
+    roots = [home / "sessions"]
+    if for_codex_port:
+        roots.append(home / "archived_sessions")
+    for root in roots:
+        if not root.exists():
+            continue
+        if not root.is_dir():
+            detail = f"Codex sessions path is not a directory: {root}"
+            raise ResolverError("invalid_home", detail)
+        files: list[Path] = []
+        try:
+            files.extend(root.rglob("rollout-*.jsonl"))
+        except OSError:
+            pass  # Keep paths found before an unreadable directory.
+        physical_root = root.resolve()
+        for file in sorted(files, reverse=True):
+            yield root, physical_root, file
 
 
 def _codex_fallback_directory(session_file: Path) -> str | None:
@@ -700,37 +699,24 @@ def _codex_fallback_directory(session_file: Path) -> str | None:
 def _enumerate_codex_fallback(
     home: Path,
     *,
+    for_codex_port: bool = False,
     skip_ids: frozenset[str] = frozenset(),
     skip_paths: frozenset[str] = frozenset(),
 ) -> list[SessionRecord]:
     """Enumerate Codex rollout files directly from disk.
 
-    Used alone without a state database, else merged with it so rollouts
-    it has not indexed (e.g. written by ``aichat port``) still resolve.
-
-    Discovery walks rollout FILENAMES first: each session ID comes
-    from the filename, so rollouts already indexed by the database
-    (``skip_ids``/``skip_paths``, casefolded IDs and absolute paths)
-    are never opened; paginated-history segments only date their base.
+    For port queries, group unindexed paginated rollouts by their header thread ID.
     """
     from claude_code_tools import find_codex_session as codex_sessions
 
-    sessions_root = home / "sessions"
-    if not sessions_root.exists():
-        return []
-    if not sessions_root.is_dir():
-        raise ResolverError(
-            "invalid_home",
-            f"Codex sessions path is not a directory: {sessions_root}",
-        )
-
     records: list[SessionRecord] = []
     tip: dict[str, Path] = {}
-    for rollout in _codex_rollout_files(sessions_root):
+    aliases: dict[str, list[str]] = {}
+    paginated_paths: set[str] = set()
+    files = _codex_rollout_files(home, for_codex_port)
+    for sessions_root, physical_root, rollout in files:
         session_file = _absolute(rollout)
-        session_id = codex_sessions.extract_session_id_from_filename(
-            session_file.name
-        )
+        session_id = codex_sessions.extract_session_id_from_filename(session_file.name)
         if not isinstance(session_id, str) or not session_id:
             continue
         if _seg(session_file):
@@ -743,6 +729,18 @@ def _enumerate_codex_fallback(
         ):
             continue
 
+        if for_codex_port:
+            owner = paginated_thread_id(session_file)
+            if session_file.is_relative_to(physical_root):
+                session_file = sessions_root / session_file.relative_to(physical_root)
+            elif owner:
+                continue
+            if owner:
+                session_id = owner
+                paginated_paths.add(str(session_file))
+            elif sessions_root.name == "archived_sessions":
+                continue
+            aliases.setdefault(session_id.casefold(), []).append(session_file.name)
         try:
             modified, timestamp = _mtime(tip.get(session_id.casefold(), session_file))
         except ResolverError as error:
@@ -759,25 +757,22 @@ def _enumerate_codex_fallback(
                 session_file=str(session_file),
                 matched_by=None,
                 modified=modified,
-                archived=False,
+                archived=sessions_root.name == "archived_sessions",
                 _modified_timestamp=timestamp,
             )
         )
-    return _deduplicate_records(records)
+    return [
+        replace(row, _alternate_filenames=tuple(aliases[row.session_id.casefold()]))
+        if row.session_id.casefold() in aliases else row
+        for row in _deduplicate_records(records, paginated_paths)
+    ]
 
 
 def enumerate_codex_sessions(
-    home: Path, *, fallback_on_database_error: bool = False
+    home: Path, *, fallback_on_database_error: bool = False,
+    for_codex_port: bool = False,
 ) -> list[SessionRecord]:
     """Enumerate Codex sessions from SQLite merged with on-disk rollouts.
-
-    The highest-numbered state database is authoritative for session
-    metadata (title, cwd, archived) whenever present, but rollout
-    files missing from it — e.g. sessions written directly to disk by
-    ``aichat port`` — are still enumerated from the sessions tree.
-    Database records win deduplication over their disk counterparts,
-    and rollouts the database already indexed are skipped by filename
-    during disk discovery so they are never re-read.
 
     Args:
         home: Absolute Codex home directory.
@@ -785,27 +780,28 @@ def enumerate_codex_sessions(
             or locked state database degrades to disk-only rollout
             enumeration instead of raising, so valid rollouts still
             resolve during database damage or migration.
+        for_codex_port: Accept a selected leaf that names its thread in the header.
 
     Returns:
         All discovered Codex session records.
     """
     _validate_home(home)
     database = _codex_state_database(home)
-    if database is None:
-        return _apply_codex_thread_names(_enumerate_codex_fallback(home), home)
-    try:
-        database_records = _enumerate_codex_database(home, database)
-    except ResolverError as error:
-        if fallback_on_database_error and error.code in (
-            "invalid_database",
-            "unreadable_database",
-        ):
-            return _apply_codex_thread_names(
-                _enumerate_codex_fallback(home), home
-            )
-        raise
+    database_records: list[SessionRecord] = []
+    if database is not None:
+        try:
+            with codex_listing_snapshot():
+                database_records = _enumerate_codex_database(
+                    home, database, for_codex_port
+                )
+        except ResolverError as error:
+            if not fallback_on_database_error or error.code not in (
+                "invalid_database", "unreadable_database"
+            ):
+                raise
     disk_records = _enumerate_codex_fallback(
         home,
+        for_codex_port=for_codex_port,
         skip_ids=frozenset(
             record.session_id.casefold() for record in database_records
         ),
@@ -921,6 +917,7 @@ def _matches(
             record
             for record in eligible
             if lowered in Path(record.session_file).name.casefold()
+            or any(lowered in name.casefold() for name in record._alternate_filenames)
         ]
         if filenames:
             return filenames, "filename"
@@ -941,6 +938,7 @@ def resolve(
     home: str | Path | None = None,
     *,
     fallback_on_database_error: bool = False,
+    for_codex_port: bool = False,
 ) -> ResolveResult:
     """Resolve a query to one session, ambiguity, or no result.
 
@@ -954,6 +952,7 @@ def resolve(
         fallback_on_database_error: When True, a broken Codex state
             database degrades to disk-only rollout enumeration
             instead of raising a structured database error.
+        for_codex_port: Return the selected Codex rollout for a port operation.
 
     Returns:
         A tagged resolution result.
@@ -968,6 +967,7 @@ def resolve(
         else enumerate_codex_sessions(
             resolved_home,
             fallback_on_database_error=fallback_on_database_error,
+            for_codex_port=for_codex_port,
         )
     )
     matches, matched_by = _matches(records, query)

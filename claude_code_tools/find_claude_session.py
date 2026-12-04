@@ -21,8 +21,6 @@ import re
 import shlex
 import sys
 import time
-import termios
-import tty
 from datetime import datetime
 from pathlib import Path
 from typing import List, Set, Tuple, Optional
@@ -76,6 +74,8 @@ def get_session_start_timestamp(jsonl_file: Path) -> Optional[float]:
 
 def _read_key() -> str:
     """Read a single keypress (Enter/Esc)."""
+    import termios
+    import tty
     fd = sys.stdin.fileno()
     old = termios.tcgetattr(fd)
     try:

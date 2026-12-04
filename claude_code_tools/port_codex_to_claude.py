@@ -274,7 +274,7 @@ def harvest_rollout_meta(
         Dict with ``cwd``, ``branch``, ``source_id`` and ``timestamp``
         keys (values may be None when unavailable).
     """
-    history = resolve_codex_history(codex_session_file)
+    history = resolve_codex_history(codex_session_file, use_selected_rollout=True)
     file_uuid = get_session_uuid(history.newest_path.stem)
     meta: dict[str, Any] = {
         "cwd": None,
@@ -292,7 +292,10 @@ def harvest_rollout_meta(
             payload = data.get("payload")
             if not isinstance(payload, dict):
                 continue
-            is_file_meta = _session_meta_id(payload) == file_uuid
+            header_id = _session_meta_id(payload)
+            is_file_meta = header_id is not None and (
+                header_id.casefold() == file_uuid.casefold()
+            )
             if is_file_meta and not meta_authoritative:
                 for key in meta:
                     meta[key] = None
@@ -571,7 +574,7 @@ def iter_flat_messages(
     """
     # Resolve a paginated chain once so both passes read the same
     # files even if Codex starts a new segment in between.
-    history = resolve_codex_history(codex_session_file)
+    history = resolve_codex_history(codex_session_file, use_selected_rollout=True)
     boundary, goal, total = _scan_rollout(history)
     for idx, data in enumerate(_iter_rollout_records(history)):
         if idx >= total:
@@ -822,7 +825,7 @@ def port_codex_session_to_claude(
     # One resolution for every pass: a paginated session's history
     # spans several rollout files, and a broken chain raises
     # CodexHistoryChainError rather than porting a partial history.
-    history = resolve_codex_history(codex_path)
+    history = resolve_codex_history(codex_path, use_selected_rollout=True)
     meta = harvest_rollout_meta(history)
     source_id = meta["source_id"] or get_session_uuid(codex_path.stem)
     transcript = merge_and_alternate(

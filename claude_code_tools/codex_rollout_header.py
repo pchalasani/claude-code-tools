@@ -82,9 +82,6 @@ def finder_header_id(fields: dict[str, Any], source: Path) -> str:
         or fields.get("history_base") is not None
     ):
         return session_id
-    filename_ids = rollout_filename_ids(source)
-    if session_id.casefold() in filename_ids:
-        return session_id
     alternate = fields.get("session_id")
     if isinstance(alternate, str) and _is_uuid(alternate.strip()):
         if (
@@ -96,7 +93,10 @@ def finder_header_id(fields: dict[str, Any], source: Path) -> str:
     # Historical standalone copies sometimes retained the parent's header.
     # Only a canonical rollout target's filename is evidence of a copy.
     target = source.resolve() if source.is_symlink() else source
-    return codex_thread_id_from_filename(target.name) or session_id
+    target_id = codex_thread_id_from_filename(target.name)
+    if target_id and target_id != session_id.casefold():
+        return target_id
+    return session_id
 
 
 def owning_header(

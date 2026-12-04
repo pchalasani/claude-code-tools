@@ -224,6 +224,11 @@ def test_finder_uses_old_clone_filename(tmp_path: Path, shape: str) -> None:
     meta = extract_session_metadata(path)
     selected = meta["id"] if meta else extract_session_id_from_filename(path.name)
     assert selected == child
+    if shape != "legacy":
+        alias = sessions / f"rollout-2026-11-30T01-02-03-{old_id}.jsonl"
+        alias.symlink_to(path)
+        alias_meta = extract_session_metadata(alias)
+        assert alias_meta and alias_meta["id"] == child
     if shape == "session_id":
         from claude_code_tools.export_session import (
             extract_session_metadata as export_meta,
@@ -455,14 +460,18 @@ def test_finder_prefers_primary_over_filename_matching_alternate(tmp_path: Path)
 
 
 @pytest.mark.parametrize("primary", [None, " "])
-def test_export_blank_primary_uses_uuid_in_descriptive_file(
-    tmp_path: Path, primary: str | None
+@pytest.mark.parametrize("stem", ["review", "bbbb2222-2222-4222-8222-222222222222"])
+def test_export_blank_primary_uses_uuid_in_renamed_file(
+    tmp_path: Path, primary: str | None, stem: str
 ) -> None:
-    from claude_code_tools.export_session import extract_session_metadata
+    """Renaming a rollout preserves its alternate UUID in finder and export."""
+    from claude_code_tools.export_session import extract_session_metadata as export
+    from claude_code_tools.find_codex_session import extract_session_metadata as find
 
     owner = "aaaa1111-1111-4111-8111-111111111111"
-    file = tmp_path / "review.jsonl"
+    file = tmp_path / f"{stem}.jsonl"
     file.write_text(json.dumps({
         "type": "session_meta", "payload": {"id": primary, "session_id": owner},
     }) + "\n")
-    assert extract_session_metadata(file, "codex")["session_id"] == owner
+    found = find(file)
+    assert found and found["id"] == export(file, "codex")["session_id"] == owner

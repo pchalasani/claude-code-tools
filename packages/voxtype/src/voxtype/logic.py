@@ -43,7 +43,10 @@ def contains_phrase(text: str, phrase: str) -> bool:
     return _find_subsequence(normalize_words(text), normalize_words(phrase)) >= 0
 
 
-FILLER_WORDS = ("uh", "um", "uhm", "umm", "erm", "mmm", "hmm")
+FILLER_WORDS = (
+    "uh", "um", "uhm", "umm", "erm", "mmm", "hmm", "mm", "mm-hmm", "mhm",
+    "hm",
+)
 
 # Leading/trailing punctuation runs around a whitespace-delimited token
 # (underscore is a word char in \w, so it is listed explicitly).
@@ -59,12 +62,13 @@ def strip_fillers(text: str) -> str:
     fillers embedded in real words ("umbrella", "gum") are untouched.
     Returns "" if the utterance was nothing but fillers.
     """
-    kept = [
-        token
-        for token in text.split()
-        if _TOKEN_EDGE_PUNCT_RE.sub("", token).lower()
-        not in FILLER_WORDS
-    ]
+    kept: list[str] = []
+    for token in text.split():
+        word = _TOKEN_EDGE_PUNCT_RE.sub("", token).lower()
+        # "mm" after a number is millimeters ("a 10 mm bit").
+        unit = word == "mm" and kept and kept[-1][-1:].isdigit()
+        if word not in FILLER_WORDS or unit:
+            kept.append(token)
     return " ".join(kept)
 
 

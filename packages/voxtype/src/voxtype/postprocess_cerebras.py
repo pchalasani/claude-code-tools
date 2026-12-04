@@ -228,9 +228,11 @@ def build_messages(
 
 
 def completion_budget(text: str) -> int:
-    """``max_completion_tokens``: it also covers the model's reasoning."""
+    """``max_completion_tokens``: it also covers the model's reasoning,
+    which on a short take once ran past a 512-token allowance (the raw
+    text was typed instead). Unused tokens cost nothing."""
     approx_tokens = int(len(text.split()) * 4 / 3) + 1
-    return 2 * approx_tokens + 512
+    return 2 * approx_tokens + 2048
 
 
 def clean_output(text: str, raw: str = "") -> str:
