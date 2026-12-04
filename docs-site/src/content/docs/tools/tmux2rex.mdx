@@ -155,6 +155,27 @@ starts a Rex server. `restore` picks the newest snapshot taken before the
 server last started, so saves made after a crash do not hide the agents,
 and pruning keeps that snapshot however many saves follow.
 
+## Trying herdr: rex2herdr
+
+The package also installs `rex2herdr`, which recreates this machine's Rex
+sessions in a running [herdr](https://herdr.dev) server: each Rex session
+becomes a herdr workspace, each tab a tab, each pane a pane with the same
+split sizes, folder and name. Like `tmux2rex build`, it launches nothing:
+each agent's resume command waits in quotes at its pane's prompt. Rex is only
+read.
+
+```bash
+rex2herdr --plan              # print the herdr commands; change nothing
+rex2herdr                     # rebuild every session in herdr
+rex2herdr --sessions a,b      # only these sessions
+```
+
+It takes a fresh `rexsnap` snapshot unless you pass `--snapshot FILE`, skips
+sessions whose name is already a herdr workspace, and targets another herdr
+session with `--herdr-session NAME`. Floating panes become splits. Start an
+agent in herdr only after quitting its Rex copy: two copies of one
+conversation conflict.
+
 ## Safety
 
 - tmux is never written to: no keys sent, nothing renamed or killed.
