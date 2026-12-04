@@ -162,14 +162,19 @@ def wait_ready(h: HerdrApp, term: str, timeout: float = 20.0) -> str | None:
     return None
 
 
-def pane_of(h: HerdrApp, terminal: str) -> str | None:
-    """The pane that shows a terminal (``herdr-app ls``)."""
-    for s in h.spaces():
-        for t in s.get("tabs", []):
-            for term in t.get("terminals", []):
-                if term.get("terminal") == terminal:
-                    return term.get("pane")
-    return None
+def pane_of(h: HerdrApp, terminal: str, timeout: float = 5.0) -> str | None:
+    """The pane that shows a terminal (``herdr-app ls``), waiting briefly
+    for a just-created one to be listed."""
+    end = time.time() + timeout
+    while True:
+        for s in h.spaces():
+            for t in s.get("tabs", []):
+                for term in t.get("terminals", []):
+                    if term.get("terminal") == terminal:
+                        return term.get("pane")
+        if time.time() > end:
+            return None
+        time.sleep(0.3)
 
 
 def build_space(h: HerdrApp, saved: dict) -> tuple[str | None, dict[str, str], list[str]]:
@@ -280,7 +285,7 @@ def set_sizes(h: HerdrApp, space: str, mapping: dict[str, str], trees: list[dict
         return []
     sid = space.split("/")[-1]
     on = {"on": h.machine} if h.machine else {}
-    want = set(pane_rect)
+    want = {pane.split("/")[-1] for pane in mapping.values()}
     for _ in range(3):
         # The window saves its layout asynchronously: wait until every new
         # pane is in the document, or writing it would drop the late ones.
