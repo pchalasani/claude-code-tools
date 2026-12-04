@@ -115,7 +115,8 @@ def wait_ready(h: Herdr, pane: str, timeout: float = 20.0) -> bool:
             capture_output=True,
             text=True,
         )
-        text = r.stdout if r.returncode == 0 else None
+        # Digits blanked, so a prompt's ticking clock still counts as settled.
+        text = re.sub(r"\d", "0", r.stdout) if r.returncode == 0 else None
         if text and text.strip() and text == last and idle_shell(h, pane):
             calm += 1
             if calm >= 3:
@@ -247,6 +248,10 @@ def migrate(
             continue
         if saved["label"] in existing:
             skipped.append({"session": saved["label"], "why": "a workspace has that name"})
+            continue
+        if saved["label"].startswith("-"):
+            skipped.append({"session": saved["label"],
+                            "why": "herdr would read a name starting with - as an option"})
             continue
         if building(saved["label"]) in existing:
             skipped.append({"session": saved["label"],
