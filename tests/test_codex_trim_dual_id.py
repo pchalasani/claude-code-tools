@@ -506,3 +506,38 @@ def test_export_ignores_malformed_header_after_owner(tmp_path: Path) -> None:
     metadata = extract_session_metadata(path, "codex")
     assert metadata["session_id"] == owner
     assert metadata["derivation_type"] is None
+
+
+def test_copy_of_renamed_fork_ignores_parent_named_link(tmp_path: Path) -> None:
+    """Opening the same renamed copy through a link preserves the same owner."""
+    from claude_code_tools.export_session import extract_session_metadata as export
+
+    owner = "aaaa1111-1111-4111-8111-111111111111"
+    parent = "bbbb2222-2222-4222-8222-222222222222"
+    clone = "cccc3333-3333-4333-8333-333333333333"
+    path = tmp_path / "review.jsonl"
+    alias = tmp_path / f"rollout-2026-11-30T01-00-00-{parent}.jsonl"
+    rows = [
+        {"type": "session_meta", "payload": {"session_id": sid, "cwd": cwd}}
+        for sid, cwd in [(owner, "/child"), (parent, "/parent")]
+    ]
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    alias.symlink_to(path)
+    result = tmp_path / f"{clone}.jsonl"
+    shutil.copyfile(alias, result)
+    update_session_id_in_file(result, clone, "codex", alias)
+    rewritten = [json.loads(line) for line in result.read_text().splitlines()]
+    assert rewritten[0]["payload"] == {"session_id": clone, "cwd": "/child"}
+    assert rewritten[1] == rows[1]
+    assert export(alias, "codex")["session_id"] == owner
+
+
+def test_renamed_single_key_copy_exports_stored_id(tmp_path: Path) -> None:
+    from claude_code_tools.export_session import extract_session_metadata as export
+
+    owner = "aaaa1111-1111-4111-8111-111111111111"
+    path = tmp_path / "review.jsonl"
+    path.write_text(json.dumps({
+        "type": "session_meta", "payload": {"session_id": owner},
+    }) + "\n")
+    assert export(path, "codex")["session_id"] == owner
