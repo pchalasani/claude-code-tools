@@ -105,11 +105,12 @@ def rollout_header_id(
 def owning_header(
     lines: Iterable[str], source: Path | None
 ) -> tuple[int, dict[str, Any]] | None:
-    """Find the source filename's header, falling back to the first header."""
+    """Match the physical filename, then prefer a header without a known child."""
     source_id = rollout_filename_id(source) if source is not None else None
     first = None
     first_with_id = None
-    first_with_uuid = None
+    headers_by_id: dict[str, tuple[int, dict[str, Any]]] = {}
+    parent_ids: set[str] = set()
     for number, line in enumerate(lines, start=1):
         try:
             record = json.loads(line)
@@ -127,19 +128,26 @@ def owning_header(
             continue
         if first_with_id is None:
             first_with_id = number, record
-        if _is_uuid(session_id) and first_with_uuid is None:
-            first_with_uuid = number, record
-            if source_id is None:
-                return first_with_uuid
-        if session_id.casefold() == source_id:
+        identity = session_id.casefold()
+        if identity == source_id:
             return number, record
-    return first_with_uuid or first_with_id or first
+        if _is_uuid(identity):
+            headers_by_id.setdefault(identity, (number, record))
+            parent = fields.get("forked_from_id")
+            if isinstance(parent, str) and parent.casefold() != identity:
+                parent_ids.add(parent.casefold())
+    for identity, header in headers_by_id.items():
+        if identity not in parent_ids:
+            return header
+    return next(iter(headers_by_id.values()), first_with_id or first)
 
 
 def rebind_header(record: dict[str, Any], new_id: str) -> None:
-    """Replace the identity keys present on a single owning header."""
+    """Rebind the owning header, using id when neither spelling exists."""
     fields = header_fields(record)
-    if fields is not None:
-        for key in ("id", "session_id"):
-            if key in fields:
-                fields[key] = new_id
+    if fields is None:
+        return
+    if "id" in fields or "session_id" not in fields:
+        fields["id"] = new_id
+    if "session_id" in fields:
+        fields["session_id"] = new_id

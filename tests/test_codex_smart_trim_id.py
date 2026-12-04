@@ -10,6 +10,24 @@ from claude_code_tools import find_codex_session as finder
 from claude_code_tools import node_menu_ui
 
 
+def test_clone_adds_primary_id_to_header_without_identity(tmp_path: Path) -> None:
+    """A copy of an ID-less session stores its new filename UUID in the header."""
+    from claude_code_tools.session_utils import get_session_uuid
+
+    parent = "11111111-1111-4111-8111-111111111111"
+    source = tmp_path / f"rollout-2026-11-30T01-02-03-{parent}.jsonl"
+    header = {"type": "session_meta", "payload": {"cwd": str(tmp_path)}}
+    source.write_text(json.dumps(header) + "\n")
+    finder.clone_session(str(source), parent, str(tmp_path), shell_mode=True)
+    (clone,) = set(tmp_path.glob("*.jsonl")) - {source}
+    clone_id = get_session_uuid(clone.name)
+    assert clone_id and clone_id != parent
+    assert json.loads(clone.read_text())["payload"] == {
+        "cwd": str(tmp_path), "id": clone_id,
+    }
+    assert json.loads(source.read_text()) == header
+
+
 @pytest.mark.parametrize("action", ["resume", "cancel"])
 def test_smart_trim_updates_output_identity_before_confirmation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, action: str

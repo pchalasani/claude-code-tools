@@ -541,3 +541,34 @@ def test_renamed_single_key_copy_exports_stored_id(tmp_path: Path) -> None:
         "type": "session_meta", "payload": {"session_id": owner},
     }) + "\n")
     assert export(path, "codex")["session_id"] == owner
+
+
+def test_trim_renamed_fork_with_recorded_parent(tmp_path: Path) -> None:
+    """Explicit parent IDs identify the owning leaf after a rollout is renamed."""
+    grandparent = "aaaa1111-1111-4111-8111-111111111111"
+    parent = "bbbb2222-2222-4222-8222-222222222222"
+    child = "cccc3333-3333-4333-8333-333333333333"
+    source = tmp_path / "review.jsonl"
+    headers = [
+        {"type": "session_meta", "payload": fields}
+        for fields in [
+            {"id": grandparent},
+            {"id": parent, "forked_from_id": grandparent},
+            {"id": child, "forked_from_id": parent},
+        ]
+    ]
+    turn = {"type": "response_item", "payload": {
+        "type": "message", "role": "assistant",
+        "content": [{"type": "output_text", "text": "x" * 8000}],
+    }}
+    source.write_text("".join(json.dumps(row) + "\n" for row in [*headers, turn]))
+    result = trim_and_create_session(
+        "codex", source, None, 1000, output_dir=tmp_path / "copies",
+        trim_assistant_messages=1,
+    )
+    copied = Path(result["output_file"]).read_text().splitlines()
+    records = [json.loads(row) for row in copied[:3]]
+    assert records[0]["payload"] == {
+        "id": result["session_id"], "forked_from_id": parent,
+    }
+    assert records[1:] == headers[:2]
