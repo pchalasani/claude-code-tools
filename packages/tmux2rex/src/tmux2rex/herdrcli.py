@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -21,8 +22,8 @@ typical use (on each machine, with herdr running there):
   rex2herdr --sessions a,b      # only these sessions
 
 Each pane gets its agent's resume command typed in quotes at the prompt,
-never run: delete the quotes (or the whole line) when you want it. Rex is
-only read. Start an agent in herdr only after quitting its Rex copy: two
+never run. To run one, put "eval " in front of it (Ctrl-A, type eval and
+a space, Enter); to drop it, clear the line (Ctrl-U). Rex is only read. Start an agent in herdr only after quitting its Rex copy: two
 copies of one conversation conflict.
 """
 
@@ -52,7 +53,8 @@ def main(argv: list[str] | None = None) -> int:
         if a.snapshot:
             snap = json.loads(Path(a.snapshot).read_text())
         else:
-            if a.server and not a.server.startswith("unix://"):
+            target = a.server or os.environ.get("REX_SERVER")
+            if target and not target.startswith("unix://"):
                 raise RuntimeError(
                     "agents are found from this machine's processes: run rex2herdr "
                     "on the machine whose Rex server holds the sessions"

@@ -161,8 +161,8 @@ The package also installs `rex2herdr`, which recreates this machine's Rex
 sessions in a running [herdr](https://herdr.dev) server: each Rex session
 becomes a herdr workspace, each tab a tab, each pane a pane with the same
 split sizes, folder and name. Like `tmux2rex build`, it launches nothing:
-each agent's resume command waits in quotes at its pane's prompt. Rex is only
-read.
+each agent's resume command waits in quotes at its pane's prompt. To run one,
+put `eval ` in front of it and press Enter. Rex is only read.
 
 ```bash
 rex2herdr --plan              # print the herdr commands; change nothing

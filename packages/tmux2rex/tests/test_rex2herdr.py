@@ -61,8 +61,8 @@ def test_plan_mirrors_layout_and_queues_quoted(tmp_path):
     assert "workspace create" in cmds and "workspace rename planned:w1 proj" in cmds
     assert "tab rename" in cmds and "main" in cmds
     # Rex's ratio is the first part's share; herdr's --ratio is the same.
-    assert "--direction right --ratio 0.7000" in cmds
-    assert "--direction down --ratio 0.2500" in cmds
+    assert "--direction right --ratio 0.7" in cmds
+    assert "--direction down --ratio 0.25" in cmds
     # Built under a temporary name, renamed to the session's when complete.
     assert "'proj (rex2herdr: incomplete)'" in cmds and "workspace rename" in cmds
     assert "pane rename" in cmds and "notes" in cmds

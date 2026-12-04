@@ -140,12 +140,16 @@ def exact_ratios(node: dict, out: dict | None = None) -> dict[tuple[str, str], f
     return out
 
 
-def build_session(h: Herdr, saved: dict) -> tuple[dict[str, str], list[str]]:
+def build_session(
+    h: Herdr, saved: dict
+) -> tuple[str | None, dict[str, str], list[str]]:
     """Create one herdr workspace mirroring a saved Rex session.
 
     Returns:
-        A map from Rex block ids to herdr pane ids, and notes about what
-        could not be carried over.
+        The new workspace id (None if the session had no tabs), a map from
+        Rex block ids to herdr pane ids, and notes about what could not be
+        carried over. The workspace keeps its temporary name: ``migrate``
+        renames it once its commands are typed.
     """
     by_id = {b["block_id"]: b for b in saved["blocks"]}
 
@@ -190,7 +194,7 @@ def build_session(h: Herdr, saved: dict) -> tuple[dict[str, str], list[str]]:
             res = h(
                 "pane", "split", mapping[anchor], *cwd(new),
                 "--direction", "right" if side == "right" else "down",
-                "--ratio", f"{ratio:.4f}", "--no-focus",
+                "--ratio", repr(ratio), "--no-focus",
             )
             mapping[new] = res["pane"]["pane_id"]
         for b in floats:
@@ -202,9 +206,7 @@ def build_session(h: Herdr, saved: dict) -> tuple[dict[str, str], list[str]]:
         for old in order + floats:
             if _named(by_id.get(old, {}).get("label")):
                 h("pane", "rename", mapping[old], by_id[old]["label"])
-    if ws is not None:
-        h("workspace", "rename", ws, saved["label"])
-    return mapping, notes
+    return ws, mapping, notes
 
 
 def building(label: str) -> str:
@@ -245,9 +247,11 @@ def migrate(
                             "why": "an incomplete earlier build is still there; "
                             "close that workspace and run again"})
             continue
-        mapping, more = build_session(h, saved)
-        built.append(saved["label"])
+        ws, mapping, more = build_session(h, saved)
         notes += [f"{saved['label']}: {n}" for n in more]
+        if ws is None:
+            skipped.append({"session": saved["label"], "why": "it has no tabs"})
+            continue
         for b in saved["blocks"]:
             cmd = b.get("command")
             pane = mapping.get(b["block_id"])
@@ -268,5 +272,9 @@ def migrate(
             h("pane", "send-text", pane, quote(cmd))
             queued.append({"pane": b["key"], "herdr_pane": pane, "command": cmd,
                            "exact": bool(b.get("exact"))})
+        # Only now does it take the session's name: a run that stopped
+        # halfway leaves the temporary name, and a retry says so.
+        h("workspace", "rename", ws, saved["label"])
+        built.append(saved["label"])
     return {"ran": True, "built": built, "skipped": skipped, "queued": queued,
             "notes": notes}
