@@ -557,7 +557,10 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
                 # identity and lineage describe a different session.
                 if (
                     owner_line is not None and number != owner_line
-                    and header_fields(data) is not None
+                    and (
+                        data.get("type") == "session_meta"
+                        or header_fields(data) is not None
+                    )
                 ):
                     continue
 

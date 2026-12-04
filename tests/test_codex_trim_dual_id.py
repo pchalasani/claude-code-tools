@@ -490,3 +490,19 @@ def test_export_reverted_leaf_uses_stable_thread_id(tmp_path: Path) -> None:
         "payload": {"history_mode": "paginated", "session_id": thread},
     }) + "\n")
     assert extract_session_metadata(path, "codex")["session_id"] == thread
+
+
+def test_export_ignores_malformed_header_after_owner(tmp_path: Path) -> None:
+    """A damaged replay record cannot replace the owning header or its lineage."""
+    from claude_code_tools.export_session import extract_session_metadata
+
+    owner = "aaaa1111-1111-4111-8111-111111111111"
+    path = tmp_path / f"rollout-2026-11-30T01-00-00-{owner}.jsonl"
+    rows = [
+        {"type": "session_meta", "payload": {"id": owner, "cwd": "/child"}},
+        {"type": "session_meta", "payload": None, "trim_metadata": {}},
+    ]
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    metadata = extract_session_metadata(path, "codex")
+    assert metadata["session_id"] == owner
+    assert metadata["derivation_type"] is None
