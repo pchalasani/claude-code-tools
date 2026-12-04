@@ -106,10 +106,13 @@ def owning_header(
     lines: Iterable[str], source: Path | None
 ) -> tuple[int, dict[str, Any]] | None:
     """Match the physical filename, then prefer a header without a known child."""
-    source_id = rollout_filename_id(source) if source is not None else None
+    target = source.resolve() if source is not None and source.is_symlink() else source
+    canonical_id = codex_thread_id_from_filename(target.name) if target else None
+    source_id = rollout_filename_id(target) if target else None
     first = None
     first_with_id = None
     headers_by_id: dict[str, tuple[int, dict[str, Any]]] = {}
+    unnamed_children: dict[str, tuple[int, dict[str, Any]]] = {}
     parent_ids: set[str] = set()
     for number, line in enumerate(lines, start=1):
         try:
@@ -124,20 +127,31 @@ def owning_header(
         if first is None:
             first = number, record
         session_id = header_id(fields)
+        identity = session_id.casefold()
+        parent = fields.get("forked_from_id")
+        if isinstance(parent, str):
+            parent = parent.strip().casefold()
+            if _is_uuid(parent) and parent != identity:
+                parent_ids.add(parent)
+                if not _is_uuid(identity):
+                    unnamed_children.setdefault(parent, (number, record))
         if not session_id:
             continue
         if first_with_id is None:
             first_with_id = number, record
-        identity = session_id.casefold()
-        if identity == source_id:
+        if identity == canonical_id:
             return number, record
         if _is_uuid(identity):
             headers_by_id.setdefault(identity, (number, record))
-            parent = fields.get("forked_from_id")
-            if isinstance(parent, str) and parent.casefold() != identity:
-                parent_ids.add(parent.casefold())
+    # A bare UUID filename is also used for backups. It can break a tie,
+    # but cannot make an explicitly replayed parent the owner.
+    if source_id and source_id in headers_by_id and source_id not in parent_ids:
+        return headers_by_id[source_id]
     for identity, header in headers_by_id.items():
         if identity not in parent_ids:
+            return header
+    for parent, header in unnamed_children.items():
+        if parent in headers_by_id:
             return header
     return next(iter(headers_by_id.values()), first_with_id or first)
 

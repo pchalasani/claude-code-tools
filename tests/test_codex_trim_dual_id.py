@@ -543,12 +543,16 @@ def test_renamed_single_key_copy_exports_stored_id(tmp_path: Path) -> None:
     assert export(path, "codex")["session_id"] == owner
 
 
-def test_trim_renamed_fork_with_recorded_parent(tmp_path: Path) -> None:
+@pytest.mark.parametrize("child_has_id", [True, False])
+@pytest.mark.parametrize("parent_named", [True, False])
+def test_trim_renamed_fork_with_recorded_parent(
+    tmp_path: Path, child_has_id: bool, parent_named: bool
+) -> None:
     """Explicit parent IDs identify the owning leaf after a rollout is renamed."""
     grandparent = "aaaa1111-1111-4111-8111-111111111111"
     parent = "bbbb2222-2222-4222-8222-222222222222"
     child = "cccc3333-3333-4333-8333-333333333333"
-    source = tmp_path / "review.jsonl"
+    source = tmp_path / (f"{parent}.jsonl" if parent_named else "review.jsonl")
     headers = [
         {"type": "session_meta", "payload": fields}
         for fields in [
@@ -557,6 +561,8 @@ def test_trim_renamed_fork_with_recorded_parent(tmp_path: Path) -> None:
             {"id": child, "forked_from_id": parent},
         ]
     ]
+    if not child_has_id:
+        del headers[-1]["payload"]["id"]
     turn = {"type": "response_item", "payload": {
         "type": "message", "role": "assistant",
         "content": [{"type": "output_text", "text": "x" * 8000}],
