@@ -190,13 +190,13 @@ def build_space(h: HerdrApp, saved: dict) -> tuple[str | None, dict[str, str], l
             continue
         first = order[0]
         if space is None:
-            res = h.do("space.new", name=core.building(saved["label"], TOOL),
-                       machine=h.machine, folder=folder(first), tab=label_of(w),
-                       focus=False)
+            res = _with_folder(h, notes, "space.new", folder(first),
+                               name=core.building(saved["label"], TOOL),
+                               machine=h.machine, tab=label_of(w), focus=False)
             space = res["space"]
         else:
-            res = h.do("tab.new", space=space, folder=folder(first), name=label_of(w),
-                       focus=False)
+            res = _with_folder(h, notes, "tab.new", folder(first), space=space,
+                               name=label_of(w), focus=False)
         term = res["terminal"]
         root = res.get("pane") or (f"planned-root-{term}" if h.plan else pane_of(h, term))
         if not root:
@@ -233,6 +233,19 @@ def shell_cwd(h: HerdrApp, term: str) -> str:
     return ((info.get("foreground") or {}).get("cwd") or info.get("cwd") or "").rstrip("/")
 
 
+def _with_folder(h: HerdrApp, notes: list[str], command: str, folder: str | None,
+                 **args: object) -> dict:
+    """Run a command that opens a terminal in ``folder``; if Herdr refuses
+    the folder (gone since the snapshot), open it in the default one."""
+    try:
+        return h.do(command, folder=folder, **args)
+    except RuntimeError:
+        if not folder:
+            raise
+        notes.append(f"folder {folder} refused (gone?); opened in the default one")
+        return h.do(command, **args)
+
+
 def goto_folder(h: HerdrApp, term: str, want: str) -> str | None:
     """``cd`` a new terminal's shell into ``want`` unless it is there; check
     that it got there."""
@@ -267,12 +280,21 @@ def set_sizes(h: HerdrApp, space: str, mapping: dict[str, str], trees: list[dict
         return []
     sid = space.split("/")[-1]
     on = {"on": h.machine} if h.machine else {}
+    want = set(pane_rect)
     for _ in range(3):
-        doc = h.rpc("doc.get", {"name": "herdr-app", **on})
-        value, version = doc.get("value"), doc.get("version", 0)
-        target = next((s for s in (value or {}).get("spaces", []) if s.get("id") == sid), None)
-        if target is None:
-            return ["layout document has no such space; sizes left equal"]
+        # The window saves its layout asynchronously: wait until every new
+        # pane is in the document, or writing it would drop the late ones.
+        end = time.time() + 10
+        while True:
+            doc = h.rpc("doc.get", {"name": "herdr-app", **on})
+            value, version = doc.get("value"), doc.get("version", 0)
+            target = next((s for s in (value or {}).get("spaces", []) if s.get("id") == sid),
+                          None)
+            if target is not None and want <= _block_ids(target):
+                break
+            if time.time() > end:
+                return ["layout document never showed every pane; sizes left equal"]
+            time.sleep(0.5)
         for tab in target.get("tabs", []):
             _weigh(tab.get("root") or {}, pane_rect)
         try:
@@ -281,6 +303,21 @@ def set_sizes(h: HerdrApp, space: str, mapping: dict[str, str], trees: list[dict
         except RuntimeError:
             continue  # someone changed the document meanwhile: read it again
     return ["layout document kept changing; sizes left equal"]
+
+
+def _block_ids(space: dict) -> set[str]:
+    """Ids of the panes in a space's tabs, from the layout document."""
+    out: set[str] = set()
+
+    def walk(n: dict) -> None:
+        if n.get("type") == "block" and n.get("id"):
+            out.add(n["id"])
+        for c in n.get("children", []):
+            walk(c)
+
+    for tab in space.get("tabs", []):
+        walk(tab.get("root") or {})
+    return out
 
 
 def _weigh(node: dict, pane_rect: dict[str, list[float]]) -> tuple[float, float, float, float] | None:

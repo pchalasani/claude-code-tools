@@ -128,5 +128,8 @@ def main_hc(argv: list[str] | None = None) -> int:
     )
 
 
+# Older launchers of rex2herdr import ``main``.
+main = main_herdr
+
 if __name__ == "__main__":
     sys.exit(main_herdr())
