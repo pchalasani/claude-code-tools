@@ -19,7 +19,11 @@ from typing import Optional, Set, Tuple
 
 from . import trim_session_claude as claude_processor
 from . import trim_session_codex as codex_processor
-from .session_utils import get_claude_home, resolve_session_path
+from .session_utils import (
+    detect_agent_from_content,
+    get_claude_home,
+    resolve_session_path,
+)
 from .session_lineage import get_full_lineage_chain
 from .codex_rollout_header import owning_header, rebind_header
 
@@ -417,8 +421,8 @@ def detect_agent(input_file: Path) -> str:
             if indicator is not None:
                 return indicator
 
-    # Default to claude if uncertain
-    return "claude"
+    # Legacy Codex rollouts predate session_meta and response_item.
+    return detect_agent_from_content(input_file, max_lines=20) or "claude"
 
 
 def create_placeholder(tool_name: str, original_length: int) -> str:

@@ -1,6 +1,7 @@
 """The finder's smart-trim output must resume its new filename identity (#276)."""
 
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -8,6 +9,38 @@ import pytest
 
 from claude_code_tools import find_codex_session as finder
 from claude_code_tools import node_menu_ui
+
+
+def test_standalone_smart_trim_rebinds_legacy_codex(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A legacy Codex trim retains its rollout format and gets a fresh UUID."""
+    from claude_code_tools import smart_trim
+    from claude_code_tools.session_utils import get_session_uuid
+
+    parent = "11111111-1111-4111-8111-111111111111"
+    source = tmp_path / f"rollout-2025-08-27T01-02-03-{parent}.jsonl"
+    header = {"id": parent, "timestamp": "2025-08-27T01:02:03Z", "git": {}}
+    message = {
+        "type": "message", "role": "assistant",
+        "content": [{"type": "output_text", "text": "X" * 8000}],
+    }
+    source.write_text(json.dumps(header) + "\n" + json.dumps(message) + "\n")
+    dest = tmp_path / "output"
+    monkeypatch.setattr(
+        sys, "argv", ["smart-trim", str(source), "--output-dir", str(dest)]
+    )
+    monkeypatch.setattr(
+        smart_trim, "identify_trimmable_lines_cli",
+        lambda *args, **kwargs: [(1, "long output", "text")],
+    )
+    smart_trim.main()
+    (output,) = dest.rglob("*.jsonl")
+    copied = json.loads(output.read_text().splitlines()[0])
+    assert copied["id"] == get_session_uuid(output.name) != parent
+    assert output.name.startswith("rollout-")
+    assert copied["trim_metadata"]["trim_params"]["cli_type"] == "codex"
+    assert copied["trim_metadata"]["stats"]["num_lines_trimmed"] == 1
 
 
 def test_clone_adds_primary_id_to_header_without_identity(tmp_path: Path) -> None:
