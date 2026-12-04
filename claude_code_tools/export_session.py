@@ -10,8 +10,7 @@ from pathlib import Path
 from typing import Any, Iterator, Optional, Union
 
 from claude_code_tools.codex_rollout_header import (
-    filename_checked_id, finder_header_id, header_fields, owning_header,
-    rollout_filename_ids,
+    header_fields, owning_header, rollout_header_id,
 )
 from claude_code_tools.codex_history_chain import (
     CodexHistory,
@@ -527,8 +526,6 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
     # Track session start timestamp from JSON metadata
     session_start_timestamp: str | None = None
 
-    filename_ids = rollout_filename_ids(session_file) if agent == "codex" else ()
-
     try:
         with open(
             session_file, "r", encoding="utf-8", errors="replace"
@@ -645,10 +642,9 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
                         metadata["branch"] = git_info["branch"]
                     if _nonempty_str(payload.get("cwd")):
                         metadata["cwd"] = payload["cwd"]
-                    if "id" in payload:
-                        session_id = finder_header_id(payload, session_file)
-                    else:
-                        session_id = filename_checked_id(payload, filename_ids)
+                    session_id = rollout_header_id(
+                        payload, session_file, for_export=True
+                    )
                     if session_id:
                         metadata["session_id"] = session_id
                     if _is_codex_subagent_payload(payload):

@@ -32,7 +32,7 @@ from claude_code_tools.session_menu import (
 )
 from claude_code_tools.node_menu_ui import run_node_menu_ui
 from claude_code_tools.codex_rollout_header import (
-    finder_header_id, header_fields, owning_header,
+    header_fields, owning_header, rollout_header_id,
 )
 from claude_code_tools.codex_history_chain import (
     codex_listing_snapshot,
@@ -139,7 +139,7 @@ def extract_session_metadata(session_file: Path) -> Optional[dict]:
     git_info = payload.get("git")
     branch = git_info.get("branch") if isinstance(git_info, dict) else None
     return {
-        "id": finder_header_id(payload, session_file),
+        "id": rollout_header_id(payload, session_file),
         "cwd": _string_or_empty(payload.get("cwd")),
         "branch": _string_or_empty(branch),
         "timestamp": _string_or_empty(payload.get("timestamp")),

@@ -74,14 +74,24 @@ def filename_checked_id(
     return None
 
 
-def finder_header_id(fields: dict[str, Any], source: Path) -> str:
-    """Choose the native UUID, accounting for stale standalone rollout copies."""
+def rollout_header_id(
+    fields: dict[str, Any], source: Path, *, for_export: bool = False
+) -> str:
+    """Choose the thread ID, preserving export's historical filename fallback."""
     session_id = header_id(fields)
     if (
         fields.get("history_mode") == "paginated"
         or fields.get("history_base") is not None
     ):
         return session_id
+    target = source.resolve() if source.is_symlink() else source
+    if for_export and "id" not in fields:
+        # Old standalone copies may carry only their parent's session_id.
+        # A link named after that parent cannot corroborate the stored ID.
+        filename_ids = rollout_filename_ids(source)
+        if filename_ids and session_id.casefold() == filename_ids[0]:
+            return session_id
+        return target.stem
     alternate = fields.get("session_id")
     if isinstance(alternate, str) and _is_uuid(alternate.strip()):
         if (
@@ -92,7 +102,6 @@ def finder_header_id(fields: dict[str, Any], source: Path) -> str:
             return session_id
     # Historical standalone copies sometimes retained the parent's header.
     # Only a canonical rollout target's filename is evidence of a copy.
-    target = source.resolve() if source.is_symlink() else source
     target_id = codex_thread_id_from_filename(target.name)
     if target_id and target_id != session_id.casefold():
         return target_id

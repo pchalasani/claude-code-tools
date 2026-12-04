@@ -236,6 +236,7 @@ def test_finder_uses_old_clone_filename(tmp_path: Path, shape: str) -> None:
         from claude_code_tools.session_resolution import resolve_session_query
 
         assert export_meta(path, "codex")["session_id"] == path.stem
+        assert export_meta(alias, "codex")["session_id"] == path.stem
 
         resolved = resolve_session_query(
             child, agent="codex", codex_home=str(tmp_path),
@@ -475,3 +476,17 @@ def test_export_blank_primary_uses_uuid_in_renamed_file(
     }) + "\n")
     found = find(file)
     assert found and found["id"] == export(file, "codex")["session_id"] == owner
+
+
+def test_export_reverted_leaf_uses_stable_thread_id(tmp_path: Path) -> None:
+    """A paginated leaf can store its only thread UUID under session_id."""
+    from claude_code_tools.export_session import extract_session_metadata
+
+    thread = "aaaa1111-1111-4111-8111-111111111111"
+    leaf = "bbbb2222-2222-4222-8222-222222222222"
+    path = tmp_path / f"rollout-2026-11-30T01-00-00-{leaf}.jsonl"
+    path.write_text(json.dumps({
+        "type": "session_meta",
+        "payload": {"history_mode": "paginated", "session_id": thread},
+    }) + "\n")
+    assert extract_session_metadata(path, "codex")["session_id"] == thread
