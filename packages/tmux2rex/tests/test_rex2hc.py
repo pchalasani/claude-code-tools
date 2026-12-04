@@ -4,14 +4,13 @@ checked by hand against it.)"""
 
 from __future__ import annotations
 
-from tests.test_rex2herdr import _snap
 from tmux2rex.rex2hc import HerdrApp, _weigh, migrate
 
 
-def test_plan_builds_on_the_machine_and_prefills_quoted(tmp_path):
+def test_plan_builds_on_the_machine_and_prefills_quoted(tmp_path, make_snap):
     h = HerdrApp(plan=True, machine="moby", app="/nonexistent/herdr-app",
                  hc="/nonexistent/herdr-core")
-    res = migrate(h, _snap(tmp_path))
+    res = migrate(h, make_snap(tmp_path))
     cmds = "\n".join(h.printed)
     assert res["built"] == ["proj"]
     assert "space.new" in cmds and '"machine": "moby"' in cmds and '"focus": false' in cmds

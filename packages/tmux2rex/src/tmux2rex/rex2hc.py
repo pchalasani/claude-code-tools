@@ -130,7 +130,8 @@ class HerdrApp:
         # The shell runs a builtin that puts the quoted command on its command
         # line (zsh) or in its history (bash): nothing else runs.
         self.hc("send", term, _PREFILL[shell].format(shlex.quote(text)))
-        return None if shell == "zsh" else "bash: press Up to get the command"
+        # bash: the command is the newest history entry; Up brings it back.
+        return None
 
     def finish(self, handle: object, label: str) -> None:
         """Give the finished space its real name."""
@@ -197,13 +198,11 @@ def build_space(h: HerdrApp, saved: dict) -> tuple[str | None, dict[str, str], l
             res = h.do("tab.new", space=space, folder=folder(first), name=label_of(w),
                        focus=False)
         term = res["terminal"]
-        mapping[first] = res.get("pane") or (
-            f"planned-root-{term}" if h.plan else pane_of(h, term)
-        )
-        if not mapping[first]:
-            notes.append(f"tab {label_of(w) or '?'}: its pane was not found")
+        root = res.get("pane") or (f"planned-root-{term}" if h.plan else pane_of(h, term))
+        if not root:
+            notes.append(f"tab {label_of(w) or '?'}: its pane was not found; tab left as is")
             continue
-        h.term[mapping[first]] = term
+        mapping[first], h.term[root] = root, term
         for anchor, new, side, _pct in split_plan(tree):
             res = h.do("pane.split", direction="right" if side == "right" else "down",
                        pane=mapping[anchor])
@@ -228,14 +227,28 @@ def build_space(h: HerdrApp, saved: dict) -> tuple[str | None, dict[str, str], l
     return space, mapping, notes
 
 
+def shell_cwd(h: HerdrApp, term: str) -> str:
+    """The folder the terminal's shell is in now (not where it started)."""
+    info = h.hc("get", term)
+    return ((info.get("foreground") or {}).get("cwd") or info.get("cwd") or "").rstrip("/")
+
+
 def goto_folder(h: HerdrApp, term: str, want: str) -> str | None:
-    """``cd`` a new terminal's shell into ``want`` unless it is there."""
+    """``cd`` a new terminal's shell into ``want`` unless it is there; check
+    that it got there."""
+    if core.CONTROL.search(want):
+        return "folder name has control characters; not typed"
     if wait_ready(h, term) is None:
         return "shell not ready; folder not set"
-    if (h.hc("get", term).get("cwd") or "").rstrip("/") == want.rstrip("/"):
+    if shell_cwd(h, term) == want.rstrip("/"):
         return None
     h.hc("send", term, f"cd -- {shlex.quote(want)}")
-    return None
+    end = time.time() + 5
+    while time.time() < end:
+        if shell_cwd(h, term) == want.rstrip("/"):
+            return None
+        time.sleep(0.3)
+    return f"could not cd to {want} (gone?); its command was queued where the pane is"
 
 
 def set_sizes(h: HerdrApp, space: str, mapping: dict[str, str], trees: list[dict]) -> list[str]:

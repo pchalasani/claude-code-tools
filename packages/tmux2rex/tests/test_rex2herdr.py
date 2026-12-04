@@ -14,48 +14,9 @@ import pytest
 from tmux2rex.rex2herdr import Herdr, migrate
 
 
-def _snap(tmp_path) -> dict:
-    a, b, c = (tmp_path / n for n in ("a", "b", "c"))
-    for d in (a, b, c):
-        d.mkdir(exist_ok=True)
-    tree = {
-        "split": {
-            "direction": "horizontal",
-            "ratio": 0.7,
-            "before": {"block_id": "block:A", "rect": [0, 0, 0.7, 1]},
-            "after": {
-                "split": {
-                    "direction": "vertical",
-                    "ratio": 0.25,
-                    "before": {"block_id": "block:B", "rect": [0.7, 0, 0.3, 0.25]},
-                    "after": {"block_id": "block:C", "rect": [0.7, 0.25, 0.3, 0.75]},
-                }
-            },
-        }
-    }
-    win = {
-        "window_id": "window:1",
-        "label": "main",
-        "layers": [{"kind": "tiled", "layout": tree, "blocks": []}],
-    }
-    blocks = [
-        {"block_id": "block:A", "key": "proj/A", "label": "notes",
-         "pane_current_path": str(a), "command": "cd /x && sleep 4242",
-         "exact": True},
-        {"block_id": "block:B", "key": "proj/B", "label": "shell",
-         "pane_current_path": str(b), "command": None},
-        {"block_id": "block:C", "key": "proj/C", "label": "shell",
-         "pane_current_path": str(c),
-         "command": "# codex was running here, but it cannot be resumed: x",
-         "exact": False},
-    ]
-    return {"sessions": [{"session_id": "session:1", "label": "proj",
-                          "windows": [win], "blocks": blocks}]}
-
-
-def test_plan_mirrors_layout_and_queues_quoted(tmp_path):
+def test_plan_mirrors_layout_and_queues_quoted(tmp_path, make_snap):
     h = Herdr(plan=True, herdr="/nonexistent/herdr")
-    res = migrate(h, _snap(tmp_path))
+    res = migrate(h, make_snap(tmp_path))
     cmds = "\n".join(h.printed)
     assert res["built"] == ["proj"]
     assert "workspace create" in cmds and "workspace rename planned:w1 proj" in cmds
@@ -77,7 +38,7 @@ HERDR = shutil.which("herdr")
 
 
 @pytest.mark.skipif(not HERDR, reason="needs herdr")
-def test_rebuild_in_throwaway_herdr_session(tmp_path):
+def test_rebuild_in_throwaway_herdr_session(tmp_path, make_snap):
     name = f"r2h-{uuid.uuid4().hex[:6]}"
     server = subprocess.Popen([HERDR, "--session", name, "server"],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -89,7 +50,7 @@ def test_rebuild_in_throwaway_herdr_session(tmp_path):
                               capture_output=True).returncode == 0:
                 break
             time.sleep(0.3)
-        res = migrate(h, _snap(tmp_path))
+        res = migrate(h, make_snap(tmp_path))
         assert res["built"] == ["proj"] and len(res["queued"]) == 2, res
         ws = h.read("workspace", "list")["workspaces"]
         (w,) = [x for x in ws if x["label"] == "proj"]
@@ -106,7 +67,7 @@ def test_rebuild_in_throwaway_herdr_session(tmp_path):
         info = h.read("pane", "process-info", "--pane", first)["process_info"]
         assert all(p["pid"] == info["shell_pid"] for p in info["foreground_processes"])
         # A second run finds the workspace and builds nothing.
-        again = migrate(h, _snap(tmp_path))
+        again = migrate(h, make_snap(tmp_path))
         assert not again["built"] and again["skipped"][0]["session"] == "proj"
     finally:
         subprocess.run([HERDR, "session", "stop", name], capture_output=True)
@@ -115,14 +76,14 @@ def test_rebuild_in_throwaway_herdr_session(tmp_path):
         subprocess.run([HERDR, "session", "delete", name], capture_output=True)
 
 
-def test_no_queue_types_and_reports_nothing(tmp_path):
+def test_no_queue_types_and_reports_nothing(tmp_path, make_snap):
     h = Herdr(plan=True, herdr="/nonexistent/herdr")
-    res = migrate(h, _snap(tmp_path), queue=False)
+    res = migrate(h, make_snap(tmp_path), queue=False)
     assert not res["queued"] and "send-text" not in "\n".join(h.printed)
 
 
-def test_control_characters_are_never_typed(tmp_path):
-    snap = _snap(tmp_path)
+def test_control_characters_are_never_typed(tmp_path, make_snap):
+    snap = make_snap(tmp_path)
     snap["sessions"][0]["blocks"][0]["command"] = "echo hi\rrm -rf x"
     h = Herdr(plan=True, herdr="/nonexistent/herdr")
     res = migrate(h, snap)

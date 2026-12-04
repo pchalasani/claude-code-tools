@@ -107,6 +107,9 @@ def take_snapshot(
             (agents are found from that machine's processes), or it fails.
     """
     if ssh:
+        if server:
+            raise RuntimeError("--server can't be combined with --machine: "
+                               "the snapshot is of that machine's default Rex server")
         remote = "export PATH=$HOME/.local/bin:/opt/homebrew/bin:$PATH; rexsnap save --stdout"
         r = subprocess.run(["ssh", "-o", "BatchMode=yes", ssh, remote],
                            capture_output=True, text=True)
