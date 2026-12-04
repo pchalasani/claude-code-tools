@@ -224,8 +224,8 @@ def test_finder_uses_old_clone_filename(tmp_path: Path, shape: str) -> None:
     meta = extract_session_metadata(path)
     selected = meta["id"] if meta else extract_session_id_from_filename(path.name)
     assert selected == child
+    alias = sessions / f"rollout-2026-11-30T01-02-03-{old_id}.jsonl"
     if shape != "legacy":
-        alias = sessions / f"rollout-2026-11-30T01-02-03-{old_id}.jsonl"
         alias.symlink_to(path)
         alias_meta = extract_session_metadata(alias)
         assert alias_meta and alias_meta["id"] == child
