@@ -155,7 +155,10 @@ def build_session(
 
     def cwd(bid: str) -> list[str]:
         path = by_id.get(bid, {}).get("pane_current_path")
-        return ["--cwd", path] if path and (h.plan or Path(path).is_dir()) else []
+        if path and not h.plan and not Path(path).is_dir():
+            notes.append(f"folder {path} is gone; pane {bid[-12:]} opens in herdr's default")
+            return []
+        return ["--cwd", path] if path else []
 
     ws, mapping, notes = None, {}, []
     for w in saved["windows"]:
@@ -170,6 +173,8 @@ def build_session(
             continue
         first = order[0]
         label = w.get("label") if _named(w.get("label")) else None
+        if label and label.startswith("-"):
+            label = None  # herdr would read it as an option
         if ws is None:
             # Built under a temporary name, renamed when complete, so a
             # failed build is never mistaken for a finished one on a retry.
@@ -204,7 +209,8 @@ def build_session(
             )
             mapping[b] = res["pane"]["pane_id"]
         for old in order + floats:
-            if _named(by_id.get(old, {}).get("label")):
+            # A label starting with "-" would be read as a herdr option.
+            if _named(by_id.get(old, {}).get("label")) and not by_id[old]["label"].startswith("-"):
                 h("pane", "rename", mapping[old], by_id[old]["label"])
     return ws, mapping, notes
 

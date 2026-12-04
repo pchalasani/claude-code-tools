@@ -66,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
         h = Herdr(plan=a.plan, session=a.herdr_session, herdr=a.herdr)
         only = [s for s in (a.sessions or "").split(",") if s]
         res = migrate(h, snap, only, queue=not a.no_queue)
-    except (RuntimeError, OSError, ValueError, KeyError) as e:
+    except (RuntimeError, OSError, ValueError, KeyError, TypeError) as e:
         print(f"rex2herdr: {e}", file=sys.stderr)
         return 2
     if a.json:
