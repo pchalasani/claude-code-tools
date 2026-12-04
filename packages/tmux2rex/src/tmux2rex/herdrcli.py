@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import tempfile
 from pathlib import Path
 
 from tmux2rex import __version__
@@ -51,12 +52,19 @@ def main(argv: list[str] | None = None) -> int:
         if a.snapshot:
             snap = json.loads(Path(a.snapshot).read_text())
         else:
+            if a.server and not a.server.startswith("unix://"):
+                raise RuntimeError(
+                    "agents are found from this machine's processes: run rex2herdr "
+                    "on the machine whose Rex server holds the sessions"
+                )
             rex = Rex(server=a.server, rex=a.rex, autostart=False)
-            _, snap = save(rex, load(a.config))
+            # A scratch file: never adds to (or prunes) rexsnap's history.
+            with tempfile.TemporaryDirectory() as tmp:
+                _, snap = save(rex, load(a.config), Path(tmp) / "snap.json")
         h = Herdr(plan=a.plan, session=a.herdr_session, herdr=a.herdr)
         only = [s for s in (a.sessions or "").split(",") if s]
         res = migrate(h, snap, only, queue=not a.no_queue)
-    except RuntimeError as e:
+    except (RuntimeError, OSError, ValueError, KeyError) as e:
         print(f"rex2herdr: {e}", file=sys.stderr)
         return 2
     if a.json:

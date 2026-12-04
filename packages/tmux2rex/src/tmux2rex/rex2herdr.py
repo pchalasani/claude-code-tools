@@ -12,6 +12,7 @@ mistake only gets "command not found". Rex is only read, never changed.
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import subprocess
 import time
@@ -19,6 +20,9 @@ from pathlib import Path
 
 from tmux2rex.build import quote
 from tmux2rex.rexsnap import _floating, _named, _tiled, leaves, split_plan
+
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
 class Herdr:
@@ -123,6 +127,19 @@ def wait_ready(h: Herdr, pane: str, timeout: float = 20.0) -> bool:
     return False
 
 
+def exact_ratios(node: dict, out: dict | None = None) -> dict[tuple[str, str], float]:
+    """Each split's exact ratio, keyed by (first block before, first after)."""
+    out = {} if out is None else out
+    if "split" in node:
+        s = node["split"]
+        before, after = leaves(s["before"]), leaves(s["after"])
+        if before and after:
+            out[(before[0], after[0])] = float(s.get("ratio", 0.5))
+        exact_ratios(s["before"], out)
+        exact_ratios(s["after"], out)
+    return out
+
+
 def build_session(h: Herdr, saved: dict) -> tuple[dict[str, str], list[str]]:
     """Create one herdr workspace mirroring a saved Rex session.
 
@@ -150,9 +167,11 @@ def build_session(h: Herdr, saved: dict) -> tuple[dict[str, str], list[str]]:
         first = order[0]
         label = w.get("label") if _named(w.get("label")) else None
         if ws is None:
+            # Built under a temporary name, renamed when complete, so a
+            # failed build is never mistaken for a finished one on a retry.
             res = h(
                 "workspace", "create", *cwd(first),
-                "--label", saved["label"], "--no-focus",
+                "--label", building(saved["label"]), "--no-focus",
             )
             ws = res["workspace"]["workspace_id"]
             if label:
@@ -165,11 +184,13 @@ def build_session(h: Herdr, saved: dict) -> tuple[dict[str, str], list[str]]:
         mapping[first] = res["root_pane"]["pane_id"]
         # Rex's ratio is the share of the first (left or top) part, which
         # is the part that keeps the anchor; herdr's --ratio is the same.
+        ratios = exact_ratios(tree)
         for anchor, new, side, pct in split_plan(tree):
+            ratio = min(0.99, max(0.01, ratios.get((anchor, new), 1 - pct / 100)))
             res = h(
                 "pane", "split", mapping[anchor], *cwd(new),
                 "--direction", "right" if side == "right" else "down",
-                "--ratio", f"{1 - pct / 100:.3f}", "--no-focus",
+                "--ratio", f"{ratio:.4f}", "--no-focus",
             )
             mapping[new] = res["pane"]["pane_id"]
         for b in floats:
@@ -181,7 +202,14 @@ def build_session(h: Herdr, saved: dict) -> tuple[dict[str, str], list[str]]:
         for old in order + floats:
             if _named(by_id.get(old, {}).get("label")):
                 h("pane", "rename", mapping[old], by_id[old]["label"])
+    if ws is not None:
+        h("workspace", "rename", ws, saved["label"])
     return mapping, notes
+
+
+def building(label: str) -> str:
+    """The temporary name of a workspace while it is being built."""
+    return f"{label} (rex2herdr: incomplete)"
 
 
 def migrate(
@@ -212,6 +240,11 @@ def migrate(
         if saved["label"] in existing:
             skipped.append({"session": saved["label"], "why": "a workspace has that name"})
             continue
+        if building(saved["label"]) in existing:
+            skipped.append({"session": saved["label"],
+                            "why": "an incomplete earlier build is still there; "
+                            "close that workspace and run again"})
+            continue
         mapping, more = build_session(h, saved)
         built.append(saved["label"])
         notes += [f"{saved['label']}: {n}" for n in more]
@@ -220,12 +253,19 @@ def migrate(
             pane = mapping.get(b["block_id"])
             if not cmd or not pane:
                 continue
-            line = cmd if cmd.startswith("#") else quote(cmd)
-            if queue:
-                if not h.plan and not wait_ready(h, pane):
-                    notes.append(f"{b['key']}: shell not ready; command not typed")
-                    continue
-                h("pane", "send-text", pane, line)
+            if not queue:
+                continue
+            if _CONTROL.search(cmd):
+                # Inside a terminal these act as keys (Return, Ctrl-U) even
+                # within quotes.
+                notes.append(f"{b['key']}: command has control characters; not typed")
+                continue
+            # Comments too go in quotes: zsh treats a typed # as a command
+            # unless interactive_comments is set.
+            if not h.plan and not wait_ready(h, pane):
+                notes.append(f"{b['key']}: shell not ready; command not typed")
+                continue
+            h("pane", "send-text", pane, quote(cmd))
             queued.append({"pane": b["key"], "herdr_pane": pane, "command": cmd,
                            "exact": bool(b.get("exact"))})
     return {"ran": True, "built": built, "skipped": skipped, "queued": queued,

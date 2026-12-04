@@ -58,14 +58,17 @@ def test_plan_mirrors_layout_and_queues_quoted(tmp_path):
     res = migrate(h, _snap(tmp_path))
     cmds = "\n".join(h.printed)
     assert res["built"] == ["proj"]
-    assert "workspace create" in cmds and "--label proj" in cmds
+    assert "workspace create" in cmds and "workspace rename planned:w1 proj" in cmds
     assert "tab rename" in cmds and "main" in cmds
     # Rex's ratio is the first part's share; herdr's --ratio is the same.
-    assert "--direction right --ratio 0.700" in cmds
-    assert "--direction down --ratio 0.250" in cmds
+    assert "--direction right --ratio 0.7000" in cmds
+    assert "--direction down --ratio 0.2500" in cmds
+    # Built under a temporary name, renamed to the session's when complete.
+    assert "'proj (rex2herdr: incomplete)'" in cmds and "workspace rename" in cmds
     assert "pane rename" in cmds and "notes" in cmds
-    # The command is typed inside quotes (never run); a comment stays a comment.
+    # Every line is typed inside quotes (never run), comments included.
     assert "send-text" in cmds and "'cd /x && sleep 4242'" in cmds
+    assert "\"'# codex was running here" in cmds
     assert [q["exact"] for q in res["queued"]] == [True, False]
     assert "Enter" not in cmds and "pane run" not in cmds
 
@@ -110,3 +113,19 @@ def test_rebuild_in_throwaway_herdr_session(tmp_path):
         server.terminate()
         server.wait(10)
         subprocess.run([HERDR, "session", "delete", name], capture_output=True)
+
+
+def test_no_queue_types_and_reports_nothing(tmp_path):
+    h = Herdr(plan=True, herdr="/nonexistent/herdr")
+    res = migrate(h, _snap(tmp_path), queue=False)
+    assert not res["queued"] and "send-text" not in "\n".join(h.printed)
+
+
+def test_control_characters_are_never_typed(tmp_path):
+    snap = _snap(tmp_path)
+    snap["sessions"][0]["blocks"][0]["command"] = "echo hi\rrm -rf x"
+    h = Herdr(plan=True, herdr="/nonexistent/herdr")
+    res = migrate(h, snap)
+    assert "rm -rf" not in "\n".join(h.printed)
+    assert any("control characters" in n for n in res["notes"])
+
