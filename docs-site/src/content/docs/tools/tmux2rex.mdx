@@ -176,6 +176,24 @@ session with `--herdr-session NAME`. Floating panes become splits. Start an
 agent in herdr only after quitting its Rex copy: two copies of one
 conversation conflict.
 
+### The Herdr desktop app: rex2hc
+
+`rex2hc` does the same for the Herdr desktop app, whose terminals run in
+herdr-core (`hc`). Run it on the Mac with the app. Each Rex session becomes a
+Herdr space on the same machine (this Mac, or one added with `hc machine
+add`), with its tabs, splits and split sizes, folders and pane names. Each
+agent's resume command is put on its pane's command line in quotes, never
+run.
+
+```bash
+rex2hc --plan                 # this Mac's Rex sessions: print the commands
+rex2hc                        # rebuild them as Herdr spaces here
+rex2hc --machine moby         # moby's sessions, as spaces on moby
+```
+
+For another machine the snapshot is taken there over SSH (with that
+machine's `rexsnap`), so the machine name must also be its SSH name.
+
 ## Safety
 
 - tmux is never written to: no keys sent, nothing renamed or killed.

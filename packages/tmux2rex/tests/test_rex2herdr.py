@@ -22,13 +22,13 @@ def _snap(tmp_path) -> dict:
         "split": {
             "direction": "horizontal",
             "ratio": 0.7,
-            "before": {"block_id": "block:A"},
+            "before": {"block_id": "block:A", "rect": [0, 0, 0.7, 1]},
             "after": {
                 "split": {
                     "direction": "vertical",
                     "ratio": 0.25,
-                    "before": {"block_id": "block:B"},
-                    "after": {"block_id": "block:C"},
+                    "before": {"block_id": "block:B", "rect": [0.7, 0, 0.3, 0.25]},
+                    "after": {"block_id": "block:C", "rect": [0.7, 0.25, 0.3, 0.75]},
                 }
             },
         }

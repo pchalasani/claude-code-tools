@@ -27,7 +27,8 @@ Documentation = "https://pchalasani.github.io/claude-code-tools/tools/tmux2rex/"
 [project.scripts]
 tmux2rex = "tmux2rex.cli:main"
 rexsnap = "tmux2rex.snapcli:main"
-rex2herdr = "tmux2rex.herdrcli:main"
+rex2herdr = "tmux2rex.herdrcli:main_herdr"
+rex2hc = "tmux2rex.herdrcli:main_hc"
 
 [build-system]
 requires = ["hatchling==1.28.0"]

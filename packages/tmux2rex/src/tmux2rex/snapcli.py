@@ -41,6 +41,14 @@ def _summary(snap: dict) -> list[str]:
 
 
 def cmd_save(a: argparse.Namespace, rex: Rex) -> int:
+    if a.stdout:
+        # Only the snapshot, on stdout (for rex2hc over ssh); no file kept.
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            _, snap = save(rex, load(a.config), Path(tmp) / "snap.json")
+        print(json.dumps(snap))
+        return 0
     path, snap = save(rex, load(a.config), Path(a.out) if a.out else None)
     if a.json:
         print(json.dumps({"ran": True, "ok": True, "snapshot": str(path)}, indent=1))
@@ -97,6 +105,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("save", help="record layouts and agents (read-only)")
     p.add_argument("--out", help="snapshot file (default: a new one in the state dir)")
+    p.add_argument("--stdout", action="store_true",
+                   help="print the snapshot as JSON instead; keep no file")
     p = sub.add_parser("restore", help="resume saved agents in their panes")
     p.add_argument("snapshot", nargs="?", help="snapshot file (default: newest)")
     p.add_argument("--sessions", help="only these session labels (comma-separated)")

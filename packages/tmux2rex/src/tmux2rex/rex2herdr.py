@@ -1,28 +1,25 @@
-"""``rex2herdr``: recreate Rex sessions in herdr, passively.
+"""``rex2herdr``: recreate Rex sessions in the herdr terminal app, passively.
 
-Reads a ``rexsnap`` snapshot of this machine's Rex server (taken fresh, or a
-saved one) and rebuilds it in a running herdr server: every Rex session
-becomes a herdr workspace with the same label, every Rex tab a herdr tab,
-and every pane a herdr pane in the same place, size and folder. Nothing is
-launched: where an agent or program was running, its resume command is typed
-at the prompt inside single quotes and never submitted, so pressing Enter by
-mistake only gets "command not found". Rex is only read, never changed.
+Every Rex session becomes a herdr workspace with the same label, every Rex
+tab a herdr tab, and every pane a herdr pane in the same place, size and
+folder. Where an agent or program was running, its resume command is typed
+at the prompt inside single quotes and never submitted. The shared steps
+(reading Rex, the loop, quoting) live in ``migrate_core``.
 """
 
 from __future__ import annotations
 
 import json
 import re
-import shlex
 import subprocess
 import time
 from pathlib import Path
 
-from tmux2rex.build import quote
-from tmux2rex.rexsnap import _floating, _named, _tiled, leaves, split_plan
+from tmux2rex import migrate_core as core
+from tmux2rex.migrate_core import exact_ratios, label_of, tab_panes
+from tmux2rex.rexsnap import split_plan
 
-
-_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+TOOL = "rex2herdr"
 
 
 class Herdr:
@@ -54,7 +51,7 @@ class Herdr:
         """
         cmd = self.argv(*args)
         if self.plan:
-            self.printed.append(" ".join(shlex.quote(a) for a in cmd))
+            self.printed.append(core.plan_line(cmd))
             self.fake += 1
             n = self.fake
             pane = {"pane_id": f"planned:p{n}"}
@@ -85,15 +82,29 @@ class Herdr:
             raise RuntimeError(f"herdr {' '.join(args[:2])}: {r.stderr.strip()}")
         return json.loads(r.stdout).get("result") or {}
 
+    # -- the migration target ---------------------------------------------
 
-def workspace_labels(h: Herdr) -> set[str]:
-    """Labels of the workspaces already in the herdr session.
+    def existing(self) -> set[str]:
+        """Labels of the workspaces already in the herdr session."""
+        return {w.get("label") for w in self.read("workspace", "list").get("workspaces", [])}
 
-    Raises:
-        RuntimeError: If no herdr server answers.
-    """
-    res = h.read("workspace", "list")
-    return {w.get("label") for w in res.get("workspaces", [])}
+    def build(self, saved: dict) -> tuple[str | None, dict[str, str], list[str]]:
+        """Create one herdr workspace mirroring a saved Rex session."""
+        return build_session(self, saved)
+
+    def queue(self, pane: str, block: dict, cmd: str) -> str | None:
+        """Type ``cmd``, quoted, at the pane's prompt."""
+        text = core.queue_text(cmd)
+        if text is None:
+            return "command has control characters; not typed"
+        if not self.plan and not wait_ready(self, pane):
+            return "shell not ready; command not typed"
+        self("pane", "send-text", pane, text)
+        return None
+
+    def finish(self, handle: object, label: str) -> None:
+        """Give the finished workspace its real name."""
+        self("workspace", "rename", str(handle), label)
 
 
 def idle_shell(h: Herdr, pane: str) -> bool:
@@ -128,19 +139,6 @@ def wait_ready(h: Herdr, pane: str, timeout: float = 20.0) -> bool:
     return False
 
 
-def exact_ratios(node: dict, out: dict | None = None) -> dict[tuple[str, str], float]:
-    """Each split's exact ratio, keyed by (first block before, first after)."""
-    out = {} if out is None else out
-    if "split" in node:
-        s = node["split"]
-        before, after = leaves(s["before"]), leaves(s["after"])
-        if before and after:
-            out[(before[0], after[0])] = float(s.get("ratio", 0.5))
-        exact_ratios(s["before"], out)
-        exact_ratios(s["after"], out)
-    return out
-
-
 def build_session(
     h: Herdr, saved: dict
 ) -> tuple[str | None, dict[str, str], list[str]]:
@@ -149,8 +147,8 @@ def build_session(
     Returns:
         The new workspace id (None if the session had no tabs), a map from
         Rex block ids to herdr pane ids, and notes about what could not be
-        carried over. The workspace keeps its temporary name: ``migrate``
-        renames it once its commands are typed.
+        carried over. The workspace keeps its temporary name until
+        ``finish``.
     """
     by_id = {b["block_id"]: b for b in saved["blocks"]}
 
@@ -163,25 +161,15 @@ def build_session(
 
     ws, mapping, notes = None, {}, []
     for w in saved["windows"]:
-        tree = _tiled(w)
-        order = leaves(tree)
-        floats = _floating(w)
-        if not order and floats:
-            order = floats[:1]  # a tab of only floating panes keeps one
-            floats = floats[1:]
+        tree, order, floats = tab_panes(w)
         notes += [f"floating pane {b[-12:]} became a split" for b in floats]
         if not order:
             continue
-        first = order[0]
-        label = w.get("label") if _named(w.get("label")) else None
-        if label and label.startswith("-"):
-            label = None  # herdr would read it as an option
+        first, label = order[0], label_of(w)
         if ws is None:
-            # Built under a temporary name, renamed when complete, so a
-            # failed build is never mistaken for a finished one on a retry.
             res = h(
                 "workspace", "create", *cwd(first),
-                "--label", building(saved["label"]), "--no-focus",
+                "--label", core.building(saved["label"], TOOL), "--no-focus",
             )
             ws = res["workspace"]["workspace_id"]
             if label:
@@ -210,82 +198,11 @@ def build_session(
             )
             mapping[b] = res["pane"]["pane_id"]
         for old in order + floats:
-            # A label starting with "-" would be read as a herdr option.
-            if _named(by_id.get(old, {}).get("label")) and not by_id[old]["label"].startswith("-"):
+            if label_of(by_id.get(old)):
                 h("pane", "rename", mapping[old], by_id[old]["label"])
     return ws, mapping, notes
 
 
-def building(label: str) -> str:
-    """The temporary name of a workspace while it is being built."""
-    return f"{label} (rex2herdr: incomplete)"
-
-
-def migrate(
-    h: Herdr, snap: dict, only: list[str] | None = None, queue: bool = True
-) -> dict:
-    """Rebuild a snapshot's Rex sessions in herdr.
-
-    Args:
-        h: The herdr server (or a planner).
-        snap: A ``rexsnap`` snapshot.
-        only: Rebuild only these session labels; all when empty.
-        queue: Type each pane's command, quoted, at its prompt.
-
-    Returns:
-        ``{"ran": True, "built", "skipped", "queued", "notes"}``.
-    """
-    built, skipped, queued, notes = [], [], [], []
-    try:
-        existing = workspace_labels(h)
-    except (RuntimeError, ValueError):
-        if not h.plan:
-            raise
-        existing = set()  # a plan needs no herdr; it can't see what exists
-        notes.append("no herdr server answered; existing workspaces not checked")
-    for saved in snap["sessions"]:
-        if only and saved["label"] not in only:
-            continue
-        if saved["label"] in existing:
-            skipped.append({"session": saved["label"], "why": "a workspace has that name"})
-            continue
-        if saved["label"].startswith("-"):
-            skipped.append({"session": saved["label"],
-                            "why": "herdr would read a name starting with - as an option"})
-            continue
-        if building(saved["label"]) in existing:
-            skipped.append({"session": saved["label"],
-                            "why": "an incomplete earlier build is still there; "
-                            "close that workspace and run again"})
-            continue
-        ws, mapping, more = build_session(h, saved)
-        notes += [f"{saved['label']}: {n}" for n in more]
-        if ws is None:
-            skipped.append({"session": saved["label"], "why": "it has no tabs"})
-            continue
-        for b in saved["blocks"]:
-            cmd = b.get("command")
-            pane = mapping.get(b["block_id"])
-            if not cmd or not pane:
-                continue
-            if not queue:
-                continue
-            if _CONTROL.search(cmd):
-                # Inside a terminal these act as keys (Return, Ctrl-U) even
-                # within quotes.
-                notes.append(f"{b['key']}: command has control characters; not typed")
-                continue
-            # Comments too go in quotes: zsh treats a typed # as a command
-            # unless interactive_comments is set.
-            if not h.plan and not wait_ready(h, pane):
-                notes.append(f"{b['key']}: shell not ready; command not typed")
-                continue
-            h("pane", "send-text", pane, quote(cmd))
-            queued.append({"pane": b["key"], "herdr_pane": pane, "command": cmd,
-                           "exact": bool(b.get("exact"))})
-        # Only now does it take the session's name: a run that stopped
-        # halfway leaves the temporary name, and a retry says so.
-        h("workspace", "rename", ws, saved["label"])
-        built.append(saved["label"])
-    return {"ran": True, "built": built, "skipped": skipped, "queued": queued,
-            "notes": notes}
+def migrate(h: Herdr, snap: dict, only: list[str] | None = None, queue: bool = True) -> dict:
+    """Rebuild a snapshot's Rex sessions in herdr (see ``migrate_core.migrate``)."""
+    return core.migrate(h, snap, TOOL, only, queue)
