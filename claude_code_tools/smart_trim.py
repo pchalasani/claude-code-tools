@@ -368,6 +368,10 @@ def main():
     # Perform trimming (pass descriptions for truncation summaries)
     stats = trim_lines(session_file, line_indices, output_file, descriptions=descriptions)
 
+    # Promote the owning Codex header before adding lineage to the first line.
+    from claude_code_tools.trim_session import update_session_id_in_file
+    update_session_id_in_file(output_file, new_uuid, agent, source_file=session_file)
+
     # Add trim metadata to first line of output file
     import json
     from datetime import timezone
@@ -413,10 +417,6 @@ def main():
 
     # Inject parent session lineage into first user message
     inject_lineage_into_first_user_message(output_file, session_file, agent)
-
-    # Update sessionId in all lines to match the new filename UUID
-    from claude_code_tools.trim_session import update_session_id_in_file
-    update_session_id_in_file(output_file, new_uuid, agent)
 
     print(f"✅ Smart trim complete!")
     print(f"   Lines trimmed: {stats['num_lines_trimmed']}")

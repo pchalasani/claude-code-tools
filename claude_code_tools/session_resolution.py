@@ -32,6 +32,10 @@ from claude_code_tools.codex_history_chain import (
     paginated_thread_id,
     parse_codex_rollout_name,
 )
+from claude_code_tools.codex_rollout_header import (
+    filename_checked_id,
+    rollout_filename_id,
+)
 from claude_code_tools.session_utils import (
     _iter_named_session_files,
     detect_agent_from_content,
@@ -324,8 +328,10 @@ def _session_id_from_content(agent: str, session_file: Path) -> str | None:
                     session_id = record.get("sessionId")
                 elif record.get("type") == "session_meta":
                     payload = record.get("payload")
-                    session_id = (
-                        payload.get("id") if isinstance(payload, dict) else None
+                    if not isinstance(payload, dict):
+                        continue
+                    session_id = filename_checked_id(
+                        payload, rollout_filename_id(session_file)
                     )
                 elif "timestamp" in record and (
                     isinstance(record.get("git"), dict)

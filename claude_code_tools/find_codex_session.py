@@ -31,6 +31,9 @@ from claude_code_tools.session_menu import (
     prompt_suppress_options as menu_prompt_suppress_options,
 )
 from claude_code_tools.node_menu_ui import run_node_menu_ui
+from claude_code_tools.codex_rollout_header import (
+    header_fields, owning_header, rollout_header_id,
+)
 from claude_code_tools.codex_history_chain import (
     codex_listing_snapshot,
     CodexHistoryChainError,
@@ -68,6 +71,7 @@ from claude_code_tools.trim_session import (
     trim_and_create_session,
     is_trimmed_session,
     get_session_derivation_type,
+    update_session_id_in_file,
 )
 from claude_code_tools.smart_trim_core import (
     identify_trimmable_lines_cli,
@@ -119,40 +123,27 @@ def extract_session_id_from_filename(filename: str) -> Optional[str]:
 
 
 def extract_session_metadata(session_file: Path) -> Optional[dict]:
-    """
-    Extract metadata from the first session_meta entry in a Codex session file.
-
-    Returns dict with: id, cwd, branch, timestamp
-    """
+    """Read identity and display fields from the thread's owning header."""
     try:
-        with open(session_file, "r", encoding="utf-8") as f:
-            for line in f:
-                if not line.strip():
-                    continue
-                try:
-                    entry = json.loads(line)
-                    if not isinstance(entry, dict):
-                        continue
-                    if entry.get("type") == "session_meta":
-                        payload = entry.get("payload")
-                        if not isinstance(payload, dict):
-                            continue
-                        git_info = payload.get("git", {})
-                        if not isinstance(git_info, dict):
-                            git_info = {}
-                        return {
-                            "id": _string_or_empty(payload.get("id")),
-                            "cwd": _string_or_empty(payload.get("cwd")),
-                            "branch": _string_or_empty(git_info.get("branch")),
-                            "timestamp": _string_or_empty(
-                                payload.get("timestamp")
-                            ),
-                        }
-                except json.JSONDecodeError:
-                    continue
+        with session_file.open(encoding="utf-8") as transcript:
+            header = owning_header(transcript, session_file)
+    except OSError:
         return None
-    except (OSError, IOError):
+    if header is None or header[1].get("type") != "session_meta":
+        # Legacy copies can still carry the original's ID. Their filename
+        # identifies them in the finder.
         return None
+    payload = header_fields(header[1])
+    if payload is None:
+        return None
+    git_info = payload.get("git")
+    branch = git_info.get("branch") if isinstance(git_info, dict) else None
+    return {
+        "id": rollout_header_id(payload, session_file),
+        "cwd": _string_or_empty(payload.get("cwd")),
+        "branch": _string_or_empty(branch),
+        "timestamp": _string_or_empty(payload.get("timestamp")),
+    }
 
 
 def get_project_name(cwd: str) -> str:
@@ -807,6 +798,7 @@ def handle_smart_trim_resume_codex(
         stats = trim_lines(
             session_file, line_indices, output_file, descriptions=descriptions
         )
+        update_session_id_in_file(output_file, new_session_id, "codex", session_file)
 
         # Check if savings are worth it (minimum 300 tokens)
         MIN_TOKEN_SAVINGS = 300
@@ -1052,9 +1044,7 @@ def clone_session(
         # standalone rollout)
         write_flat_codex_history(source_path, dest_path)
 
-        # Update session ID in session_meta to match the new filename UUID
-        from claude_code_tools.trim_session import update_session_id_in_file
-        update_session_id_in_file(dest_path, new_session_id, agent="codex")
+        update_session_id_in_file(dest_path, new_session_id, "codex", source_path)
 
         if not shell_mode:
             print(f"\nCloned session:")
