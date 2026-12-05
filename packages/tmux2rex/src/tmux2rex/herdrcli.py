@@ -128,6 +128,28 @@ def main_hc(argv: list[str] | None = None) -> int:
     )
 
 
+def main_balance(argv: list[str] | None = None) -> int:
+    from tmux2rex.rex2hc import HerdrApp, balance
+
+    ap = argparse.ArgumentParser(
+        prog="herdr-balance",
+        description="Make every pane in a Herdr desktop app tab the same size "
+        "(default: the tab the window shows).",
+    )
+    ap.add_argument("--version", action="version", version=__version__)
+    ap.add_argument("--tab", help="tab id from `herdr-app ls` (machine/tb…)")
+    ap.add_argument("--herdr-app", default="herdr-app", help="herdr-app executable")
+    ap.add_argument("--hc", default="herdr-core", help="herdr-core executable")
+    a = ap.parse_args(argv)
+    try:
+        tab = balance(HerdrApp(app=a.herdr_app, hc=a.hc), a.tab)
+    except (RuntimeError, OSError, ValueError) as e:
+        print(f"herdr-balance: {e}", file=sys.stderr)
+        return 2
+    print(f"balanced {tab}")
+    return 0
+
+
 # Older launchers of rex2herdr import ``main``.
 main = main_herdr
 

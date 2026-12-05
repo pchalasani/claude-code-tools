@@ -4,7 +4,7 @@ checked by hand against it.)"""
 
 from __future__ import annotations
 
-from tmux2rex.rex2hc import HerdrApp, _weigh, migrate
+from tmux2rex.rex2hc import HerdrApp, _even, _weigh, migrate
 
 
 def test_plan_builds_on_the_machine_and_prefills_quoted(tmp_path, make_snap):
@@ -46,3 +46,30 @@ def test_unknown_blocks_leave_weights_alone():
     ]}
     _weigh(root, {"pa": [0, 0, 0.7, 1]})
     assert [c["size"]["weight"] for c in root["children"]] == [0.5, 0.5]
+
+
+def test_balance_gives_every_column_and_row_the_same_share():
+    # a | (b over c) | d: three equal columns; b and c split the middle evenly.
+    root = {"type": "row", "children": [
+        {"type": "block", "id": "a", "size": {"weight": 0.7}},
+        {"type": "column", "size": {"weight": 0.2}, "children": [
+            {"type": "block", "id": "b", "size": {"weight": 0.9}},
+            {"type": "block", "id": "c", "size": {"weight": 0.1}},
+        ]},
+        {"type": "block", "id": "d", "size": {"weight": 0.1}},
+    ]}
+    _even(root)
+    assert [round(c["size"]["weight"], 3) for c in root["children"]] == [0.333] * 3
+    assert [c["size"]["weight"] for c in root["children"][1]["children"]] == [0.5, 0.5]
+
+
+def test_balance_counts_nested_columns():
+    # (a | b) next to c: a, b and c each get a third.
+    root = {"type": "row", "children": [
+        {"type": "row", "size": {"weight": 0.5}, "children": [
+            {"type": "block", "id": "a"}, {"type": "block", "id": "b"}]},
+        {"type": "block", "id": "c", "size": {"weight": 0.5}},
+    ]}
+    _even(root)
+    assert [round(c["size"]["weight"], 3) for c in root["children"]] == [0.667, 0.333]
+

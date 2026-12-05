@@ -134,8 +134,17 @@ class HerdrApp:
         return None
 
     def finish(self, handle: object, label: str) -> None:
-        """Give the finished space its real name."""
-        self.do("space.rename", id=str(handle), name=label)
+        """Give the finished space its real name, and check it stuck: right
+        after the sizes are written, the window may still be loading them,
+        and an edit made in that moment can be lost."""
+        for _ in range(5):
+            self.do("space.rename", id=str(handle), name=label)
+            if self.plan:
+                return
+            time.sleep(1.0)
+            if any(s.get("id") == handle and s.get("name") == label for s in self.spaces()):
+                return
+        raise RuntimeError(f"could not rename the new space to {label}")
 
 
 def shell_of(term_info: dict) -> str | None:
@@ -291,7 +300,7 @@ def set_sizes(h: HerdrApp, space: str, mapping: dict[str, str], trees: list[dict
         # pane is in the document, or writing it would drop the late ones.
         end = time.time() + 10
         while True:
-            doc = h.rpc("doc.get", {"name": "herdr-app", **on})
+            doc = settled_doc(h, on)
             value, version = doc.get("value"), doc.get("version", 0)
             target = next((s for s in (value or {}).get("spaces", []) if s.get("id") == sid),
                           None)
@@ -308,6 +317,24 @@ def set_sizes(h: HerdrApp, space: str, mapping: dict[str, str], trees: list[dict
         except RuntimeError:
             continue  # someone changed the document meanwhile: read it again
     return ["layout document kept changing; sizes left equal"]
+
+
+def settled_doc(h: HerdrApp, on: dict, timeout: float = 6.0) -> dict:
+    """The layout document once the window has stopped saving changes.
+
+    The window writes its own edits (a rename, a split) a moment after
+    making them; writing the document over an edit not yet saved would make
+    the window lose it. So wait until the version holds still briefly.
+    """
+    doc = h.rpc("doc.get", {"name": "herdr-app", **on})
+    end = time.time() + timeout
+    while time.time() < end:
+        time.sleep(0.7)
+        again = h.rpc("doc.get", {"name": "herdr-app", **on})
+        if again.get("version") == doc.get("version"):
+            return again
+        doc = again
+    return doc
 
 
 def _block_ids(space: dict) -> set[str]:
@@ -347,3 +374,60 @@ def _weigh(node: dict, pane_rect: dict[str, list[float]]) -> tuple[float, float,
 def migrate(h: HerdrApp, snap: dict, only: list[str] | None = None, queue: bool = True) -> dict:
     """Rebuild a snapshot's Rex sessions in the Herdr app."""
     return core.migrate(h, snap, TOOL, only, queue)
+
+
+# -- herdr-balance ------------------------------------------------------------
+
+
+def _span(node: dict, horizontal: bool) -> int:
+    """How many panes ``node`` holds side by side along one axis."""
+    if node.get("type") == "block":
+        return 1
+    spans = [_span(c, horizontal) for c in node.get("children", [])] or [1]
+    along = (node.get("type") == "row") == horizontal
+    return sum(spans) if along else max(spans)
+
+
+def _even(node: dict) -> None:
+    """Weights below ``node`` such that every column (in a row) and every
+    row (in a column) of panes gets the same share, as Rex's balance does."""
+    kids = node.get("children", [])
+    if not kids:
+        return
+    horizontal = node.get("type") == "row"
+    spans = [_span(c, horizontal) for c in kids]
+    for child, n in zip(kids, spans):
+        child.setdefault("size", {})["weight"] = n / sum(spans)
+        _even(child)
+
+
+def balance(h: HerdrApp, tab: str | None = None) -> str:
+    """Make every pane in a tab the same size (default: the shown tab).
+
+    Returns:
+        The tab balanced, as ``machine/tab`` or ``tab``.
+
+    Raises:
+        RuntimeError: If the tab is not found or the layout keeps changing.
+    """
+    if tab is None:
+        tab = json.loads(h._run([h.app, "status"], "herdr-app status")).get("tab")
+        if not tab:
+            raise RuntimeError("no tab is shown in the Herdr window")
+    machine, _, tid = tab.rpartition("/")
+    on = {"on": machine} if machine else {}
+    for _ in range(3):
+        doc = settled_doc(h, on)
+        value, version = doc.get("value") or {}, doc.get("version", 0)
+        node = next((t for s in value.get("spaces", []) for t in s.get("tabs", [])
+                     if t.get("id") == tid), None)
+        if node is None:
+            raise RuntimeError(f"tab {tab} is not in its machine's layout")
+        _even(node.get("root") or {})
+        try:
+            h.rpc("doc.set", {"name": "herdr-app", "value": value, "version": version, **on})
+            return tab
+        except RuntimeError:
+            continue  # the window saved meanwhile: read it again
+    raise RuntimeError("the layout kept changing; nothing balanced")
+

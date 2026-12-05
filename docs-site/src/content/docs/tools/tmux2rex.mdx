@@ -194,6 +194,11 @@ rex2hc --machine moby         # moby's sessions, as spaces on moby
 For another machine the snapshot is taken there over SSH (with that
 machine's `rexsnap`), so the machine name must also be its SSH name.
 
+`herdr-balance` makes every pane in a Herdr desktop app tab the same size,
+like Rex's balance: every column of a row, and every row of a column, gets an
+equal share. It acts on the tab the window shows, or `--tab ID` from
+`herdr-app ls`.
+
 ## Safety
 
 - tmux is never written to: no keys sent, nothing renamed or killed.

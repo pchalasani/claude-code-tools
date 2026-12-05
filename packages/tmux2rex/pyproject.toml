@@ -29,6 +29,7 @@ tmux2rex = "tmux2rex.cli:main"
 rexsnap = "tmux2rex.snapcli:main"
 rex2herdr = "tmux2rex.herdrcli:main_herdr"
 rex2hc = "tmux2rex.herdrcli:main_hc"
+herdr-balance = "tmux2rex.herdrcli:main_balance"
 
 [build-system]
 requires = ["hatchling==1.28.0"]
