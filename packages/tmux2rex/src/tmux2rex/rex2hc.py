@@ -142,7 +142,9 @@ class HerdrApp:
             if self.plan:
                 return
             time.sleep(1.0)
-            if any(s.get("id") == handle and s.get("name") == label for s in self.spaces()):
+            # Herdr trims names, so compare trimmed.
+            if any(s.get("id") == handle and (s.get("name") or "").strip() == label.strip()
+                   for s in self.spaces()):
                 return
         raise RuntimeError(f"could not rename the new space to {label}")
 
@@ -368,7 +370,9 @@ def _weigh(node: dict, pane_rect: dict[str, list[float]]) -> tuple[float, float,
     total = sum(extents)
     if total > 0:
         for child, ext in zip(node["children"], extents):
-            child.setdefault("size", {})["weight"] = ext / total
+            # A dragged divider stores px, which Herdr reads before weight.
+            child["size"] = {**{k: v for k, v in (child.get("size") or {}).items()
+                                if k != "px"}, "weight": ext / total}
     return (min(b[0] for b in boxes), min(b[1] for b in boxes),
             max(b[2] for b in boxes), max(b[3] for b in boxes))
 
@@ -399,7 +403,8 @@ def _even(node: dict) -> None:
     horizontal = node.get("type") == "row"
     spans = [_span(c, horizontal) for c in kids]
     for child, n in zip(kids, spans):
-        child.setdefault("size", {})["weight"] = n / sum(spans)
+        child["size"] = {**{k: v for k, v in (child.get("size") or {}).items()
+                            if k != "px"}, "weight": n / sum(spans)}
         _even(child)
 
 

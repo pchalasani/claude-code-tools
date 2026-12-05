@@ -73,3 +73,12 @@ def test_balance_counts_nested_columns():
     _even(root)
     assert [round(c["size"]["weight"], 3) for c in root["children"]] == [0.667, 0.333]
 
+
+def test_balance_replaces_dragged_pixel_sizes():
+    root = {"type": "row", "children": [
+        {"type": "block", "id": "a", "size": {"px": 200}},
+        {"type": "block", "id": "b", "size": {"weight": 0.9}},
+    ]}
+    _even(root)
+    assert [c["size"] for c in root["children"]] == [{"weight": 0.5}, {"weight": 0.5}]
+
