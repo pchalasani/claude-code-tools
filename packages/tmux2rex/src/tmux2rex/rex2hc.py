@@ -214,8 +214,10 @@ def build_space(h: HerdrApp, saved: dict) -> tuple[str | None, dict[str, str], l
         term = res["terminal"]
         root = res.get("pane") or (f"planned-root-{term}" if h.plan else pane_of(h, term))
         if not root:
-            notes.append(f"tab {label_of(w) or '?'}: its pane was not found; tab left as is")
-            continue
+            # Stop here: the space keeps its "incomplete" name, so a retry
+            # reports it instead of treating it as finished.
+            raise RuntimeError(f"{saved['label']}: a new tab's pane never appeared in "
+                               "the window; the space is left marked incomplete")
         mapping[first], h.term[root] = root, term
         for anchor, new, side, _pct in split_plan(tree):
             res = h.do("pane.split", direction="right" if side == "right" else "down",
