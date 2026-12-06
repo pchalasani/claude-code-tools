@@ -591,10 +591,10 @@ def test_trim_renamed_fork_with_recorded_parent(
 
 @pytest.mark.parametrize("operation", ["trim", "clone"])
 @pytest.mark.parametrize("parent_first", [True, False])
-@pytest.mark.parametrize("malformed", [False, True])
+@pytest.mark.parametrize("shape", ["idless", "invalid_id", "null_payload"])
 def test_ambiguous_codex_copy_refused(
     tmp_path: Path, capsys: pytest.CaptureFixture[str],
-    operation: str, parent_first: bool, malformed: bool,
+    operation: str, parent_first: bool, shape: str,
 ) -> None:
     """An unrelated ID and an unnamed header cannot identify the copy's owner."""
     from claude_code_tools.find_codex_session import clone_session
@@ -603,9 +603,9 @@ def test_ambiguous_codex_copy_refused(
     parent = "bbbb2222-2222-4222-8222-222222222222"
     source = tmp_path / f"rollout-2026-11-30T01-02-03-{child}.jsonl"
     child_fields = {"cwd": str(tmp_path)}
-    if malformed:
+    if shape == "invalid_id":
         child_fields["id"] = "broken"
-    fields = [{"id": parent}, child_fields]
+    fields = [{"id": parent}, None if shape == "null_payload" else child_fields]
     records = [{"type": "session_meta", "payload": payload} for payload in fields]
     if not parent_first:
         records.reverse()
@@ -643,3 +643,28 @@ def test_renamed_fork_needs_identifiable_leaf(tmp_path: Path, cycle: bool) -> No
     with pytest.raises(ValueError, match="Cannot identify the owning Codex"):
         trim_and_create_session("codex", source, None, 1000, output_dir=tmp_path)
     assert list(tmp_path.rglob("*.jsonl")) == [source]
+
+
+@pytest.mark.parametrize("parent_first", [True, False])
+def test_canonical_parent_named_copy_rebinds_child(
+    tmp_path: Path, parent_first: bool
+) -> None:
+    """Lineage identifies a child even when a backup uses its parent's filename."""
+    child = "aaaa1111-1111-4111-8111-111111111111"
+    parent = "bbbb2222-2222-4222-8222-222222222222"
+    copy_id = "cccc3333-3333-4333-8333-333333333333"
+    source = tmp_path / f"rollout-2026-11-30T01-02-03-{parent}.jsonl"
+    ancestor = {"type": "session_meta", "payload": {"id": parent}}
+    child_meta = {
+        "type": "session_meta", "payload": {"id": child, "forked_from_id": parent}
+    }
+    rows = [ancestor, child_meta] if parent_first else [child_meta, ancestor]
+    source.write_text("".join(json.dumps(record) + "\n" for record in rows))
+    output = tmp_path / f"{copy_id}.jsonl"
+    shutil.copyfile(source, output)
+    update_session_id_in_file(output, copy_id, "codex", source)
+    actual = [json.loads(line) for line in output.read_text().splitlines()]
+    assert actual == [
+        {"type": "session_meta", "payload": {"id": copy_id, "forked_from_id": parent}},
+        ancestor,
+    ]

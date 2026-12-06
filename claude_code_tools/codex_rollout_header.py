@@ -135,6 +135,7 @@ def owning_header(
     source_id = rollout_filename_id(target) if target else None
     first = None
     header_count = 0
+    damaged_header = False
     first_with_id = None
     headers_by_id: dict[str, tuple[int, dict[str, Any]]] = {}
     unnamed: list[tuple[int, dict[str, Any]]] = []
@@ -148,12 +149,14 @@ def owning_header(
             continue
         fields = header_fields(record)
         if fields is None:
+            if record.get("type") == "session_meta":
+                damaged_header = True
             continue
         header_count += 1
         if first is None:
             first = number, record
         identity = header_id(fields).casefold()
-        if identity == canonical_id:
+        if not for_copy and identity == canonical_id:
             return number, record
         parents = _parent_ids(fields)
         parent_ids.update(parents)
@@ -164,7 +167,7 @@ def owning_header(
         if identity and first_with_id is None:
             first_with_id = number, record
 
-    # A bare UUID filename may belong to a backup named after its parent.
+    # A backup can retain its parent's filename even in canonical rollout form.
     if source_id and source_id in headers_by_id and source_id not in parent_ids:
         return headers_by_id[source_id]
     leaves = [
@@ -174,11 +177,11 @@ def owning_header(
         if first is None:
             raise CodexRolloutIdentityError(
                 "Cannot identify the owning Codex session header: "
-                "the transcript contains no session header."
+                "the transcript contains no usable session header."
             )
         # One historical header can be rebound even when its ID is malformed.
         # In a multi-header history only a unique leaf can represent the copy.
-        if header_count > 1 and len(leaves) + len(unnamed) != 1:
+        if damaged_header or (header_count > 1 and len(leaves) + len(unnamed) != 1):
             raise CodexRolloutIdentityError(
                 "Cannot identify the owning Codex session header: "
                 "the transcript has no unique owning header. "

@@ -145,3 +145,41 @@ def test_smart_trim_updates_output_identity_before_confirmation(
         assert result == "back"
         assert resumed == []
         assert not (codex_home / "history.jsonl").exists()
+
+
+def test_smart_trim_instructions_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The CLI reports a refused copy while the interactive handler can return."""
+    from click.testing import CliRunner
+    from claude_code_tools.aichat import main
+
+    owner = "11111111-1111-4111-8111-111111111111"
+    source = tmp_path / f"rollout-2026-12-05T00-00-00-{owner}.jsonl"
+    rows = [
+        {"type": "session_meta", "payload": {"cwd": str(tmp_path)}},
+        {"type": "session_meta", "payload": {
+            "id": "22222222-2222-4222-8222-222222222222",
+        }},
+        {"type": "response_item", "payload": {
+            "type": "message", "role": "assistant",
+            "content": [{"type": "output_text", "text": "x" * 8000}],
+        }},
+    ]
+    original = "".join(json.dumps(row) + "\n" for row in rows)
+    source.write_text(original)
+    monkeypatch.setattr(finder, "is_claude_cli_available", lambda: False)
+    monkeypatch.setattr(
+        finder, "identify_trimmable_lines_cli", lambda *a, **kw: [(2, "long", "text")]
+    )
+    result = CliRunner().invoke(main, [
+        "--claude-home", str(tmp_path), "--codex-home", str(tmp_path),
+        "smart-trim", str(source), "-i", "Trim long outputs",
+    ], catch_exceptions=False)
+    assert "Cannot identify the owning Codex" in result.output
+    assert result.exit_code == 1
+    assert finder.handle_smart_trim_resume_codex(
+        {"file_path": str(source), "cwd": str(tmp_path), "session_id": owner}, tmp_path
+    ) is None
+    assert list(tmp_path.rglob("*.jsonl")) == [source]
+    assert source.read_text() == original

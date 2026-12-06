@@ -71,3 +71,16 @@ def test_cli_clone_refusal_exits_unsuccessfully(
     assert result.returncode == 1
     assert list(tmp_path.glob("*.jsonl")) == [source]
     assert source.read_text() == original
+
+
+def test_failed_clone_removes_unreadable_copy(tmp_path: Path) -> None:
+    """A later undecodable record must not leave a clone with the source UUID."""
+    owner = "11111111-1111-4111-8111-111111111111"
+    source = tmp_path / f"rollout-2026-12-05T00-00-00-{owner}.jsonl"
+    header = json.dumps({"type": "session_meta", "payload": {"id": owner}})
+    original = header.encode() + b"\n" + b"{}\n" * 5000 + b"\xff\n"
+    source.write_bytes(original)
+
+    assert clone_session(str(source), owner, str(tmp_path), shell_mode=True) is False
+    assert list(tmp_path.glob("*.jsonl")) == [source]
+    assert source.read_bytes() == original

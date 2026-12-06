@@ -1133,7 +1133,7 @@ def smart_trim(
             handle_smart_trim_resume_codex(
                 {"file_path": str(session_file), "cwd": project_path, "session_id": session_id},
                 Path(get_codex_home(cli_arg=root_codex_home)),
-                custom_instructions=instructions,
+                custom_instructions=instructions, exit_on_refusal=True,
             )
         return
 

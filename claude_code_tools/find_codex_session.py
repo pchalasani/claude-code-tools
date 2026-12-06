@@ -32,7 +32,7 @@ from claude_code_tools.session_menu import (
 )
 from claude_code_tools.node_menu_ui import run_node_menu_ui
 from claude_code_tools.codex_rollout_header import (
-    header_fields, owning_header, rollout_header_id,
+    CodexRolloutIdentityError, header_fields, owning_header, rollout_header_id,
 )
 from claude_code_tools.codex_history_chain import (
     codex_listing_snapshot,
@@ -720,6 +720,7 @@ def handle_smart_trim_resume_codex(
     match: dict,
     codex_home: Path,
     custom_instructions: Optional[str] = None,
+    *, exit_on_refusal: bool = False,
 ) -> str | None:
     """
     Smart trim session using parallel agents and resume Codex session.
@@ -728,6 +729,7 @@ def handle_smart_trim_resume_codex(
         match: Match dict with session info
         codex_home: Codex home directory
         custom_instructions: Optional custom instructions for the trim agents
+        exit_on_refusal: Exit with status 1 when a direct CLI copy is refused.
 
     Returns:
         'back' if user wants to go back to menu, None otherwise.
@@ -750,7 +752,6 @@ def handle_smart_trim_resume_codex(
     print(f"   This may take a minute as the agent analyzes the session...")
 
     try:
-        # Identify trimmable lines using CLI
         trimmable = identify_trimmable_lines_cli(
             session_file,
             exclude_types=[],
@@ -813,7 +814,6 @@ def handle_smart_trim_resume_codex(
                 return None
             return 'back'
 
-        # Show confirmation UI
         from claude_code_tools.node_menu_ui import run_trim_confirm_ui
         action = run_trim_confirm_ui(
             new_session_id=new_session_id,
@@ -823,26 +823,26 @@ def handle_smart_trim_resume_codex(
         )
 
         if action == 'resume':
-            # Get first user message from original session
             first_msg = extract_first_user_message_codex(session_file)
 
-            # Append to history
             append_to_codex_history(new_session_id, first_msg, codex_home)
 
-            # Resume the new session
             resume_session(new_session_id, match["cwd"])
             return None
         elif action == 'delete':
-            # Delete the new session file and go back to menu
             output_file.unlink(missing_ok=True)
             print(f"\n🗑️  Deleted session file: {output_file.name}")
             return 'back'
         else:
-            # Cancel (escape) - keep file, go back to menu
             print(f"\n📁 Session file kept: {output_file}")
             print(f"   Session ID: {new_session_id}")
             return 'back'
 
+    except CodexRolloutIdentityError as error:
+        print(f"Error during smart trim: {error}", file=sys.stderr)
+        if exit_on_refusal:
+            raise SystemExit(1) from None
+        return None
     except Exception as e:
         print(f"❌ Error during smart trim: {e}")
         import traceback

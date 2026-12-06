@@ -237,11 +237,11 @@ def update_session_id_in_file(
 def finalize_session_copy(
     output: Path, new_id: str, agent: str, source: Path
 ) -> None:
-    """Assign the new identity and discard a generated copy with no clear owner."""
+    """Discard the generated copy if assigning its new identity fails."""
     try:
         update_session_id_in_file(output, new_id, agent, source)
-    except CodexRolloutIdentityError:
-        output.unlink()
+    except Exception:
+        output.unlink(missing_ok=True)
         raise
 
 
