@@ -131,17 +131,17 @@ def extract_session_metadata(session_file: Path) -> Optional[dict]:
             header = owning_header(transcript, session_file)
     except OSError:
         return None
-    if header is None or header[1].get("type") != "session_meta":
+    if header is None or header.record.get("type") != "session_meta":
         # Legacy copies can still carry the original's ID. Their filename
         # identifies them in the finder.
         return None
-    payload = header_fields(header[1])
+    payload = header_fields(header.record)
     if payload is None:
         return None
     git_info = payload.get("git")
     branch = git_info.get("branch") if isinstance(git_info, dict) else None
     return {
-        "id": rollout_header_id(payload, session_file),
+        "id": rollout_header_id(payload, session_file, header.filename_is_ancestor),
         "cwd": _string_or_empty(payload.get("cwd")),
         "branch": _string_or_empty(branch),
         "timestamp": _string_or_empty(payload.get("timestamp")),

@@ -562,3 +562,35 @@ def test_find_sessions_scans_past_invalid_utf8(
         assert match["session_id"] == owner
         assert match["lines"] == 1
         assert match["preview"] == f"[user] {text}"
+
+
+@pytest.mark.parametrize("key", ["id", "session_id"])
+@pytest.mark.parametrize("connected", [True, False])
+def test_grandparent_named_rollout_displays_its_leaf(
+    tmp_path: Path, key: str, connected: bool
+) -> None:
+    """Only the selected header's own ancestors can disprove its filename."""
+    from claude_code_tools.export_session import extract_session_metadata
+    from claude_code_tools.find_codex_session import find_sessions
+
+    child = "aaaa1111-1111-4111-8111-111111111111"
+    parent = "bbbb2222-2222-4222-8222-222222222222"
+    grandparent = "cccc3333-3333-4333-8333-333333333333"
+    home = tmp_path / "codex"
+    rows = [
+        {key: child, "cwd": "/child"},
+        {"id": grandparent, "cwd": "/grandparent"},
+        {"id": parent, "forked_from_id": grandparent, "cwd": "/parent"},
+    ]
+    if connected:
+        rows[0]["forked_from_id"] = parent
+    path = _write_codex_session(
+        home, grandparent, "/grandparent", 1_720_000_000.0,
+        [{"type": "session_meta", "payload": row} for row in rows],
+    )
+    found, = find_sessions(home, [], global_search=True)
+    exported = extract_session_metadata(path, "codex")
+    assert found["cwd"] == exported["cwd"] == "/child"
+    assert found["session_id"] == (child if connected else grandparent)
+    historical_id = grandparent if key == "id" else path.stem
+    assert exported["session_id"] == (child if connected else historical_id)

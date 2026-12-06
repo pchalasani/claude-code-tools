@@ -198,10 +198,9 @@ def update_session_id_in_file(
     if agent == "codex":
         header = owning_header(lines, source_file or file_path, for_copy=True)
         if header is not None:
-            number, record = header
-            rebind_header(record, new_session_id)
-            del lines[number - 1]
-            lines.insert(0, json.dumps(record, ensure_ascii=False) + "\n")
+            rebind_header(header.record, new_session_id)
+            del lines[header.line - 1]
+            lines.insert(0, json.dumps(header.record, ensure_ascii=False) + "\n")
             if not lines[-1].endswith("\n"):
                 lines[-1] += "\n"
             with file_path.open(

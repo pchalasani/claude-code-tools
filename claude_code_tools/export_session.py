@@ -530,11 +530,9 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
         with open(
             session_file, "r", encoding="utf-8", errors="replace"
         ) as f:
-            owner_line = None
+            owner = None
             if agent == "codex":
                 owner = owning_header(f, session_file)
-                if owner:
-                    owner_line = owner[0]
                 f.seek(0)
 
             for number, line in enumerate(f, start=1):
@@ -556,7 +554,7 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
                 # A fork replays ancestor headers. Their working directory,
                 # identity and lineage describe a different session.
                 if (
-                    owner_line is not None and number != owner_line
+                    owner is not None and number != owner.line
                     and (
                         data.get("type") == "session_meta"
                         or header_fields(data) is not None
@@ -646,7 +644,8 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
                     if _nonempty_str(payload.get("cwd")):
                         metadata["cwd"] = payload["cwd"]
                     session_id = rollout_header_id(
-                        payload, session_file, for_export=True
+                        payload, session_file, bool(owner and owner.filename_is_ancestor),
+                        for_export=True,
                     )
                     if session_id:
                         metadata["session_id"] = session_id
@@ -668,7 +667,7 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
                 # Stop once we have the essential metadata (cwd and branch).
                 if (
                     metadata["cwd"] and metadata["branch"]
-                    and (owner_line is None or number >= owner_line)
+                    and (owner is None or number >= owner.line)
                 ):
                     break
 

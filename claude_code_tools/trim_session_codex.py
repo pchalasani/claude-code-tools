@@ -404,10 +404,10 @@ def process_codex_session(
         output_file, "w"
     ) as outfile:
         if new_session_id and header:
-            rebind_header(header[1], new_session_id)
-            outfile.write(json.dumps(header[1]) + "\n")
+            rebind_header(header.record, new_session_id)
+            outfile.write(json.dumps(header.record) + "\n")
         for line_num, line in enumerate(infile, start=1):
-            if header and line_num == header[0]:
+            if header and line_num == header.line:
                 continue
             try:
                 data = json.loads(line)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID
 
 from .codex_history_chain import codex_thread_id_from_filename
@@ -75,7 +75,8 @@ def filename_checked_id(
 
 
 def rollout_header_id(
-    fields: dict[str, Any], source: Path, *, for_export: bool = False
+    fields: dict[str, Any], source: Path, filename_is_ancestor: bool,
+    *, for_export: bool = False,
 ) -> str:
     """Choose the thread ID, preserving export's historical filename fallback."""
     session_id = header_id(fields)
@@ -86,7 +87,7 @@ def rollout_header_id(
         return session_id
     target = source.resolve() if source.is_symlink() else source
     target_id = codex_thread_id_from_filename(target.name)
-    if target_id and _is_uuid(session_id) and target_id in _parent_ids(fields):
+    if filename_is_ancestor and _is_uuid(session_id):
         return session_id
     if for_export and "id" not in fields:
         # Old standalone copies may carry only their parent's session_id.
@@ -113,6 +114,14 @@ class CodexRolloutIdentityError(ValueError):
     """A copy cannot safely rebind the owning rollout header."""
 
 
+class RolloutHeader(NamedTuple):
+    """A selected header and its relation to the physical filename."""
+
+    line: int
+    record: dict[str, Any]
+    filename_is_ancestor: bool
+
+
 def _parent_ids(fields: dict[str, Any]) -> set[str]:
     """Read native fork and subagent lineage from a session header."""
     parents = [fields.get("forked_from_id"), fields.get("parent_thread_id")]
@@ -131,15 +140,33 @@ def _parent_ids(fields: dict[str, Any]) -> set[str]:
     }
 
 
+def _has_ancestor(
+    record: dict[str, Any], ancestor: str,
+    headers: dict[str, tuple[int, dict[str, Any]]],
+) -> bool:
+    """Follow parent references from the selected header, including nested forks."""
+    pending = _parent_ids(header_fields(record) or {})
+    seen: set[str] = set()
+    while pending:
+        parent = pending.pop()
+        if parent == ancestor:
+            return True
+        seen.add(parent)
+        if parent in headers:
+            fields = header_fields(headers[parent][1])
+            pending.update(_parent_ids(fields or {}) - seen)
+    return False
+
+
 def owning_header(
     lines: Iterable[str | bytes], source: Path | None, *, for_copy: bool = False
-) -> tuple[int, dict[str, Any]] | None:
+) -> RolloutHeader | None:
     """Find the owning header, refusing ambiguous writes to a new copy."""
     target = source.resolve() if source is not None and source.is_symlink() else source
     source_id = rollout_filename_id(target) if target else None
     first = None
     header_count = 0
-    damaged_header = False
+    unreadable_record = False
     first_with_id = None
     headers_by_id: dict[str, tuple[int, dict[str, Any]]] = {}
     unnamed: list[tuple[int, dict[str, Any]]] = []
@@ -148,13 +175,15 @@ def owning_header(
         try:
             record = json.loads(line)
         except (ValueError, RecursionError):
+            if line.strip():
+                unreadable_record = True
             continue
         if not isinstance(record, dict):
             continue
         fields = header_fields(record)
         if fields is None:
             if record.get("type") == "session_meta":
-                damaged_header = True
+                unreadable_record = True
             continue
         header_count += 1
         if first is None:
@@ -171,7 +200,7 @@ def owning_header(
 
     # A backup can retain its parent's filename even in canonical rollout form.
     if source_id and source_id in headers_by_id and source_id not in parent_ids:
-        return headers_by_id[source_id]
+        return RolloutHeader(*headers_by_id[source_id], False)
     leaves = [
         header for sid, header in headers_by_id.items() if sid not in parent_ids
     ]
@@ -183,17 +212,23 @@ def owning_header(
             )
         # One historical header can be rebound even when its ID is malformed.
         # In a multi-header history only a unique leaf can represent the copy.
-        if damaged_header or (header_count > 1 and len(leaves) + len(unnamed) != 1):
+        if unreadable_record or (header_count > 1 and len(leaves) + len(unnamed) != 1):
             raise CodexRolloutIdentityError(
                 "Cannot identify the owning Codex session header: "
                 "the transcript has no unique owning header. "
                 "Use the original rollout with its matching filename."
             )
-    if leaves:
-        return leaves[0]
-    if unnamed:
-        return unnamed[0]
-    return next(iter(headers_by_id.values()), first_with_id or first)
+    if leaves or unnamed:
+        selected = (leaves or unnamed)[0]
+    else:
+        selected = next(iter(headers_by_id.values()), first_with_id or first)
+    if selected is None:
+        return None
+    has_ancestor = (
+        not for_copy and source_id is not None and source_id in parent_ids
+        and _has_ancestor(selected[1], source_id, headers_by_id)
+    )
+    return RolloutHeader(*selected, has_ancestor)
 
 
 def rebind_header(record: dict[str, Any], new_id: str) -> None:

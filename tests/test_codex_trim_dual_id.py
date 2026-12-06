@@ -689,3 +689,31 @@ def test_canonical_parent_named_backup_reads_child(tmp_path: Path, key: str) -> 
     assert found and (found["id"], found["cwd"]) == (child, "/child")
     exported = export(source, "codex")
     assert (exported["session_id"], exported["cwd"]) == (child, "/child")
+
+
+@pytest.mark.parametrize("matches_filename", [True, False])
+def test_truncated_record_requires_filename_confirmed_owner(
+    tmp_path: Path, matches_filename: bool
+) -> None:
+    """A surviving unlinked header could be an ancestor of a damaged record."""
+    child = "aaaa1111-1111-4111-8111-111111111111"
+    parent = "bbbb2222-2222-4222-8222-222222222222"
+    clone = "cccc3333-3333-4333-8333-333333333333"
+    source = tmp_path / f"rollout-2026-11-30T01-02-03-{child}.jsonl"
+    first_id = child if matches_filename else parent
+    first = {"type": "session_meta", "payload": {"id": first_id}}
+    truncated = json.dumps({"type": "session_meta", "payload": {"id": child}})[:-1]
+    content = json.dumps(first) + "\n" + truncated + "\n"
+    source.write_text(content)
+    output = tmp_path / f"{clone}.jsonl"
+    shutil.copyfile(source, output)
+    if matches_filename:
+        update_session_id_in_file(output, clone, "codex", source)
+        header, tail = output.read_text().splitlines()
+        assert json.loads(header)["payload"]["id"] == clone
+        assert tail == truncated
+    else:
+        with pytest.raises(ValueError, match="no unique owning header"):
+            update_session_id_in_file(output, clone, "codex", source)
+        assert output.read_text() == content
+    assert source.read_text() == content
