@@ -398,8 +398,8 @@ def test_export_trimmed_fork_retains_immediate_lineage(
     assert Path(meta["parent_session_file"]).resolve() == source.resolve()
 
 
-def test_copy_prioritizes_valid_uuid_over_malformed_header(tmp_path: Path) -> None:
-    """Use the first native UUID if a renamed file starts with a malformed ID."""
+def test_renamed_copy_refuses_unrelated_malformed_header(tmp_path: Path) -> None:
+    """Without corroborating evidence, a malformed UUID can belong to the owner."""
     source = tmp_path / "review.jsonl"
     owner = "aaaa1111-1111-4111-8111-111111111111"
     clone = "bbbb2222-2222-4222-8222-222222222222"
@@ -410,10 +410,9 @@ def test_copy_prioritizes_valid_uuid_over_malformed_header(tmp_path: Path) -> No
     source.write_text("".join(json.dumps(row) + "\n" for row in rows))
     copy = tmp_path / f"{clone}.jsonl"
     shutil.copyfile(source, copy)
-    update_session_id_in_file(copy, clone, "codex", source)
-    records = [json.loads(line) for line in copy.read_text().splitlines()]
-    assert records[0]["payload"] == {"id": clone, "cwd": "/child"}
-    assert records[1] == rows[0]
+    with pytest.raises(ValueError, match="no unique owning header"):
+        update_session_id_in_file(copy, clone, "codex", source)
+    assert source.read_bytes() == copy.read_bytes()
 
 
 @pytest.mark.parametrize("descriptive", [False, True])
@@ -668,3 +667,25 @@ def test_canonical_parent_named_copy_rebinds_child(
         {"type": "session_meta", "payload": {"id": copy_id, "forked_from_id": parent}},
         ancestor,
     ]
+
+
+@pytest.mark.parametrize("key", ["id", "session_id"])
+def test_canonical_parent_named_backup_reads_child(tmp_path: Path, key: str) -> None:
+    """Finder and export use child metadata from a parent-named backup."""
+    from claude_code_tools.export_session import extract_session_metadata as export
+    from claude_code_tools.find_codex_session import extract_session_metadata as find
+
+    child = "aaaa1111-1111-4111-8111-111111111111"
+    parent = "bbbb2222-2222-4222-8222-222222222222"
+    source = tmp_path / f"rollout-2026-11-30T01-02-03-{parent}.jsonl"
+    rows = [
+        {"type": "session_meta", "payload": {"id": parent, "cwd": "/parent"}},
+        {"type": "session_meta", "payload": {
+            key: child, "forked_from_id": parent, "cwd": "/child",
+        }},
+    ]
+    source.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    found = find(source)
+    assert found and (found["id"], found["cwd"]) == (child, "/child")
+    exported = export(source, "codex")
+    assert (exported["session_id"], exported["cwd"]) == (child, "/child")

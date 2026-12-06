@@ -62,10 +62,13 @@ def filename_checked_id(
     candidate = header_id(fields)
     if isinstance(value, str) and value.strip():
         return candidate
+    parents = _parent_ids(fields)
     if candidate.casefold() == filename_id or (
-        filename_id is None
-        and _is_uuid(candidate)
-        and ("id" in fields or _parent_ids(fields))
+        _is_uuid(candidate)
+        and (
+            filename_id in parents
+            or (filename_id is None and ("id" in fields or parents))
+        )
     ):
         return candidate
     return None
@@ -83,6 +86,8 @@ def rollout_header_id(
         return session_id
     target = source.resolve() if source.is_symlink() else source
     target_id = codex_thread_id_from_filename(target.name)
+    if target_id and _is_uuid(session_id) and target_id in _parent_ids(fields):
+        return session_id
     if for_export and "id" not in fields:
         # Old standalone copies may carry only their parent's session_id.
         # A link named after that parent cannot corroborate the stored ID.
@@ -131,7 +136,6 @@ def owning_header(
 ) -> tuple[int, dict[str, Any]] | None:
     """Find the owning header, refusing ambiguous writes to a new copy."""
     target = source.resolve() if source is not None and source.is_symlink() else source
-    canonical_id = codex_thread_id_from_filename(target.name) if target else None
     source_id = rollout_filename_id(target) if target else None
     first = None
     header_count = 0
@@ -156,13 +160,11 @@ def owning_header(
         if first is None:
             first = number, record
         identity = header_id(fields).casefold()
-        if not for_copy and identity == canonical_id:
-            return number, record
         parents = _parent_ids(fields)
         parent_ids.update(parents)
         if _is_uuid(identity):
             headers_by_id.setdefault(identity, (number, record))
-        elif not identity or parents or source_id:
+        else:
             unnamed.append((number, record))
         if identity and first_with_id is None:
             first_with_id = number, record

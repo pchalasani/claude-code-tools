@@ -21,6 +21,7 @@ import re
 import shlex
 import sys
 import time
+from collections.abc import Generator
 from datetime import datetime
 from pathlib import Path
 from typing import Optional, Tuple
@@ -166,16 +167,18 @@ def is_system_message(text: str) -> bool:
     return False
 
 
-def _history_text(session_file: Path) -> contextlib.AbstractContextManager:
-    """Open a session's text lines; a paginated session's whole chain.
-
-    Raises:
-        CodexHistoryChainError: If a paginated session's chain is broken.
-    """
+def _history_text(session_file: Path) -> Generator[str, None, None]:
+    """Read selected history, skipping undecodable rows in standalone rollouts."""
     history = resolve_codex_history(session_file)
     if history.is_paginated:
-        return contextlib.nullcontext(history.iter_text_lines())
-    return open(session_file, "r", encoding="utf-8")
+        yield from history.iter_text_lines()
+        return
+    with session_file.open("rb") as transcript:
+        for record in transcript:
+            try:
+                yield record.decode("utf-8")
+            except UnicodeDecodeError:
+                continue
 
 
 def search_keywords_in_file(
@@ -194,7 +197,7 @@ def search_keywords_in_file(
         msg_count = 0
         last_message = None  # Tuple of (type_prefix, content)
         try:
-            with _history_text(session_file) as f:
+            with contextlib.closing(_history_text(session_file)) as f:
                 for line in f:
                     if not line.strip():
                         continue
@@ -241,7 +244,7 @@ def search_keywords_in_file(
     last_message = None  # Tuple of (type_prefix, content)
 
     try:
-        with _history_text(session_file) as f:
+        with contextlib.closing(_history_text(session_file)) as f:
             for line in f:
                 if not line.strip():
                     continue

@@ -472,7 +472,10 @@ def test_port_matches_base_filename_after_leaf_selection(
         assert first["message"]["content"][0]["text"] == text
 
 
-def test_renamed_fork_validates_its_discovered_filename(tmp_path: Path) -> None:
+@pytest.mark.parametrize("physical_name", ["descriptive", "parent", "bare-parent"])
+def test_renamed_fork_validates_its_discovered_filename(
+    tmp_path: Path, physical_name: str
+) -> None:
     """A renamed copy with only session_id can still prove its identity."""
     from claude_code_tools.session_resolution import _validated_fast_candidates
 
@@ -488,7 +491,12 @@ def test_renamed_fork_validates_its_discovered_filename(tmp_path: Path) -> None:
             {"type": "session_meta", "payload": {"id": parent}},
         ],
     )
-    target = link.rename(tmp_path / "review.jsonl")
+    names = {
+        "descriptive": "review.jsonl",
+        "parent": f"rollout-2026-11-30T01-02-03-{parent}.jsonl",
+        "bare-parent": f"{parent}.jsonl",
+    }
+    target = link.rename(tmp_path / names[physical_name])
     link.symlink_to(target)
     matches = _validated_fast_candidates(
         child, "codex", str(tmp_path / "claude"), str(codex)
@@ -525,3 +533,32 @@ def test_in_place_repair_uses_the_existing_rollout_filename(tmp_path: Path) -> N
     assert stats == {"total": 1, "mismatched": 1, "fixed": 1, "errors": 0}
     records = [json.loads(line) for line in path.read_text().splitlines()]
     assert records == [owner, ancestor]
+
+
+@pytest.mark.parametrize("keywords", [[], ["searchable"], ["damaged-only"]])
+def test_find_sessions_scans_past_invalid_utf8(
+    tmp_path: Path, keywords: list[str]
+) -> None:
+    """A damaged rollout row does not hide or match neighboring valid turns."""
+    from claude_code_tools.find_codex_session import find_sessions
+
+    owner = "aaaa1111-1111-4111-8111-111111111111"
+    home = tmp_path / "codex"
+    path = _write_codex_session(home, owner, str(tmp_path), 1_720_000_000.0)
+    path = path.rename(path.with_name("rollout-review.jsonl"))
+    text = "A searchable user message after the damaged row."
+    turn = {
+        "type": "response_item",
+        "payload": {"role": "user", "content": [{"text": text}]},
+    }
+    with path.open("ab") as transcript:
+        transcript.write(b"{}\n" * 5000 + b'{"damaged-only":"\xff"}\n')
+        transcript.write((json.dumps(turn) + "\n").encode())
+    hits = find_sessions(home, keywords, global_search=True)
+    if keywords == ["damaged-only"]:
+        assert hits == []
+    else:
+        match, = hits
+        assert match["session_id"] == owner
+        assert match["lines"] == 1
+        assert match["preview"] == f"[user] {text}"
