@@ -57,13 +57,15 @@ def header_id(fields: dict[str, Any]) -> str:
 def filename_checked_id(
     fields: dict[str, Any], filename_id: str | None
 ) -> str | None:
-    """Use a legacy session_id alias only when the filename corroborates it."""
+    """Check an alternate UUID against the filename or a renamed fork's lineage."""
     value = fields.get("id")
     candidate = header_id(fields)
     if isinstance(value, str) and value.strip():
         return candidate
     if candidate.casefold() == filename_id or (
-        "id" in fields and filename_id is None and _is_uuid(candidate)
+        filename_id is None
+        and _is_uuid(candidate)
+        and ("id" in fields or _parent_ids(fields))
     ):
         return candidate
     return None
@@ -102,17 +104,40 @@ def rollout_header_id(
     return session_id
 
 
+class CodexRolloutIdentityError(ValueError):
+    """A copy cannot safely rebind the owning rollout header."""
+
+
+def _parent_ids(fields: dict[str, Any]) -> set[str]:
+    """Read native fork and subagent lineage from a session header."""
+    parents = [fields.get("forked_from_id"), fields.get("parent_thread_id")]
+    source = fields.get("source")
+    subagent = source.get("subagent") if isinstance(source, dict) else None
+    spawn = subagent.get("thread_spawn") if isinstance(subagent, dict) else None
+    if isinstance(spawn, dict):
+        parents.append(spawn.get("parent_thread_id"))
+    identity = header_id(fields).casefold()
+    return {
+        parent.strip().casefold()
+        for parent in parents
+        if isinstance(parent, str)
+        and _is_uuid(parent.strip())
+        and parent.strip().casefold() != identity
+    }
+
+
 def owning_header(
-    lines: Iterable[str], source: Path | None
+    lines: Iterable[str | bytes], source: Path | None, *, for_copy: bool = False
 ) -> tuple[int, dict[str, Any]] | None:
-    """Match the physical filename, then prefer a header without a known child."""
+    """Find the owning header, refusing ambiguous writes to a new copy."""
     target = source.resolve() if source is not None and source.is_symlink() else source
     canonical_id = codex_thread_id_from_filename(target.name) if target else None
     source_id = rollout_filename_id(target) if target else None
     first = None
+    header_count = 0
     first_with_id = None
     headers_by_id: dict[str, tuple[int, dict[str, Any]]] = {}
-    unnamed_children: dict[str, tuple[int, dict[str, Any]]] = {}
+    unnamed: list[tuple[int, dict[str, Any]]] = []
     parent_ids: set[str] = set()
     for number, line in enumerate(lines, start=1):
         try:
@@ -124,35 +149,45 @@ def owning_header(
         fields = header_fields(record)
         if fields is None:
             continue
+        header_count += 1
         if first is None:
             first = number, record
-        session_id = header_id(fields)
-        identity = session_id.casefold()
-        parent = fields.get("forked_from_id")
-        if isinstance(parent, str):
-            parent = parent.strip().casefold()
-            if _is_uuid(parent) and parent != identity:
-                parent_ids.add(parent)
-                if not _is_uuid(identity):
-                    unnamed_children.setdefault(parent, (number, record))
-        if not session_id:
-            continue
-        if first_with_id is None:
-            first_with_id = number, record
+        identity = header_id(fields).casefold()
         if identity == canonical_id:
             return number, record
+        parents = _parent_ids(fields)
+        parent_ids.update(parents)
         if _is_uuid(identity):
             headers_by_id.setdefault(identity, (number, record))
-    # A bare UUID filename is also used for backups. It can break a tie,
-    # but cannot make an explicitly replayed parent the owner.
+        elif not identity or parents:
+            unnamed.append((number, record))
+        if identity and first_with_id is None:
+            first_with_id = number, record
+
+    # A bare UUID filename may belong to a backup named after its parent.
     if source_id and source_id in headers_by_id and source_id not in parent_ids:
         return headers_by_id[source_id]
-    for identity, header in headers_by_id.items():
-        if identity not in parent_ids:
-            return header
-    for parent, header in unnamed_children.items():
-        if parent in headers_by_id:
-            return header
+    leaves = [
+        header for sid, header in headers_by_id.items() if sid not in parent_ids
+    ]
+    if for_copy:
+        if first is None:
+            raise CodexRolloutIdentityError(
+                "Cannot identify the owning Codex session header: "
+                "the transcript contains no session header."
+            )
+        # One historical header can be rebound even when its ID is malformed.
+        # In a multi-header history only a unique leaf can represent the copy.
+        if header_count > 1 and len(leaves) + len(unnamed) != 1:
+            raise CodexRolloutIdentityError(
+                "Cannot identify the owning Codex session header: "
+                "the transcript has no unique owning header. "
+                "Use the original rollout with its matching filename."
+            )
+    if leaves:
+        return leaves[0]
+    if unnamed:
+        return unnamed[0]
     return next(iter(headers_by_id.values()), first_with_id or first)
 
 

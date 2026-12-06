@@ -397,7 +397,7 @@ def process_codex_session(
     header = None
     if new_session_id:
         with closing(iter_session_lines(history)) as lines:
-            header = owning_header(lines, input_file)
+            header = owning_header(lines, input_file, for_copy=True)
 
     # Second pass: process and trim
     with closing(iter_session_lines(history)) as infile, open(

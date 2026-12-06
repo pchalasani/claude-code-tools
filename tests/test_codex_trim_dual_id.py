@@ -431,7 +431,8 @@ def test_valid_alias_recovers_malformed_primary_id(
     source = tmp_path / f"{name}.jsonl"
     rows = [
         {"type": "session_meta", "payload": {
-            "id": "invalid", "session_id": owner, "cwd": "/child",
+            "id": "invalid", "session_id": owner,
+            "cwd": "/child", "forked_from_id": parent,
         }},
         {"type": "session_meta", "payload": {"id": parent, "cwd": "/parent"}},
     ]
@@ -440,7 +441,9 @@ def test_valid_alias_recovers_malformed_primary_id(
     shutil.copyfile(source, copy)
     update_session_id_in_file(copy, clone, "codex", source)
     records = [json.loads(line) for line in copy.read_text().splitlines()]
-    assert records[0]["payload"] == {"id": clone, "session_id": clone, "cwd": "/child"}
+    assert records[0]["payload"] == {
+        **rows[0]["payload"], "id": clone, "session_id": clone,
+    }
     assert records[1] == rows[1]
     found = find(source)
     assert found and found["id"] == export(source, "codex")["session_id"] == owner
@@ -521,13 +524,14 @@ def test_copy_of_renamed_fork_ignores_parent_named_link(tmp_path: Path) -> None:
         {"type": "session_meta", "payload": {"session_id": sid, "cwd": cwd}}
         for sid, cwd in [(owner, "/child"), (parent, "/parent")]
     ]
+    rows[0]["payload"]["forked_from_id"] = parent
     path.write_text("".join(json.dumps(row) + "\n" for row in rows))
     alias.symlink_to(path)
     result = tmp_path / f"{clone}.jsonl"
     shutil.copyfile(alias, result)
     update_session_id_in_file(result, clone, "codex", alias)
     rewritten = [json.loads(line) for line in result.read_text().splitlines()]
-    assert rewritten[0]["payload"] == {"session_id": clone, "cwd": "/child"}
+    assert rewritten[0]["payload"] == {**rows[0]["payload"], "session_id": clone}
     assert rewritten[1] == rows[1]
     assert export(alias, "codex")["session_id"] == owner
 
@@ -543,22 +547,27 @@ def test_renamed_single_key_copy_exports_stored_id(tmp_path: Path) -> None:
     assert export(path, "codex")["session_id"] == owner
 
 
+@pytest.mark.parametrize("parent_key", ["forked_from_id", "parent_thread_id", "spawn"])
 @pytest.mark.parametrize("child_has_id", [True, False])
 @pytest.mark.parametrize("parent_named", [True, False])
 def test_trim_renamed_fork_with_recorded_parent(
-    tmp_path: Path, child_has_id: bool, parent_named: bool
+    tmp_path: Path, child_has_id: bool, parent_named: bool, parent_key: str
 ) -> None:
     """Explicit parent IDs identify the owning leaf after a rollout is renamed."""
     grandparent = "aaaa1111-1111-4111-8111-111111111111"
     parent = "bbbb2222-2222-4222-8222-222222222222"
     child = "cccc3333-3333-4333-8333-333333333333"
     source = tmp_path / (f"{parent}.jsonl" if parent_named else "review.jsonl")
+    lineage = (
+        {"source": {"subagent": {"thread_spawn": {"parent_thread_id": parent}}}}
+        if parent_key == "spawn" else {parent_key: parent}
+    )
     headers = [
         {"type": "session_meta", "payload": fields}
         for fields in [
             {"id": grandparent},
             {"id": parent, "forked_from_id": grandparent},
-            {"id": child, "forked_from_id": parent},
+            {"id": child, **lineage},
         ]
     ]
     if not child_has_id:
@@ -575,6 +584,58 @@ def test_trim_renamed_fork_with_recorded_parent(
     copied = Path(result["output_file"]).read_text().splitlines()
     records = [json.loads(row) for row in copied[:3]]
     assert records[0]["payload"] == {
-        "id": result["session_id"], "forked_from_id": parent,
+        "id": result["session_id"], **lineage,
     }
     assert records[1:] == headers[:2]
+
+
+@pytest.mark.parametrize("operation", ["trim", "clone"])
+@pytest.mark.parametrize("parent_first", [True, False])
+def test_ambiguous_codex_copy_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    operation: str, parent_first: bool,
+) -> None:
+    """An unrelated ID and an unnamed header cannot identify the copy's owner."""
+    from claude_code_tools.find_codex_session import clone_session
+
+    child = "aaaa1111-1111-4111-8111-111111111111"
+    parent = "bbbb2222-2222-4222-8222-222222222222"
+    source = tmp_path / f"rollout-2026-11-30T01-02-03-{child}.jsonl"
+    fields = [{"id": parent}, {"cwd": str(tmp_path)}]
+    records = [{"type": "session_meta", "payload": payload} for payload in fields]
+    if not parent_first:
+        records.reverse()
+    contents = "".join(json.dumps(record) + "\n" for record in records)
+    source.write_text(contents)
+
+    if operation == "trim":
+        with pytest.raises(ValueError, match="Cannot identify the owning Codex"):
+            trim_and_create_session("codex", source, None, 1000, output_dir=tmp_path)
+    else:
+        clone_session(str(source), child, str(tmp_path), shell_mode=True)
+        messages = capsys.readouterr()
+        assert "Cannot identify the owning Codex" in messages.out + messages.err
+        assert "codex resume" not in messages.out
+    assert list(tmp_path.rglob("*.jsonl")) == [source]
+    assert source.read_text() == contents
+
+
+@pytest.mark.parametrize("cycle", [False, True])
+def test_renamed_fork_needs_identifiable_leaf(tmp_path: Path, cycle: bool) -> None:
+    """An unlinked pair and a cycle both leave the owning header ambiguous."""
+    ids = [
+        "aaaa1111-1111-4111-8111-111111111111",
+        "bbbb2222-2222-4222-8222-222222222222",
+    ]
+    rows = []
+    for index, identity in enumerate(ids):
+        fields = {"id": identity}
+        if cycle:
+            fields["forked_from_id"] = ids[1 - index]
+        rows.append({"type": "session_meta", "payload": fields})
+    source = tmp_path / "review.jsonl"
+    source.write_text("".join(json.dumps(record) + "\n" for record in rows))
+
+    with pytest.raises(ValueError, match="Cannot identify the owning Codex"):
+        trim_and_create_session("codex", source, None, 1000, output_dir=tmp_path)
+    assert list(tmp_path.rglob("*.jsonl")) == [source]

@@ -470,3 +470,42 @@ def test_port_matches_base_filename_after_leaf_selection(
         output, = destination.rglob("*.jsonl")
         first = json.loads(output.read_text().splitlines()[0])
         assert first["message"]["content"][0]["text"] == text
+
+
+def test_renamed_fork_validates_its_discovered_filename(tmp_path: Path) -> None:
+    """A renamed copy with only session_id can still prove its identity."""
+    from claude_code_tools.session_resolution import _validated_fast_candidates
+
+    child = "aaaa1111-1111-4111-8111-111111111111"
+    parent = "bbbb2222-2222-4222-8222-222222222222"
+    codex = tmp_path / "codex"
+    link = _write_codex_session(
+        codex, child, str(tmp_path), 1_720_000_000.0,
+        [
+            {"type": "session_meta", "payload": {
+                "session_id": child, "forked_from_id": parent, "cwd": str(tmp_path),
+            }},
+            {"type": "session_meta", "payload": {"id": parent}},
+        ],
+    )
+    target = link.rename(tmp_path / "review.jsonl")
+    link.symlink_to(target)
+    matches = _validated_fast_candidates(
+        child, "codex", str(tmp_path / "claude"), str(codex)
+    )
+    assert matches is not None
+    match, = matches
+    assert match.resolved.session_file == link
+    assert match.session_id == child
+
+
+def test_finder_reads_owner_with_late_invalid_utf8(tmp_path: Path) -> None:
+    """A damaged later record leaves readable owner metadata available."""
+    from claude_code_tools.find_codex_session import extract_session_metadata
+
+    owner = "aaaa1111-1111-4111-8111-111111111111"
+    path = tmp_path / "review.jsonl"
+    line = json.dumps({"type": "session_meta", "payload": {"id": owner}})
+    path.write_bytes(line.encode() + b"\n" + b"{}\n" * 5000 + b"\xff\n")
+    metadata = extract_session_metadata(path)
+    assert metadata and metadata["id"] == owner

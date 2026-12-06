@@ -25,7 +25,7 @@ from .session_utils import (
     resolve_session_path,
 )
 from .session_lineage import get_full_lineage_chain
-from .codex_rollout_header import owning_header, rebind_header
+from .codex_rollout_header import CodexRolloutIdentityError, owning_header, rebind_header
 
 
 def inject_lineage_into_first_user_message(
@@ -196,7 +196,7 @@ def update_session_id_in_file(
         lines = f.readlines()
 
     if agent == "codex":
-        header = owning_header(lines, source_file)
+        header = owning_header(lines, source_file, for_copy=True)
         if header is not None:
             number, record = header
             rebind_header(record, new_session_id)
@@ -232,6 +232,17 @@ def update_session_id_in_file(
     # Write back
     with open(file_path, "w") as f:
         f.writelines(modified_lines)
+
+
+def finalize_session_copy(
+    output: Path, new_id: str, agent: str, source: Path
+) -> None:
+    """Assign the new identity and discard a generated copy with no clear owner."""
+    try:
+        update_session_id_in_file(output, new_id, agent, source)
+    except CodexRolloutIdentityError:
+        output.unlink()
+        raise
 
 
 def is_trimmed_session(session_file: Path) -> bool:
@@ -445,6 +456,20 @@ def create_placeholder(tool_name: str, original_length: int) -> str:
 MIN_TOKEN_SAVINGS = 300  # Minimum tokens saved to consider trim worthwhile
 
 
+def codex_trim_output_dir(
+    input_file: Path, now: datetime, output_root: Optional[Path] = None
+) -> Path:
+    """Choose the dated Codex output directory, or stay beside a standalone input."""
+    if output_root is None:
+        directory = input_file.absolute().parent
+        if not directory.match(
+            "sessions/[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9]"
+        ):
+            return input_file.parent
+        output_root = directory.parents[2]
+    return output_root / now.strftime("%Y/%m/%d")
+
+
 def trim_and_create_session(
     agent: Optional[str],
     input_file: Path,
@@ -496,18 +521,11 @@ def trim_and_create_session(
     if agent == "codex":
         now = datetime.now()
         timestamp = now.strftime("%Y-%m-%dT%H-%M-%S")
-        date_path = now.strftime("%Y/%m/%d")
         output_filename = (
             f"rollout-{timestamp}-{session_uuid}{input_file.suffix}"
         )
 
-        if output_dir:
-            final_output_dir = output_dir / date_path
-        else:
-            # Find sessions root by going up from input file
-            sessions_root = input_file.parent.parent.parent.parent
-            final_output_dir = sessions_root / date_path
-
+        final_output_dir = codex_trim_output_dir(input_file, now, output_dir)
         final_output_dir.mkdir(parents=True, exist_ok=True)
     else:  # claude
         output_filename = f"{session_uuid}{input_file.suffix}"
@@ -837,15 +855,18 @@ Examples:
     print(f"\nInput: {input_path}", file=sys.stderr)
 
     output_dir = Path(args.output_dir) if args.output_dir else None
-    result = trim_and_create_session(
-        agent_to_use,
-        input_path,
-        target_tools,
-        args.len,
-        output_dir,
-        args.trim_assistant_messages,
-        keep_last=args.keep_last,
-    )
+    try:
+        result = trim_and_create_session(
+            agent_to_use,
+            input_path,
+            target_tools,
+            args.len,
+            output_dir,
+            args.trim_assistant_messages,
+            keep_last=args.keep_last,
+        )
+    except CodexRolloutIdentityError as error:
+        parser.exit(1, f"Error: {error}\n")
 
     # Print statistics
     print("\n" + "=" * 70)

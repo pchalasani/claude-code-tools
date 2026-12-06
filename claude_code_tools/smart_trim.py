@@ -11,7 +11,11 @@ from pathlib import Path
 from typing import List, Optional
 
 from claude_code_tools.smart_trim_core import identify_trimmable_lines_cli, SMART_TRIM_THRESHOLD
-from claude_code_tools.trim_session import detect_agent, inject_lineage_into_first_user_message
+from claude_code_tools.trim_session import (
+    codex_trim_output_dir,
+    detect_agent,
+    inject_lineage_into_first_user_message,
+)
 from claude_code_tools.session_utils import get_claude_home, get_session_uuid, resolve_session_path
 from claude_code_tools.codex_history_chain import resolve_codex_history
 from claude_code_tools.trim_session_codex import (
@@ -349,19 +353,11 @@ def main():
         new_uuid = str(uuid.uuid4())
         output_file = output_dir / f"{new_uuid}.jsonl"
     else:
-        # Codex: new session goes in today's date folder (YYYY/MM/DD)
         now = datetime.datetime.now()
         timestamp = now.strftime("%Y-%m-%dT%H-%M-%S")
-        date_path = now.strftime("%Y/%m/%d")
         new_uuid = str(uuid.uuid4())
 
-        if args.output_dir:
-            output_dir = args.output_dir / date_path
-        else:
-            # Find sessions root by going up from input file (sessions/YYYY/MM/DD/file.jsonl)
-            sessions_root = session_file.parent.parent.parent.parent
-            output_dir = sessions_root / date_path
-
+        output_dir = codex_trim_output_dir(session_file, now, args.output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
         output_file = output_dir / f"rollout-{timestamp}-{new_uuid}.jsonl"
 
@@ -369,8 +365,13 @@ def main():
     stats = trim_lines(session_file, line_indices, output_file, descriptions=descriptions)
 
     # Promote the owning Codex header before adding lineage to the first line.
-    from claude_code_tools.trim_session import update_session_id_in_file
-    update_session_id_in_file(output_file, new_uuid, agent, source_file=session_file)
+    from claude_code_tools.codex_rollout_header import CodexRolloutIdentityError
+    from claude_code_tools.trim_session import finalize_session_copy
+
+    try:
+        finalize_session_copy(output_file, new_uuid, agent, session_file)
+    except CodexRolloutIdentityError as error:
+        parser.exit(1, f"Error: {error}\n")
 
     # Add trim metadata to first line of output file
     import json

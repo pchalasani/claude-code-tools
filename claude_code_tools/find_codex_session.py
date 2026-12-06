@@ -68,10 +68,11 @@ def prompt_post_action() -> str:
         return "back"
     return "exit"
 from claude_code_tools.trim_session import (
+    codex_trim_output_dir,
     trim_and_create_session,
     is_trimmed_session,
     get_session_derivation_type,
-    update_session_id_in_file,
+    finalize_session_copy,
 )
 from claude_code_tools.smart_trim_core import (
     identify_trimmable_lines_cli,
@@ -125,7 +126,7 @@ def extract_session_id_from_filename(filename: str) -> Optional[str]:
 def extract_session_metadata(session_file: Path) -> Optional[dict]:
     """Read identity and display fields from the thread's owning header."""
     try:
-        with session_file.open(encoding="utf-8") as transcript:
+        with session_file.open("rb") as transcript:
             header = owning_header(transcript, session_file)
     except OSError:
         return None
@@ -782,15 +783,11 @@ def handle_smart_trim_resume_codex(
         }
 
         # Generate new session ID (UUID only) and filename with Codex format
-        # New session goes in today's date folder (YYYY/MM/DD)
         now = datetime.now()
         timestamp = now.strftime("%Y-%m-%dT%H-%M-%S")
-        date_path = now.strftime("%Y/%m/%d")
         new_session_id = str(uuid.uuid4())
 
-        # Find sessions root by going up from input file (sessions/YYYY/MM/DD/file.jsonl)
-        sessions_root = session_file.parent.parent.parent.parent
-        output_dir = sessions_root / date_path
+        output_dir = codex_trim_output_dir(session_file, now)
         output_dir.mkdir(parents=True, exist_ok=True)
         output_file = output_dir / f"rollout-{timestamp}-{new_session_id}.jsonl"
 
@@ -798,7 +795,7 @@ def handle_smart_trim_resume_codex(
         stats = trim_lines(
             session_file, line_indices, output_file, descriptions=descriptions
         )
-        update_session_id_in_file(output_file, new_session_id, "codex", session_file)
+        finalize_session_copy(output_file, new_session_id, "codex", session_file)
 
         # Check if savings are worth it (minimum 300 tokens)
         MIN_TOKEN_SAVINGS = 300
@@ -1044,7 +1041,7 @@ def clone_session(
         # standalone rollout)
         write_flat_codex_history(source_path, dest_path)
 
-        update_session_id_in_file(dest_path, new_session_id, "codex", source_path)
+        finalize_session_copy(dest_path, new_session_id, "codex", source_path)
 
         if not shell_mode:
             print(f"\nCloned session:")
@@ -1056,7 +1053,7 @@ def clone_session(
         resume_session(new_session_id, cwd, shell_mode=shell_mode)
 
     except Exception as e:
-        print(f"\nError cloning session: {e}")
+        print(f"\nError cloning session: {e}", file=sys.stderr)
         return
 
 
