@@ -182,6 +182,16 @@ def owning_header(
         if not isinstance(record, dict):
             continue
         fields = header_fields(record)
+        if (
+            for_copy and record.get("type") is None and "record_type" not in record
+            and ("id" in record or "timestamp" in record)
+            and (
+                fields is None or not fields["id"].strip()
+                or not fields["timestamp"].strip()
+            )
+        ):
+            unreadable_record = True
+            continue
         if fields is None:
             if record.get("type") == "session_meta":
                 unreadable_record = True
@@ -206,24 +216,14 @@ def owning_header(
         if identity and first_with_id is None:
             first_with_id = number, record
 
-    if for_copy and header_count == 1 and first is not None:
-        record = first[1]
-        if record.get("type") is None and not (
-            isinstance(record.get("git"), dict)
-            or isinstance(record.get("instructions"), str)
-            or has_legacy_content
-        ):
-            raise CodexRolloutIdentityError(
-                "The legacy Codex header has no metadata or transcript content."
-            )
-
     # A backup can retain its parent's filename even in canonical rollout form.
-    if source_id and source_id in headers_by_id and source_id not in parent_ids:
-        return RolloutHeader(*headers_by_id[source_id], False)
+    selected = headers_by_id.get(source_id) if source_id else None
+    if source_id in parent_ids:
+        selected = None
     leaves = [
         header for sid, header in headers_by_id.items() if sid not in parent_ids
     ]
-    if for_copy:
+    if for_copy and selected is None:
         if first is None:
             raise CodexRolloutIdentityError(
                 "Cannot identify the owning Codex session header: "
@@ -237,12 +237,22 @@ def owning_header(
                 "the transcript has no unique owning header. "
                 "Use the original rollout with its matching filename."
             )
-    if leaves or unnamed:
-        selected = (leaves or unnamed)[0]
-    else:
-        selected = next(iter(headers_by_id.values()), first_with_id or first)
+    if selected is None:
+        if leaves or unnamed:
+            selected = (leaves or unnamed)[0]
+        else:
+            selected = next(iter(headers_by_id.values()), first_with_id or first)
     if selected is None:
         return None
+    record = selected[1]
+    if for_copy and record.get("type") is None and not (
+        isinstance(record.get("git"), dict)
+        or isinstance(record.get("instructions"), str)
+        or has_legacy_content
+    ):
+        raise CodexRolloutIdentityError(
+            "The legacy Codex header has no metadata or transcript content."
+        )
     has_ancestor = (
         not for_copy and source_id is not None and source_id in parent_ids
         and _has_ancestor(selected[1], source_id, headers_by_id)

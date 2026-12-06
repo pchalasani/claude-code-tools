@@ -720,8 +720,10 @@ def test_truncated_record_requires_filename_confirmed_owner(
 
 
 @pytest.mark.parametrize("optional_fields", [False, True])
+@pytest.mark.parametrize("duplicate", [False, True])
 def test_clone_refuses_hollow_legacy_header(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], optional_fields: bool
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    optional_fields: bool, duplicate: bool,
 ) -> None:
     """An ID and a timestamp alone cannot support a resumable legacy copy."""
     from claude_code_tools.find_codex_session import clone_session
@@ -731,6 +733,9 @@ def test_clone_refuses_hollow_legacy_header(
     header = {"id": owner, "timestamp": "2025-08-27T19:44:13Z"}
     optional = {"git": None, "instructions": None} if optional_fields else {}
     content = json.dumps({**header, **optional}) + "\n"
+    if duplicate:
+        other = {**header, "id": "bbbb2222-2222-4222-8222-222222222222"}
+        content += json.dumps(other) + "\n"
     source.write_text(content)
     clone_session(str(source), owner, str(tmp_path), shell_mode=True)
     captured = capsys.readouterr()
@@ -738,3 +743,22 @@ def test_clone_refuses_hollow_legacy_header(
     assert "codex resume" not in captured.out
     assert list(tmp_path.glob("*.jsonl")) == [source]
     assert source.read_text() == content
+
+
+def test_damaged_legacy_header_prevents_copy_of_ancestor(tmp_path: Path) -> None:
+    """A malformed legacy header can own the transcript despite another valid ID."""
+    child = "aaaa1111-1111-4111-8111-111111111111"
+    parent = "bbbb2222-2222-4222-8222-222222222222"
+    copy_id = "cccc3333-3333-4333-8333-333333333333"
+    source = tmp_path / f"rollout-2026-11-30T01-02-03-{child}.jsonl"
+    rows = [
+        {"id": child, "timestamp": None, "git": {}},
+        {"id": parent, "timestamp": "2026-11-30T01:02:03Z", "git": {}},
+    ]
+    content = "".join(json.dumps(record) + "\n" for record in rows)
+    source.write_text(content)
+    output = tmp_path / f"{copy_id}.jsonl"
+    shutil.copyfile(source, output)
+    with pytest.raises(ValueError, match="no unique owning header"):
+        update_session_id_in_file(output, copy_id, "codex", source)
+    assert output.read_text() == source.read_text() == content
