@@ -196,7 +196,7 @@ def update_session_id_in_file(
         lines = f.readlines()
 
     if agent == "codex":
-        header = owning_header(lines, source_file, for_copy=True)
+        header = owning_header(lines, source_file or file_path, for_copy=True)
         if header is not None:
             number, record = header
             rebind_header(record, new_session_id)

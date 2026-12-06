@@ -2162,13 +2162,8 @@ def clone_session_cmd(session, agent):
     else:
         from claude_code_tools.find_codex_session import clone_session
         _, codex_home = _session_homes()
-        clone_session(
-            str(session_file),
-            session_id,
-            cwd,
-            shell_mode=False,
-            codex_home=codex_home,
-        )
+        if not clone_session(str(session_file), session_id, cwd, codex_home=codex_home):
+            raise click.exceptions.Exit(1)
 
 
 @main.command("rollover")

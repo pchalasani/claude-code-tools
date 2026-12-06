@@ -159,7 +159,7 @@ def owning_header(
         parent_ids.update(parents)
         if _is_uuid(identity):
             headers_by_id.setdefault(identity, (number, record))
-        elif not identity or parents:
+        elif not identity or parents or source_id:
             unnamed.append((number, record))
         if identity and first_with_id is None:
             first_with_id = number, record

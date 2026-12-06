@@ -591,9 +591,10 @@ def test_trim_renamed_fork_with_recorded_parent(
 
 @pytest.mark.parametrize("operation", ["trim", "clone"])
 @pytest.mark.parametrize("parent_first", [True, False])
+@pytest.mark.parametrize("malformed", [False, True])
 def test_ambiguous_codex_copy_refused(
     tmp_path: Path, capsys: pytest.CaptureFixture[str],
-    operation: str, parent_first: bool,
+    operation: str, parent_first: bool, malformed: bool,
 ) -> None:
     """An unrelated ID and an unnamed header cannot identify the copy's owner."""
     from claude_code_tools.find_codex_session import clone_session
@@ -601,7 +602,10 @@ def test_ambiguous_codex_copy_refused(
     child = "aaaa1111-1111-4111-8111-111111111111"
     parent = "bbbb2222-2222-4222-8222-222222222222"
     source = tmp_path / f"rollout-2026-11-30T01-02-03-{child}.jsonl"
-    fields = [{"id": parent}, {"cwd": str(tmp_path)}]
+    child_fields = {"cwd": str(tmp_path)}
+    if malformed:
+        child_fields["id"] = "broken"
+    fields = [{"id": parent}, child_fields]
     records = [{"type": "session_meta", "payload": payload} for payload in fields]
     if not parent_first:
         records.reverse()

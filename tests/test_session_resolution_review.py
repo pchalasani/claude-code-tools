@@ -509,3 +509,19 @@ def test_finder_reads_owner_with_late_invalid_utf8(tmp_path: Path) -> None:
     path.write_bytes(line.encode() + b"\n" + b"{}\n" * 5000 + b"\xff\n")
     metadata = extract_session_metadata(path)
     assert metadata and metadata["id"] == owner
+
+
+def test_in_place_repair_uses_the_existing_rollout_filename(tmp_path: Path) -> None:
+    """The repair script can promote an owner stored after an unrelated header."""
+    from scripts.fix_session_metadata import scan_directory
+
+    child = "aaaa1111-1111-4111-8111-111111111111"
+    parent = "bbbb2222-2222-4222-8222-222222222222"
+    path = tmp_path / f"rollout-2026-11-30T01-02-03-{child}.jsonl"
+    ancestor = {"type": "session_meta", "payload": {"id": parent, "cwd": "/parent"}}
+    owner = {"type": "session_meta", "payload": {"id": child, "cwd": "/child"}}
+    path.write_text(f"{json.dumps(ancestor)}\n{json.dumps(owner)}\n")
+    stats = scan_directory(tmp_path, "codex", dry_run=False)
+    assert stats == {"total": 1, "mismatched": 1, "fixed": 1, "errors": 0}
+    records = [json.loads(line) for line in path.read_text().splitlines()]
+    assert records == [owner, ancestor]

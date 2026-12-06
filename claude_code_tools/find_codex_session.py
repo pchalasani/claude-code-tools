@@ -1006,8 +1006,8 @@ def clone_session(
     cwd: str,
     shell_mode: bool = False,
     codex_home: Optional[str] = None
-) -> None:
-    """Clone a Codex session to a new file with new UUID and resume it."""
+) -> bool:
+    """Clone and resume a Codex session, returning False if copying fails."""
     import uuid
     import re
 
@@ -1015,7 +1015,7 @@ def clone_session(
 
     if not source_path.exists():
         print(f"\nError: Session file not found: {source_path}")
-        return
+        return False
 
     # Extract the timestamp part from filename
     # Format: rollout-YYYY-MM-DDTHH-MM-SS-<SESSION_ID>.jsonl
@@ -1024,7 +1024,7 @@ def clone_session(
 
     if not match:
         print(f"\nError: Invalid Codex session filename format: {filename}")
-        return
+        return False
 
     timestamp_prefix = match.group(1)  # rollout-YYYY-MM-DDTHH-MM-SS-
     suffix = match.group(3)  # .jsonl
@@ -1049,12 +1049,12 @@ def clone_session(
             print(f"  New:      {new_session_id}")
             print(f"\nResuming cloned session...")
 
-        # Resume the new cloned session
         resume_session(new_session_id, cwd, shell_mode=shell_mode)
+        return True
 
     except Exception as e:
         print(f"\nError cloning session: {e}", file=sys.stderr)
-        return
+        return False
 
 
 def resume_session(

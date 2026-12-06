@@ -1,6 +1,8 @@
 """A copied Codex transcript needs an owning header before it can be resumed."""
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -36,4 +38,36 @@ def test_headerless_rollout_refuses_copy(
                 "codex", source, None, 1000, tmp_path, trim_assistant_messages=1
             )
     assert list(tmp_path.rglob("*.jsonl")) == [source]
+    assert source.read_text() == original
+
+
+@pytest.mark.parametrize("headerless", [True, False])
+def test_cli_clone_refusal_exits_unsuccessfully(
+    tmp_path: Path, headerless: bool
+) -> None:
+    """Both refusal cases return a failing shell status and preserve the source."""
+    owner = "11111111-1111-4111-8111-111111111111"
+    source = tmp_path / f"rollout-2026-12-05T00-00-00-{owner}.jsonl"
+    if headerless:
+        rows = [{"type": "response_item", "payload": {"type": "message"}}]
+    else:
+        rows = [
+            {"type": "session_meta", "payload": {"cwd": str(tmp_path)}},
+            {"type": "session_meta", "payload": {
+                "id": "22222222-2222-4222-8222-222222222222",
+            }},
+        ]
+    original = "".join(json.dumps(row) + "\n" for row in rows)
+    source.write_text(original)
+    result = subprocess.run(
+        [
+            sys.executable, "-m", "claude_code_tools.aichat",
+            "--codex-home", str(tmp_path), "--claude-home", str(tmp_path),
+            "clone", str(source),
+        ],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30,
+    )
+    assert "Cannot identify the owning Codex" in result.stderr
+    assert result.returncode == 1
+    assert list(tmp_path.glob("*.jsonl")) == [source]
     assert source.read_text() == original
