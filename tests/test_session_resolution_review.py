@@ -472,7 +472,10 @@ def test_port_matches_base_filename_after_leaf_selection(
         assert first["message"]["content"][0]["text"] == text
 
 
-@pytest.mark.parametrize("physical_name", ["descriptive", "parent", "bare-parent"])
+@pytest.mark.parametrize(
+    "physical_name",
+    ["descriptive", "parent", "bare-parent", "grandparent", "unrelated"],
+)
 def test_renamed_fork_validates_its_discovered_filename(
     tmp_path: Path, physical_name: str
 ) -> None:
@@ -481,30 +484,49 @@ def test_renamed_fork_validates_its_discovered_filename(
 
     child = "aaaa1111-1111-4111-8111-111111111111"
     parent = "bbbb2222-2222-4222-8222-222222222222"
+    grandparent = "cccc3333-3333-4333-8333-333333333333"
+    child_parent = (
+        "dddd4444-4444-4444-8444-444444444444"
+        if physical_name == "unrelated" else parent
+    )
     codex = tmp_path / "codex"
     link = _write_codex_session(
         codex, child, str(tmp_path), 1_720_000_000.0,
         [
             {"type": "session_meta", "payload": {
-                "session_id": child, "forked_from_id": parent, "cwd": str(tmp_path),
+                "session_id": child, "forked_from_id": child_parent,
+                "cwd": str(tmp_path),
             }},
-            {"type": "session_meta", "payload": {"id": parent}},
+            {"type": "session_meta", "payload": {
+                "id": parent, "forked_from_id": grandparent,
+            }},
+            {"type": "session_meta", "payload": {"id": grandparent}},
         ],
     )
     names = {
         "descriptive": "review.jsonl",
         "parent": f"rollout-2026-11-30T01-02-03-{parent}.jsonl",
         "bare-parent": f"{parent}.jsonl",
+        "grandparent": f"rollout-2026-11-30T01-02-03-{grandparent}.jsonl",
+        "unrelated": f"rollout-2026-11-30T01-02-03-{grandparent}.jsonl",
     }
     target = link.rename(tmp_path / names[physical_name])
     link.symlink_to(target)
     matches = _validated_fast_candidates(
         child, "codex", str(tmp_path / "claude"), str(codex)
     )
+    if physical_name == "unrelated":
+        assert matches == []
+        return
     assert matches is not None
     match, = matches
     assert match.resolved.session_file == link
     assert match.session_id == child
+    resolved = resolve_session_query(
+        child, agent="codex", claude_home=str(tmp_path / "claude"),
+        codex_home=str(codex),
+    )
+    assert resolved.session_file == link
 
 
 def test_finder_reads_owner_with_late_invalid_utf8(tmp_path: Path) -> None:
@@ -594,3 +616,29 @@ def test_grandparent_named_rollout_displays_its_leaf(
     assert found["session_id"] == (child if connected else grandparent)
     historical_id = grandparent if key == "id" else path.stem
     assert exported["session_id"] == (child if connected else historical_id)
+
+
+@pytest.mark.parametrize("mode", ["original_only", "no_trim", "all"])
+def test_finder_derivation_filters_ignore_later_invalid_utf8(
+    tmp_path: Path, mode: str
+) -> None:
+    """A damaged body cannot erase a valid trim marker in the first record."""
+    from claude_code_tools.find_codex_session import find_sessions
+
+    home = tmp_path / "codex"
+    original = "aaaa1111-1111-4111-8111-111111111111"
+    trimmed = "bbbb2222-2222-4222-8222-222222222222"
+    for owner in (original, trimmed):
+        row = {"type": "session_meta", "payload": {"id": owner}}
+        if owner == trimmed:
+            row["trim_metadata"] = {}
+        path = _write_codex_session(home, owner, str(tmp_path), 1_720_000_000.0, [row])
+        with path.open("ab") as stream:
+            stream.write(b"{}\n" * 500 + b"\xff\n")
+
+    hits = find_sessions(
+        home, [], global_search=True,
+        original_only=mode == "original_only", no_trim=mode == "no_trim",
+    )
+    expected = {original: False, trimmed: True} if mode == "all" else {original: False}
+    assert {hit["session_id"]: hit["is_trimmed"] for hit in hits} == expected

@@ -167,6 +167,7 @@ def owning_header(
     first = None
     header_count = 0
     unreadable_record = False
+    has_legacy_content = False
     first_with_id = None
     headers_by_id: dict[str, tuple[int, dict[str, Any]]] = {}
     unnamed: list[tuple[int, dict[str, Any]]] = []
@@ -184,6 +185,13 @@ def owning_header(
         if fields is None:
             if record.get("type") == "session_meta":
                 unreadable_record = True
+            elif for_copy and not has_legacy_content:
+                from .port_codex_to_claude import _extract_item_payload
+
+                has_legacy_content = (
+                    record.get("record_type") == "state"
+                    or _extract_item_payload(record) is not None
+                )
             continue
         header_count += 1
         if first is None:
@@ -197,6 +205,17 @@ def owning_header(
             unnamed.append((number, record))
         if identity and first_with_id is None:
             first_with_id = number, record
+
+    if for_copy and header_count == 1 and first is not None:
+        record = first[1]
+        if record.get("type") is None and not (
+            isinstance(record.get("git"), dict)
+            or isinstance(record.get("instructions"), str)
+            or has_legacy_content
+        ):
+            raise CodexRolloutIdentityError(
+                "The legacy Codex header has no metadata or transcript content."
+            )
 
     # A backup can retain its parent's filename even in canonical rollout form.
     if source_id and source_id in headers_by_id and source_id not in parent_ids:

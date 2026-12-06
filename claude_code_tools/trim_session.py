@@ -254,23 +254,7 @@ def is_trimmed_session(session_file: Path) -> bool:
     Returns:
         True if session has trim_metadata or continue_metadata, False otherwise.
     """
-    import json
-
-    if not session_file.exists():
-        return False
-
-    try:
-        with open(session_file, "r") as f:
-            first_line = f.readline().strip()
-            if not first_line:
-                return False
-
-            data = json.loads(first_line)
-            if not isinstance(data, dict):
-                return False
-            return "trim_metadata" in data or "continue_metadata" in data
-    except (json.JSONDecodeError, IOError, UnicodeError):
-        return False
+    return get_session_derivation_type(session_file) is not None
 
 
 def get_session_derivation_type(session_file: Path) -> Optional[str]:
@@ -289,8 +273,8 @@ def get_session_derivation_type(session_file: Path) -> Optional[str]:
         return None
 
     try:
-        with open(session_file, "r") as f:
-            first_line = f.readline().strip()
+        with session_file.open("rb") as f:
+            first_line = f.readline().decode("utf-8").strip()
             if not first_line:
                 return None
 

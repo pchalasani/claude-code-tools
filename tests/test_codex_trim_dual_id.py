@@ -717,3 +717,24 @@ def test_truncated_record_requires_filename_confirmed_owner(
             update_session_id_in_file(output, clone, "codex", source)
         assert output.read_text() == content
     assert source.read_text() == content
+
+
+@pytest.mark.parametrize("optional_fields", [False, True])
+def test_clone_refuses_hollow_legacy_header(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], optional_fields: bool
+) -> None:
+    """An ID and a timestamp alone cannot support a resumable legacy copy."""
+    from claude_code_tools.find_codex_session import clone_session
+
+    owner = "aaaa1111-1111-4111-8111-111111111111"
+    source = tmp_path / f"rollout-2025-08-27T19-44-13-{owner}.jsonl"
+    header = {"id": owner, "timestamp": "2025-08-27T19:44:13Z"}
+    optional = {"git": None, "instructions": None} if optional_fields else {}
+    content = json.dumps({**header, **optional}) + "\n"
+    source.write_text(content)
+    clone_session(str(source), owner, str(tmp_path), shell_mode=True)
+    captured = capsys.readouterr()
+    assert "legacy" in (captured.out + captured.err).lower()
+    assert "codex resume" not in captured.out
+    assert list(tmp_path.glob("*.jsonl")) == [source]
+    assert source.read_text() == content
