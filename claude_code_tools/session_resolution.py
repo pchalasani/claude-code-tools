@@ -32,6 +32,12 @@ from claude_code_tools.codex_history_chain import (
     paginated_thread_id,
     parse_codex_rollout_name,
 )
+from claude_code_tools.codex_rollout_header import (
+    filename_checked_id,
+    header_fields,
+    owning_header,
+    rollout_filename_id,
+)
 from claude_code_tools.session_utils import (
     _iter_named_session_files,
     detect_agent_from_content,
@@ -312,6 +318,9 @@ def _session_id_from_content(agent: str, session_file: Path) -> str | None:
     import json
 
     try:
+        filename_id = rollout_filename_id(session_file) if agent == "codex" else None
+        fork_headers: list[str] = []
+        fallback_id = None
         with session_file.open("r", encoding="utf-8", errors="replace") as transcript:
             for line in transcript:
                 try:
@@ -324,9 +333,17 @@ def _session_id_from_content(agent: str, session_file: Path) -> str | None:
                     session_id = record.get("sessionId")
                 elif record.get("type") == "session_meta":
                     payload = record.get("payload")
-                    session_id = (
-                        payload.get("id") if isinstance(payload, dict) else None
-                    )
+                    if not isinstance(payload, dict):
+                        continue
+                    session_id = filename_checked_id(payload, filename_id)
+                    # A credible alternate UUID may name a child whose filename
+                    # is a more distant ancestor. Inspect replay headers once.
+                    if (
+                        session_id is None and filename_id and not fork_headers
+                        and filename_checked_id(payload, None)
+                    ):
+                        fork_headers.append(line)
+                        continue
                 elif "timestamp" in record and (
                     isinstance(record.get("git"), dict)
                     or isinstance(record.get("instructions"), str)
@@ -334,11 +351,23 @@ def _session_id_from_content(agent: str, session_file: Path) -> str | None:
                     session_id = record.get("id")
                 else:
                     session_id = None
-                if isinstance(session_id, str) and session_id.strip():
-                    return session_id.strip()
+                if fork_headers and header_fields(record) is not None:
+                    fork_headers.append(line)
+                if (
+                    fallback_id is None
+                    and isinstance(session_id, str) and session_id.strip()
+                ):
+                    if not fork_headers:
+                        return session_id.strip()
+                    fallback_id = session_id.strip()
+        if fork_headers:
+            owner = owning_header(fork_headers, session_file)
+            if owner and owner.filename_is_ancestor:
+                fields = header_fields(owner.record) or {}
+                return filename_checked_id(fields, None) or fallback_id
+        return fallback_id
     except (OSError, UnicodeError):
         return None
-    return None
 
 
 def _validated_fast_candidates(

@@ -19,8 +19,13 @@ from typing import Optional, Set, Tuple
 
 from . import trim_session_claude as claude_processor
 from . import trim_session_codex as codex_processor
-from .session_utils import get_claude_home, resolve_session_path
+from .session_utils import (
+    detect_agent_from_content,
+    get_claude_home,
+    resolve_session_path,
+)
 from .session_lineage import get_full_lineage_chain
+from .codex_rollout_header import CodexRolloutIdentityError, owning_header, rebind_header
 
 
 def inject_lineage_into_first_user_message(
@@ -172,6 +177,7 @@ def update_session_id_in_file(
     file_path: Path,
     new_session_id: str,
     agent: str,
+    source_file: Optional[Path] = None,
 ) -> None:
     """
     Update session ID in all lines of a session file.
@@ -183,11 +189,25 @@ def update_session_id_in_file(
         file_path: Path to the session file to update
         new_session_id: The new session ID (should match filename UUID)
         agent: Agent type ('claude' or 'codex')
+        source_file: Original rollout path for identifying a fork's own header.
     """
     # Read all lines
     with open(file_path, "r") as f:
         lines = f.readlines()
 
+    if agent == "codex":
+        header = owning_header(lines, source_file or file_path, for_copy=True)
+        if header is not None:
+            rebind_header(header.record, new_session_id)
+            del lines[header.line - 1]
+            lines.insert(0, json.dumps(header.record, ensure_ascii=False) + "\n")
+            if not lines[-1].endswith("\n"):
+                lines[-1] += "\n"
+            with file_path.open(
+                "w", encoding="utf-8", errors="backslashreplace"
+            ) as output:
+                output.writelines(lines)
+        return
     modified_lines = []
     for line in lines:
         line = line.rstrip("\n")
@@ -205,17 +225,23 @@ def update_session_id_in_file(
             # Claude: sessionId is in every line
             if "sessionId" in data:
                 data["sessionId"] = new_session_id
-        elif agent == "codex":
-            # Codex: session ID is in session_meta payload.id
-            if data.get("type") == "session_meta":
-                if "payload" in data and "id" in data["payload"]:
-                    data["payload"]["id"] = new_session_id
 
         modified_lines.append(json.dumps(data) + "\n")
 
     # Write back
     with open(file_path, "w") as f:
         f.writelines(modified_lines)
+
+
+def finalize_session_copy(
+    output: Path, new_id: str, agent: str, source: Path
+) -> None:
+    """Discard the generated copy if assigning its new identity fails."""
+    try:
+        update_session_id_in_file(output, new_id, agent, source)
+    except Exception:
+        output.unlink(missing_ok=True)
+        raise
 
 
 def is_trimmed_session(session_file: Path) -> bool:
@@ -228,23 +254,7 @@ def is_trimmed_session(session_file: Path) -> bool:
     Returns:
         True if session has trim_metadata or continue_metadata, False otherwise.
     """
-    import json
-
-    if not session_file.exists():
-        return False
-
-    try:
-        with open(session_file, "r") as f:
-            first_line = f.readline().strip()
-            if not first_line:
-                return False
-
-            data = json.loads(first_line)
-            if not isinstance(data, dict):
-                return False
-            return "trim_metadata" in data or "continue_metadata" in data
-    except (json.JSONDecodeError, IOError, UnicodeError):
-        return False
+    return get_session_derivation_type(session_file) is not None
 
 
 def get_session_derivation_type(session_file: Path) -> Optional[str]:
@@ -263,8 +273,8 @@ def get_session_derivation_type(session_file: Path) -> Optional[str]:
         return None
 
     try:
-        with open(session_file, "r") as f:
-            first_line = f.readline().strip()
+        with session_file.open("rb") as f:
+            first_line = f.readline().decode("utf-8").strip()
             if not first_line:
                 return None
 
@@ -405,8 +415,8 @@ def detect_agent(input_file: Path) -> str:
             if indicator is not None:
                 return indicator
 
-    # Default to claude if uncertain
-    return "claude"
+    # Legacy Codex rollouts predate session_meta and response_item.
+    return detect_agent_from_content(input_file, max_lines=20) or "claude"
 
 
 def create_placeholder(tool_name: str, original_length: int) -> str:
@@ -427,6 +437,20 @@ def create_placeholder(tool_name: str, original_length: int) -> str:
 
 
 MIN_TOKEN_SAVINGS = 300  # Minimum tokens saved to consider trim worthwhile
+
+
+def codex_trim_output_dir(
+    input_file: Path, now: datetime, output_root: Optional[Path] = None
+) -> Path:
+    """Choose the dated Codex output directory, or stay beside a standalone input."""
+    if output_root is None:
+        directory = input_file.absolute().parent
+        if not directory.match(
+            "sessions/[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9]"
+        ):
+            return input_file.parent
+        output_root = directory.parents[2]
+    return output_root / now.strftime("%Y/%m/%d")
 
 
 def trim_and_create_session(
@@ -480,18 +504,11 @@ def trim_and_create_session(
     if agent == "codex":
         now = datetime.now()
         timestamp = now.strftime("%Y-%m-%dT%H-%M-%S")
-        date_path = now.strftime("%Y/%m/%d")
         output_filename = (
             f"rollout-{timestamp}-{session_uuid}{input_file.suffix}"
         )
 
-        if output_dir:
-            final_output_dir = output_dir / date_path
-        else:
-            # Find sessions root by going up from input file
-            sessions_root = input_file.parent.parent.parent.parent
-            final_output_dir = sessions_root / date_path
-
+        final_output_dir = codex_trim_output_dir(input_file, now, output_dir)
         final_output_dir.mkdir(parents=True, exist_ok=True)
     else:  # claude
         output_filename = f"{session_uuid}{input_file.suffix}"
@@ -821,15 +838,18 @@ Examples:
     print(f"\nInput: {input_path}", file=sys.stderr)
 
     output_dir = Path(args.output_dir) if args.output_dir else None
-    result = trim_and_create_session(
-        agent_to_use,
-        input_path,
-        target_tools,
-        args.len,
-        output_dir,
-        args.trim_assistant_messages,
-        keep_last=args.keep_last,
-    )
+    try:
+        result = trim_and_create_session(
+            agent_to_use,
+            input_path,
+            target_tools,
+            args.len,
+            output_dir,
+            args.trim_assistant_messages,
+            keep_last=args.keep_last,
+        )
+    except CodexRolloutIdentityError as error:
+        parser.exit(1, f"Error: {error}\n")
 
     # Print statistics
     print("\n" + "=" * 70)

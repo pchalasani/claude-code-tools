@@ -21,6 +21,7 @@ import re
 import shlex
 import sys
 import time
+from collections.abc import Generator
 from datetime import datetime
 from pathlib import Path
 from typing import Optional, Tuple
@@ -31,6 +32,9 @@ from claude_code_tools.session_menu import (
     prompt_suppress_options as menu_prompt_suppress_options,
 )
 from claude_code_tools.node_menu_ui import run_node_menu_ui
+from claude_code_tools.codex_rollout_header import (
+    CodexRolloutIdentityError, header_fields, owning_header, rollout_header_id,
+)
 from claude_code_tools.codex_history_chain import (
     codex_listing_snapshot,
     CodexHistoryChainError,
@@ -65,9 +69,11 @@ def prompt_post_action() -> str:
         return "back"
     return "exit"
 from claude_code_tools.trim_session import (
+    codex_trim_output_dir,
     trim_and_create_session,
     is_trimmed_session,
     get_session_derivation_type,
+    finalize_session_copy,
 )
 from claude_code_tools.smart_trim_core import (
     identify_trimmable_lines_cli,
@@ -119,40 +125,27 @@ def extract_session_id_from_filename(filename: str) -> Optional[str]:
 
 
 def extract_session_metadata(session_file: Path) -> Optional[dict]:
-    """
-    Extract metadata from the first session_meta entry in a Codex session file.
-
-    Returns dict with: id, cwd, branch, timestamp
-    """
+    """Read identity and display fields from the thread's owning header."""
     try:
-        with open(session_file, "r", encoding="utf-8") as f:
-            for line in f:
-                if not line.strip():
-                    continue
-                try:
-                    entry = json.loads(line)
-                    if not isinstance(entry, dict):
-                        continue
-                    if entry.get("type") == "session_meta":
-                        payload = entry.get("payload")
-                        if not isinstance(payload, dict):
-                            continue
-                        git_info = payload.get("git", {})
-                        if not isinstance(git_info, dict):
-                            git_info = {}
-                        return {
-                            "id": _string_or_empty(payload.get("id")),
-                            "cwd": _string_or_empty(payload.get("cwd")),
-                            "branch": _string_or_empty(git_info.get("branch")),
-                            "timestamp": _string_or_empty(
-                                payload.get("timestamp")
-                            ),
-                        }
-                except json.JSONDecodeError:
-                    continue
+        with session_file.open("rb") as transcript:
+            header = owning_header(transcript, session_file)
+    except OSError:
         return None
-    except (OSError, IOError):
+    if header is None or header.record.get("type") != "session_meta":
+        # Legacy copies can still carry the original's ID. Their filename
+        # identifies them in the finder.
         return None
+    payload = header_fields(header.record)
+    if payload is None:
+        return None
+    git_info = payload.get("git")
+    branch = git_info.get("branch") if isinstance(git_info, dict) else None
+    return {
+        "id": rollout_header_id(payload, session_file, header.filename_is_ancestor),
+        "cwd": _string_or_empty(payload.get("cwd")),
+        "branch": _string_or_empty(branch),
+        "timestamp": _string_or_empty(payload.get("timestamp")),
+    }
 
 
 def get_project_name(cwd: str) -> str:
@@ -174,16 +167,18 @@ def is_system_message(text: str) -> bool:
     return False
 
 
-def _history_text(session_file: Path) -> contextlib.AbstractContextManager:
-    """Open a session's text lines; a paginated session's whole chain.
-
-    Raises:
-        CodexHistoryChainError: If a paginated session's chain is broken.
-    """
+def _history_text(session_file: Path) -> Generator[str, None, None]:
+    """Read selected history, skipping undecodable rows in standalone rollouts."""
     history = resolve_codex_history(session_file)
     if history.is_paginated:
-        return contextlib.nullcontext(history.iter_text_lines())
-    return open(session_file, "r", encoding="utf-8")
+        yield from history.iter_text_lines()
+        return
+    with session_file.open("rb") as transcript:
+        for record in transcript:
+            try:
+                yield record.decode("utf-8")
+            except UnicodeDecodeError:
+                continue
 
 
 def search_keywords_in_file(
@@ -202,7 +197,7 @@ def search_keywords_in_file(
         msg_count = 0
         last_message = None  # Tuple of (type_prefix, content)
         try:
-            with _history_text(session_file) as f:
+            with contextlib.closing(_history_text(session_file)) as f:
                 for line in f:
                     if not line.strip():
                         continue
@@ -249,7 +244,7 @@ def search_keywords_in_file(
     last_message = None  # Tuple of (type_prefix, content)
 
     try:
-        with _history_text(session_file) as f:
+        with contextlib.closing(_history_text(session_file)) as f:
             for line in f:
                 if not line.strip():
                     continue
@@ -728,6 +723,7 @@ def handle_smart_trim_resume_codex(
     match: dict,
     codex_home: Path,
     custom_instructions: Optional[str] = None,
+    *, exit_on_refusal: bool = False,
 ) -> str | None:
     """
     Smart trim session using parallel agents and resume Codex session.
@@ -736,6 +732,7 @@ def handle_smart_trim_resume_codex(
         match: Match dict with session info
         codex_home: Codex home directory
         custom_instructions: Optional custom instructions for the trim agents
+        exit_on_refusal: Exit with status 1 when a direct CLI copy is refused.
 
     Returns:
         'back' if user wants to go back to menu, None otherwise.
@@ -758,7 +755,6 @@ def handle_smart_trim_resume_codex(
     print(f"   This may take a minute as the agent analyzes the session...")
 
     try:
-        # Identify trimmable lines using CLI
         trimmable = identify_trimmable_lines_cli(
             session_file,
             exclude_types=[],
@@ -791,15 +787,11 @@ def handle_smart_trim_resume_codex(
         }
 
         # Generate new session ID (UUID only) and filename with Codex format
-        # New session goes in today's date folder (YYYY/MM/DD)
         now = datetime.now()
         timestamp = now.strftime("%Y-%m-%dT%H-%M-%S")
-        date_path = now.strftime("%Y/%m/%d")
         new_session_id = str(uuid.uuid4())
 
-        # Find sessions root by going up from input file (sessions/YYYY/MM/DD/file.jsonl)
-        sessions_root = session_file.parent.parent.parent.parent
-        output_dir = sessions_root / date_path
+        output_dir = codex_trim_output_dir(session_file, now)
         output_dir.mkdir(parents=True, exist_ok=True)
         output_file = output_dir / f"rollout-{timestamp}-{new_session_id}.jsonl"
 
@@ -807,6 +799,7 @@ def handle_smart_trim_resume_codex(
         stats = trim_lines(
             session_file, line_indices, output_file, descriptions=descriptions
         )
+        finalize_session_copy(output_file, new_session_id, "codex", session_file)
 
         # Check if savings are worth it (minimum 300 tokens)
         MIN_TOKEN_SAVINGS = 300
@@ -824,7 +817,6 @@ def handle_smart_trim_resume_codex(
                 return None
             return 'back'
 
-        # Show confirmation UI
         from claude_code_tools.node_menu_ui import run_trim_confirm_ui
         action = run_trim_confirm_ui(
             new_session_id=new_session_id,
@@ -834,26 +826,26 @@ def handle_smart_trim_resume_codex(
         )
 
         if action == 'resume':
-            # Get first user message from original session
             first_msg = extract_first_user_message_codex(session_file)
 
-            # Append to history
             append_to_codex_history(new_session_id, first_msg, codex_home)
 
-            # Resume the new session
             resume_session(new_session_id, match["cwd"])
             return None
         elif action == 'delete':
-            # Delete the new session file and go back to menu
             output_file.unlink(missing_ok=True)
             print(f"\n🗑️  Deleted session file: {output_file.name}")
             return 'back'
         else:
-            # Cancel (escape) - keep file, go back to menu
             print(f"\n📁 Session file kept: {output_file}")
             print(f"   Session ID: {new_session_id}")
             return 'back'
 
+    except CodexRolloutIdentityError as error:
+        print(f"Error during smart trim: {error}", file=sys.stderr)
+        if exit_on_refusal:
+            raise SystemExit(1) from None
+        return None
     except Exception as e:
         print(f"❌ Error during smart trim: {e}")
         import traceback
@@ -1017,8 +1009,8 @@ def clone_session(
     cwd: str,
     shell_mode: bool = False,
     codex_home: Optional[str] = None
-) -> None:
-    """Clone a Codex session to a new file with new UUID and resume it."""
+) -> bool:
+    """Clone and resume a Codex session, returning False if copying fails."""
     import uuid
     import re
 
@@ -1026,7 +1018,7 @@ def clone_session(
 
     if not source_path.exists():
         print(f"\nError: Session file not found: {source_path}")
-        return
+        return False
 
     # Extract the timestamp part from filename
     # Format: rollout-YYYY-MM-DDTHH-MM-SS-<SESSION_ID>.jsonl
@@ -1035,7 +1027,7 @@ def clone_session(
 
     if not match:
         print(f"\nError: Invalid Codex session filename format: {filename}")
-        return
+        return False
 
     timestamp_prefix = match.group(1)  # rollout-YYYY-MM-DDTHH-MM-SS-
     suffix = match.group(3)  # .jsonl
@@ -1052,9 +1044,7 @@ def clone_session(
         # standalone rollout)
         write_flat_codex_history(source_path, dest_path)
 
-        # Update session ID in session_meta to match the new filename UUID
-        from claude_code_tools.trim_session import update_session_id_in_file
-        update_session_id_in_file(dest_path, new_session_id, agent="codex")
+        finalize_session_copy(dest_path, new_session_id, "codex", source_path)
 
         if not shell_mode:
             print(f"\nCloned session:")
@@ -1062,12 +1052,12 @@ def clone_session(
             print(f"  New:      {new_session_id}")
             print(f"\nResuming cloned session...")
 
-        # Resume the new cloned session
         resume_session(new_session_id, cwd, shell_mode=shell_mode)
+        return True
 
     except Exception as e:
-        print(f"\nError cloning session: {e}")
-        return
+        print(f"\nError cloning session: {e}", file=sys.stderr)
+        return False
 
 
 def resume_session(
