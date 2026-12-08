@@ -1,10 +1,11 @@
 """Export sessions with YAML front matter for indexing."""
 
+import errno
 import json
 import os
 import re
 import shutil
-import subprocess
+import stat
 import tempfile
 from contextlib import closing
 from datetime import datetime
@@ -899,38 +900,41 @@ def export_with_yaml_frontmatter(
     yaml_frontmatter = generate_yaml_frontmatter(metadata)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    target = output_path.resolve()
-    regular = target.is_file()
-    special = target.exists() and not regular
-    # A FIFO or device receives the completed bytes through its existing inode.
-    # Regular exports stage on the same filesystem for an atomic replacement.
-    with tempfile.TemporaryDirectory(dir=None if special else target.parent) as staging:
+    # Generate and encode the entire export before touching its destination.
+    # New files can be published in one step. An existing destination keeps
+    # its inode, including its ACL, ownership, hard links, and stream semantics.
+    new_file = not os.path.lexists(output_path)
+    temp_parent = output_path.parent if new_file else None
+    with tempfile.TemporaryDirectory(dir=temp_parent) as staging:
         staged = Path(staging) / "export.txt"
-        if regular and os.name == "posix":
-            if not os.access(target, os.W_OK):
-                raise PermissionError(f"Export is read-only: {target}")
-            # Native cp preserves extended ACLs, which copymode discards.
-            subprocess.run(["cp", "-p", target, staged], check=True)
-            before, after = target.stat(), staged.stat()
-            if (after.st_uid, after.st_gid) != (before.st_uid, before.st_gid):
-                raise PermissionError(f"Cannot preserve export ownership: {target}")
         with staged.open("w", encoding="utf-8") as stream:
             stream.write(yaml_frontmatter)
             stream.write("\n")
             _write_conversation(session_file, agent, stream)
-        if special:
-            with staged.open("rb") as source, target.open("wb") as destination:
-                shutil.copyfileobj(source, destination)
-        elif regular and os.name == "nt":
-            # ReplaceFileW retains the destination's Windows security descriptor.
-            import ctypes
-
-            if not ctypes.windll.kernel32.ReplaceFileW(
-                str(target), str(staged), None, 0, None, None
-            ):
-                raise ctypes.WinError()
-        else:
-            staged.replace(target)
+        if new_file:
+            try:
+                os.link(staged, output_path)
+            except OSError as error:
+                # A competing creator or a filesystem without hard links can
+                # still receive the staged bytes via its normal file handle.
+                if error.errno not in (errno.EEXIST, errno.EPERM, errno.ENOTSUP):
+                    raise
+            else:
+                return metadata
+        with staged.open("rb") as source:
+            destination = output_path.open("wb")
+            opened = os.fstat(destination.fileno())
+            try:
+                with destination:
+                    shutil.copyfileobj(source, destination)
+            except BaseException:
+                # A truncated regular export must not look up-to-date to
+                # batch indexing. Keep a concurrently replaced file intact.
+                if stat.S_ISREG(opened.st_mode):
+                    target = output_path.resolve()
+                    if target.exists() and os.path.samestat(opened, target.stat()):
+                        target.unlink()
+                raise
 
     return metadata
 

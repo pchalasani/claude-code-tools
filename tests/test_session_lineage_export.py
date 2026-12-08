@@ -2,9 +2,11 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import BinaryIO
 
 import pytest
 
@@ -314,3 +316,53 @@ def test_yaml_export_to_fifo_keeps_stream(tmp_path: Path) -> None:
         export_with_yaml_frontmatter(rollout, fifo, "codex")
         assert fifo.is_fifo()
         assert b"> Question" in reader.read()
+
+
+def test_refresh_updates_write_only_hardlink(tmp_path: Path) -> None:
+    """A refresh only needs write access and updates all names for its inode."""
+    rollout = tmp_path / ".codex" / "rollout-links.jsonl"
+    records = _codex_rollout_records("links", tmp_path, "Question", "Answer")
+    _write_jsonl(rollout, records)
+    batch = export_single_session(rollout, "codex")
+    assert batch["status"] == "exported"
+    indexed = batch["export_file"]
+    alias = tmp_path / "linked.txt"
+    alias.hardlink_to(indexed)
+    indexed.chmod(0o200)
+    records[-1]["payload"]["content"][0]["text"] = "Updated reply"
+    _write_jsonl(rollout, records)
+    try:
+        assert _export_session_on_demand(rollout) == indexed
+        assert indexed.samefile(alias)
+    finally:
+        indexed.chmod(0o600)
+    assert "Updated reply" in parse_exported_session(alias)[1]
+
+
+@pytest.mark.parametrize("replace", [False, True], ids=["partial", "replacement"])
+def test_failed_copy_cleans_only_its_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replace: bool
+) -> None:
+    """A destination write failure discards only the incomplete indexed file."""
+    rollout = tmp_path / "rollout-copy-error.jsonl"
+    records = _codex_rollout_records("copy-error", tmp_path, "Question", "Answer")
+    _write_jsonl(rollout, records)
+    target = tmp_path / "indexed.txt"
+    export_with_yaml_frontmatter(rollout, target, "codex")
+    valid = target.read_bytes()
+
+    def fail_copy(source: BinaryIO, destination: BinaryIO) -> None:
+        destination.write(b"partial")
+        if replace:
+            completed = tmp_path / "completed.txt"
+            completed.write_bytes(valid)
+            completed.replace(target)
+        raise OSError("injected destination error")
+
+    monkeypatch.setattr(shutil, "copyfileobj", fail_copy)
+    with pytest.raises(OSError, match="injected destination error"):
+        export_with_yaml_frontmatter(rollout, target, "codex")
+    if replace:
+        assert target.read_bytes() == valid
+    else:
+        assert not target.exists()
