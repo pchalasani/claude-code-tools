@@ -35,6 +35,9 @@ class Asking:
     session: list[str]
     enter: bool
     note: str
+    #: The key's choice once answered; the answer is applied in turn on
+    #: the delivery queue, and until then the text it asks about grows.
+    answered: str = ""
 
 
 def prompt_text(n_words: int, enter: bool) -> str:
@@ -67,10 +70,14 @@ class ConfirmMixin:
         with self._lock:
             old = self._asking
             if old is not None:
-                pieces = [*old.pieces, *pieces]
-                enter = enter or old.enter
+                old.pieces.extend(pieces)
+                old.enter = old.enter or enter
+                if not old.answered:
+                    n = len(" ".join(old.pieces).split())
+                    old.note = prompt_text(n, old.enter)
+                return None
             n_words = len(" ".join(pieces).split())
-            if old is None and not 0 < cap < n_words:
+            if not 0 < cap < n_words:
                 return pieces
             note = prompt_text(n_words, enter)
             self._asking = Asking(pieces, session, enter, note)
@@ -94,8 +101,9 @@ class ConfirmMixin:
             if text:
                 ask.pieces.append(text)
             ask.enter = ask.enter or enter
-            n_words = len(" ".join(ask.pieces).split())
-            ask.note = prompt_text(n_words, ask.enter)
+            if not ask.answered:
+                n_words = len(" ".join(ask.pieces).split())
+                ask.note = prompt_text(n_words, ask.enter)
         self._status(f'added to the prompt: "{text}"' if text else
                      "Enter added to the prompt")
         return True
@@ -103,42 +111,48 @@ class ConfirmMixin:
     def _is_asking(self: VoiceTypeApp) -> bool:
         """Whether the prompt is up (its keys are taken only then)."""
         with self._lock:
-            return self._asking is not None
+            return self._asking is not None and not self._asking.answered
 
     def _answer(self: VoiceTypeApp, choice: str) -> None:
-        """Key handler: type "all", the "last" piece, or "none"."""
+        """Key handler: type "all", the "last" piece, or "none".
+
+        The prompt is cleared only when the answer's turn comes on the
+        delivery queue: a release queued before it (under LLM cleanup)
+        still joins the prompt's text instead of being typed first.
+        """
+        said = {"all": "typing all of it", "last": "typing only the last part",
+                "none": "typing none of it"}[choice]
         with self._order_lock:  # in turn with utterances (see app.py)
             with self._lock:
-                ask, self._asking = self._asking, None
+                ask = self._asking
+                if ask is None or ask.answered:
+                    return
+                ask.answered, ask.note = choice, said[0].upper() + said[1:]
                 version = self._state_version
-            if ask is not None:
-                self._deliver_answer(ask, choice, version)
+            self._status(said)
+            self._deliver(version, lambda v, at: self._apply_answer(ask, v, at))
 
-    def _deliver_answer(
-        self: VoiceTypeApp, ask: Asking, choice: str, version: int
+    def _apply_answer(
+        self: VoiceTypeApp, ask: Asking, v: int | None, at: float
     ) -> None:
-        """Type the part of ``ask`` that ``choice`` keeps."""
-        pieces, session = ask.pieces, ask.session
+        """Type the part of ``ask`` its answer keeps (delivery thread)."""
+        with self._lock:
+            if self._asking is ask:
+                self._asking = None
+            pieces, session = list(ask.pieces), ask.session
+            choice, enter = ask.answered, ask.enter
         if choice == "all":
             keep, rest = pieces, []
         elif choice == "last":
             keep, rest = pieces[-1:], pieces[:-1]
         else:
             keep, rest = [], pieces
-        self._status(
-            {"all": "typing all of it", "last": "typing only the last part",
-             "none": "typing none of it"}[choice]
+        self._clear_note()
+        if rest:
+            self._hold_over_cap(" ".join(rest), session, bool(keep))
+        self._send_held(
+            keep, v, at, session, enter and bool(keep), asked=True
         )
-
-        def act(v: int | None, at: float) -> None:
-            self._clear_note()
-            if rest:
-                self._hold_over_cap(" ".join(rest), session, bool(keep))
-            self._send_held(
-                keep, v, at, session, ask.enter and bool(keep), asked=True
-            )
-
-        self._deliver(version, act)
 
     def _answer_keys(self: VoiceTypeApp) -> list[tuple]:
         """Hotkey bindings for the prompt: (key, handler, when)."""

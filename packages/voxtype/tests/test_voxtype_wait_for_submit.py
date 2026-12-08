@@ -897,3 +897,34 @@ def test_answer_keeps_order_with_a_racing_release(gap_app) -> None:  # noqa: ANN
     interleave.thread.join(5)
     app.flush_deliveries()
     assert app.typist.events == ["one two three ", "next ", "<ENTER>"]
+
+
+def test_release_queued_before_the_answer_joins_it(gap_app) -> None:  # noqa: ANN001
+    import threading
+
+    gate = threading.Event()
+
+    class SlowClean(CleanupSpy):
+        def clean(self, text, since=None):  # noqa: ANN001, ANN202
+            gate.wait(5)
+            return text
+
+    app, _ = gap_app(held_max_words=2)
+    app._post = SlowClean()
+    app.handle_utterance("first, send it")  # cleanup stalls the queue
+    app.handle_utterance("one two three, ok show")
+    app.handle_utterance("next, send it")
+    gate.set()
+    app.flush_deliveries()
+    assert app.typist.events == ["first ", "<ENTER>"]
+    gate.clear()
+    app.handle_utterance("held back, ok show")  # under the cap, queued
+    app.handle_utterance("again, send it")
+    app._answer("all")
+    assert not app._is_asking()  # answered: keys pass through again
+    app._answer("none")  # a second key press changes nothing
+    gate.set()
+    app.flush_deliveries()
+    assert app.typist.events[2:] == [
+        "one two three next held back again ", "<ENTER>"
+    ]
