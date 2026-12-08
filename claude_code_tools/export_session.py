@@ -4,12 +4,13 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 from contextlib import closing
 from datetime import datetime
 from io import StringIO
 from pathlib import Path
-from typing import Any, Iterator, Optional, Union
+from typing import Any, Iterator, Optional, TextIO, Union
 
 from claude_code_tools.codex_rollout_header import (
     header_fields, owning_header, rollout_header_id,
@@ -849,17 +850,18 @@ def export_conversation_content(session_file: Path, agent: str) -> str:
         Formatted conversation content
     """
     output = StringIO()
+    _write_conversation(session_file, agent, output)
+    return output.getvalue()
 
+
+def _write_conversation(session_file: Path, agent: str, output: TextIO) -> None:
+    """Stream one conversation with the agent's regular transcript renderer."""
     if agent == "claude":
         from claude_code_tools.export_claude_session import export_session_to_markdown
-
-        export_session_to_markdown(session_file, output)
     else:
         from claude_code_tools.export_codex_session import export_session_to_markdown
 
-        export_session_to_markdown(session_file, output)
-
-    return output.getvalue()
+    export_session_to_markdown(session_file, output)
 
 
 def export_with_yaml_frontmatter(
@@ -896,26 +898,39 @@ def export_with_yaml_frontmatter(
     # Generate YAML front matter
     yaml_frontmatter = generate_yaml_frontmatter(metadata)
 
-    # Export conversation content
-    content = export_conversation_content(session_file, agent)
-
-    # Ensure output directory exists
     output_path.parent.mkdir(parents=True, exist_ok=True)
-
-    # Batch indexing trusts the final file's modification time. Publish the
-    # header and transcript together only after the buffered write succeeds.
     target = output_path.resolve()
-    with tempfile.TemporaryDirectory(dir=target.parent) as staging:
+    regular = target.is_file()
+    special = target.exists() and not regular
+    # A FIFO or device receives the completed bytes through its existing inode.
+    # Regular exports stage on the same filesystem for an atomic replacement.
+    with tempfile.TemporaryDirectory(dir=None if special else target.parent) as staging:
         staged = Path(staging) / "export.txt"
+        if regular and os.name == "posix":
+            if not os.access(target, os.W_OK):
+                raise PermissionError(f"Export is read-only: {target}")
+            # Native cp preserves extended ACLs, which copymode discards.
+            subprocess.run(["cp", "-p", target, staged], check=True)
+            before, after = target.stat(), staged.stat()
+            if (after.st_uid, after.st_gid) != (before.st_uid, before.st_gid):
+                raise PermissionError(f"Cannot preserve export ownership: {target}")
         with staged.open("w", encoding="utf-8") as stream:
             stream.write(yaml_frontmatter)
             stream.write("\n")
-            stream.write(content)
-        if target.exists():
-            if not os.access(target, os.W_OK):
-                raise PermissionError(f"Export is read-only: {target}")
-            shutil.copymode(target, staged)
-        staged.replace(target)
+            _write_conversation(session_file, agent, stream)
+        if special:
+            with staged.open("rb") as source, target.open("wb") as destination:
+                shutil.copyfileobj(source, destination)
+        elif regular and os.name == "nt":
+            # ReplaceFileW retains the destination's Windows security descriptor.
+            import ctypes
+
+            if not ctypes.windll.kernel32.ReplaceFileW(
+                str(target), str(staged), None, 0, None, None
+            ):
+                raise ctypes.WinError()
+        else:
+            staged.replace(target)
 
     return metadata
 

@@ -1,12 +1,18 @@
 """On-demand lineage export dispatches Codex rollouts to export_codex_session (#277)."""
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from claude_code_tools.export_all import export_single_session
-from claude_code_tools.export_session import parse_exported_session
+from claude_code_tools.export_session import (
+    export_with_yaml_frontmatter,
+    parse_exported_session,
+)
 from claude_code_tools.session_lineage import (
     _export_session_on_demand,
     get_continuation_lineage,
@@ -278,3 +284,33 @@ def test_failed_yaml_write_preserves_export(tmp_path: Path, existing: bool) -> N
     else:
         assert indexed_path.read_bytes() == previous
     assert set(indexed_path.parent.iterdir()) == ({indexed_path} if existing else set())
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS extended ACL syntax")
+def test_refresh_preserves_macos_acl(tmp_path: Path) -> None:
+    """An explicit ACL on a transcript survives a batch refresh."""
+    rollout = tmp_path / ".codex" / "rollout-acl.jsonl"
+    records = _codex_rollout_records("acl", tmp_path, "Question", "Answer")
+    _write_jsonl(rollout, records)
+    initial = export_single_session(rollout, "codex")
+    assert initial["status"] == "exported"
+    target = initial["export_file"]
+    subprocess.run(["chmod", "+a", "everyone deny execute", target], check=True)
+    assert export_single_session(rollout, "codex", force=True)["status"] == "exported"
+    acl = subprocess.check_output(["ls", "-le", target], text=True)
+    assert "group:everyone deny execute" in acl
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires a POSIX FIFO")
+def test_yaml_export_to_fifo_keeps_stream(tmp_path: Path) -> None:
+    """A FIFO receives the completed export and remains usable as a FIFO."""
+    rollout = tmp_path / "rollout-fifo.jsonl"
+    records = _codex_rollout_records("fifo", tmp_path, "Question", "Answer")
+    _write_jsonl(rollout, records)
+    fifo = tmp_path / "stream"
+    os.mkfifo(fifo)
+    descriptor = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+    with os.fdopen(descriptor, "rb") as reader:
+        export_with_yaml_frontmatter(rollout, fifo, "codex")
+        assert fifo.is_fifo()
+        assert b"> Question" in reader.read()
