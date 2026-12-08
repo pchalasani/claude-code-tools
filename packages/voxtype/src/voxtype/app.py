@@ -16,13 +16,13 @@ from enum import Enum
 from typing import Callable
 
 from .config import Config
+from .confirm import ConfirmMixin
 from .inject import SoundPlayer, Typist, copy_to_clipboard
 from .logic import (
     collapse_repeats,
     contains_phrase,
     is_exact_phrase,
     strip_fillers,
-    strip_submit_suffix,
     text_after_wake_word,
 )
 from .postprocess import effective_newlines, flatten_lines, strip_controls
@@ -54,7 +54,7 @@ def _preview(text: str, limit: int = 60) -> str:
 _REJECTED = -1
 
 
-class VoiceTypeApp(HeldNotesMixin, RuntimeMixin):
+class VoiceTypeApp(ConfirmMixin, HeldNotesMixin, RuntimeMixin):
     """Runs the mic transcriber and types utterances per the config."""
 
     def __init__(self, cfg: Config) -> None:
@@ -607,15 +607,13 @@ class VoiceTypeApp(HeldNotesMixin, RuntimeMixin):
         if kept:
             self._note_kept(kept, gap)
         if not (enter or show):
-            if 0 < self.cfg.held_max_words < len(joined.split()):
-                self._note_over_cap()
             self._status(f'held: "{_preview(text)}"')
             return True
         if not joined and show:
             return True  # "ok show" with nothing held: nothing to show
         self._deliver(
             version,
-            lambda v, at: self._send_held(pieces, v, at, buf, enter, True),
+            lambda v, at: self._send_held(pieces, v, at, buf, enter),
         )
         return True
 
@@ -626,20 +624,23 @@ class VoiceTypeApp(HeldNotesMixin, RuntimeMixin):
         arrived: float,
         session: list[str],
         enter: bool,
-        spoken: bool = False,
+        asked: bool = False,
     ) -> None:
         """Type released held pieces (on the delivery thread).
 
         Over ``held_max_words`` words (a long accidental recording, say)
-        at most the last piece is typed, and only if ``spoken`` (a
-        submit or show phrase released it): see ``_cap_release``. Any
-        note goes: what it was about is released now (in delivery order,
-        so a later message never clears an earlier one's note too soon).
+        a prompt asks first (see confirm.py), unless it ``asked``
+        already. Any note goes: what it was about is released now (in
+        delivery order, so a later message never clears an earlier
+        one's note too soon).
         """
-        self._clear_note()
-        typed = self._cap_release(pieces, session, spoken)
-        if pieces and not typed:
-            return
+        if not asked:
+            self._clear_note()
+            typed = self._ask_or_release(pieces, session, enter)
+            if typed is None:
+                return
+        else:
+            typed = pieces
         text = " ".join(typed)
         if text:
             self._status(f'typed: "{_preview(text)}"')
@@ -654,23 +655,6 @@ class VoiceTypeApp(HeldNotesMixin, RuntimeMixin):
                 if enter:
                     self._sent = True
         self._type(text, version, arrived, session, None, enter)
-
-    def _split_suffix(self, text: str) -> tuple[str, bool, bool]:
-        """Split off a trailing submit ("send it") or show ("ok show") phrase.
-
-        Returns the text to type, whether to press Enter after it, and
-        whether a show phrase ended it (type held text, no Enter).
-        """
-        for phrases, enter in (
-            (self.cfg.submit_suffixes, True), (self.cfg.show_suffixes, False)
-        ):
-            rest = strip_submit_suffix(text, phrases)
-            if rest is not None:
-                said = text[len(rest):].strip(" \t\n,;:-–—")
-                kind = "submit" if enter else "show"
-                self._status(f'{kind} phrase: "{said}"')
-                return rest, enter, not enter
-        return text, False, False
 
     def _submit(self, version: int | None, at: float) -> None:
         """Press Enter for a submit phrase that arrived at ``at``.
@@ -690,6 +674,8 @@ class VoiceTypeApp(HeldNotesMixin, RuntimeMixin):
             self._enter_in_flight()
 
     def _enter_in_flight(self) -> None:
+        if self._join_if_asking("", True):
+            return
         with self._lock:
             self.typist.press_enter()
         self._status("submitted (Enter, in-flight)")
@@ -836,6 +822,8 @@ class VoiceTypeApp(HeldNotesMixin, RuntimeMixin):
         (used for grace-window commits, which by definition arrive
         after a state transition). ``enter`` presses Enter after the
         text is typed (a submit suffix ended the utterance)."""
+        if self._join_if_asking(text, enter):
+            return  # the large-paste prompt is up: see confirm.py
         if self.cfg.strip_fillers:
             # Fillers first: removing "um"s can make a stutter run
             # adjacent ("I um I um I" -> "I I I"), which then collapses.
