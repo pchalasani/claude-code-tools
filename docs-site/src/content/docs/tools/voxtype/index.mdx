@@ -188,6 +188,7 @@ turns on local cleanup for that run.
 | Type, then submit | end with "…, send it", "…, go do it", "…, ok go" or "…, over and out" | `submit_suffixes` |
 | Type for review (hands-free) | end with "…, ok show" or "…, type it" | `show_suffixes` |
 | Stop dictating (vad segmentation) | say "stop listening" | `stop_phrase` |
+| Answer the large-paste prompt (hands-free) | `Enter` all / `L` last part / `Esc` none | `held_max_words` |
 
 In the default toggle + `hold` setup you stop by pressing the toggle
 hotkey again; the spoken `stop_phrase` only applies to per-utterance
@@ -217,15 +218,17 @@ Nothing is typed and voxtype keeps listening (`discard_hotkey`). Set
 `wait_for_submit = false` to have each piece typed as soon as you pause
 instead.
 
-Two safeguards help when you forget the mic is on. If more than 2,000
-words are held (`held_max_words`), a note above the ghost warns you;
-press `Shift+Esc` before you speak to discard them. If you don't, a submit
-or show phrase types only the last piece you said, so a long accidental recording never floods your
-app but your latest words still arrive. The rest is saved to
-`dropped.txt` next to your config, and up to twice that many words stay
-on the paste-again hotkey (`paste_hotkey`). And if you start talking after more than 10 minutes of silence
-with words still held (`held_gap`), a note above the ghost says they are
-kept; press `Shift+Esc` to drop them. Set either to 0 to turn it off.
+Two safeguards help when you forget the mic is on, say while you watch
+TV. Before typing more than 300 held words (`held_max_words`), voxtype
+asks first: a prompt above the ghost shows how many words are held and
+waits until you press Enter to type them all, L to type only the last
+part (usually what you just said), or Esc to type none. These keys are
+taken from your apps only while the prompt is up. Whatever is not typed
+is saved to `dropped.txt` next to your config and stays on the
+paste-again hotkey (`paste_hotkey`). And if you start talking after
+more than 10 minutes of silence with words still held (`held_gap`), a
+note above the ghost says they are kept; press `Shift+Esc` to drop
+them. Set either to 0 to turn it off.
 
 To look before you send, end with "ok show" (or "ok show me", "now
 show me", "type it", "tap it") instead: the held text is typed without

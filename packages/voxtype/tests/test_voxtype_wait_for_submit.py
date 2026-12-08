@@ -564,29 +564,69 @@ def test_no_segment_length_no_gap_rule(gap_app) -> None:  # noqa: ANN001
     assert app.typist.events == ["first part second part ", "<ENTER>"]
 
 
-def test_word_cap_types_the_last_piece(gap_app, tmp_path) -> None:  # noqa: ANN001
+def test_word_cap_asks_then_l_types_the_last_piece(gap_app, tmp_path) -> None:  # noqa: ANN001
     app, _ = gap_app(held_max_words=5, paste_hotkey="<cmd>+<ctrl>+v")
     app.handle_utterance("one two three four")
     app.handle_utterance("five six, send it")
     app.flush_deliveries()
+    assert app.typist.events == []
+    assert app._is_asking()
+    assert app.current_note() == (
+        "6 words held. Enter: send all · L: only your last part · Esc: none"
+    )
+    app._answer("last")
+    app.flush_deliveries()
+    assert not app._is_asking()
     assert app.typist.events == ["five six ", "<ENTER>"]
     assert app.current_note() == (
-        "Over 5 words: typed only your last part.\n"
-        "The rest is saved in dropped.txt."
+        "Typed only your last part.\nThe rest is saved in dropped.txt."
     )
     saved = (tmp_path / "dropped.txt").read_text()
-    assert saved.endswith(
-        ": 4 words, over held_max_words (5)\none two three four\n\n"
-    )
+    assert saved.endswith(": 4 words, not typed\none two three four\n\n")
     app.typist.events.clear()
     app.paste_last()
     assert app.typist.events == ["one two three four five six "]
 
 
-def test_word_cap_show_types_the_last_piece(gap_app) -> None:  # noqa: ANN001
+def test_word_cap_enter_types_everything(gap_app) -> None:  # noqa: ANN001
+    app, _ = gap_app(held_max_words=3)
+    app.handle_utterance("a stray call heard")
+    app.handle_utterance("my real message, send it")
+    app.flush_deliveries()
+    assert app.typist.events == []
+    app._answer("all")
+    app.flush_deliveries()
+    assert app.typist.events == [
+        "a stray call heard my real message ", "<ENTER>"
+    ]
+    assert app.current_note() == ""
+
+
+def test_word_cap_esc_types_nothing(gap_app, tmp_path) -> None:  # noqa: ANN001
+    app, _ = gap_app(held_max_words=3)
+    app.handle_utterance("a stray call heard")
+    app.handle_utterance("my real message, send it")
+    app.flush_deliveries()
+    app._answer("none")
+    app.flush_deliveries()
+    assert app.typist.events == []
+    assert app.current_note() == (
+        "Nothing typed.\nIt is saved in dropped.txt."
+    )
+    saved = (tmp_path / "dropped.txt").read_text()
+    assert "a stray call heard my real message" in saved
+    app._answer("all")  # the prompt is gone: keys do nothing
+    app.flush_deliveries()
+    assert app.typist.events == []
+
+
+def test_word_cap_show_asks_and_never_presses_enter(gap_app) -> None:  # noqa: ANN001
     app, _ = gap_app(held_max_words=3)
     app.handle_utterance("a stray call heard")
     app.handle_utterance("my real message, ok show")
+    app.flush_deliveries()
+    assert app.current_note().startswith("7 words held. Enter: type all")
+    app._answer("last")
     app.flush_deliveries()
     assert app.typist.events == ["my real message "]
 
@@ -597,6 +637,8 @@ def test_word_cap_bare_phrase_types_the_last_piece(gap_app) -> None:  # noqa: AN
     app.handle_utterance("my real message")
     app.handle_utterance("send it")
     app.flush_deliveries()
+    app._answer("last")
+    app.flush_deliveries()
     assert app.typist.events == ["my real message ", "<ENTER>"]
 
 
@@ -605,11 +647,9 @@ def test_word_cap_far_over_stays_off_the_paste_key(gap_app, tmp_path) -> None:  
     app.handle_utterance("one two three four five")
     app.handle_utterance("mine, send it")
     app.flush_deliveries()
+    app._answer("last")
+    app.flush_deliveries()
     assert app.typist.events == ["mine ", "<ENTER>"]
-    assert app.current_note() == (
-        "Over 2 words: typed only your last part.\n"
-        "The rest is saved in dropped.txt."
-    )
     assert "one two three four five" in (
         tmp_path / "dropped.txt"
     ).read_text()
@@ -618,49 +658,46 @@ def test_word_cap_far_over_stays_off_the_paste_key(gap_app, tmp_path) -> None:  
     assert app.typist.events == ["mine "]
 
 
-def test_word_cap_last_piece_over_cap_types_nothing(gap_app) -> None:  # noqa: ANN001
-    app, _ = gap_app(held_max_words=2)
-    app.handle_utterance("first")
-    app.handle_utterance("one two three, send it")
-    app.flush_deliveries()
-    assert app.typist.events == []
-
-
-def test_word_cap_pause_types_nothing(gap_app) -> None:  # noqa: ANN001
+def test_word_cap_pause_asks_too(gap_app) -> None:  # noqa: ANN001
     app, _ = gap_app(held_max_words=2)
     app.handle_utterance("one two three")
     app.handle_utterance("four")
-    app.toggle()  # no phrase: no last piece was meant for the app
+    app.toggle()  # pause: releases what is held, without Enter
     app.flush_deliveries()
     assert app.typist.events == []
+    assert app._is_asking()
+    app._answer("all")
+    app.flush_deliveries()
+    assert app.typist.events == ["one two three four "]
 
 
-def test_note_when_held_text_passes_the_cap(gap_app) -> None:  # noqa: ANN001
+def test_release_while_asking_joins_the_prompt(gap_app) -> None:  # noqa: ANN001
     app, _ = gap_app(held_max_words=3)
-    app.handle_utterance("one two")
-    assert app.current_note() == ""
-    app.handle_utterance("three four")
-    assert app.current_note() == (
-        "Over 3 words recorded, maybe by accident.\n"
-        "To discard them, press Shift+Esc before you speak."
-    )
-    app.discard()
-    assert app.current_note() == ""
-
-
-def test_word_cap_on_pause_and_show(gap_app) -> None:  # noqa: ANN001
-    app, _ = gap_app(held_max_words=2)
-    app.handle_utterance("one two three, ok show")
-    app.handle_utterance("four five six")
-    app.toggle()  # pause: releases what is held
+    app.handle_utterance("one two three four, send it")
+    app.handle_utterance("five, send it")
     app.flush_deliveries()
     assert app.typist.events == []
+    assert app.current_note().startswith("5 words held.")
+    app._answer("all")
+    app.flush_deliveries()
+    assert app.typist.events == ["one two three four five ", "<ENTER>"]
+
+
+def test_no_early_note_while_holding_past_the_cap(gap_app) -> None:  # noqa: ANN001
+    app, _ = gap_app(held_max_words=3)
+    app.handle_utterance("one two three four")
+    assert app.current_note() == ""
+    assert not app._is_asking()
 
 
 def test_dropped_file_appends(gap_app, tmp_path) -> None:  # noqa: ANN001
     app, _ = gap_app(held_max_words=1)
     app.handle_utterance("first long, send it")
+    app.flush_deliveries()
+    app._answer("none")
     app.handle_utterance("second long, send it")
+    app.flush_deliveries()
+    app._answer("none")
     app.flush_deliveries()
     saved = (tmp_path / "dropped.txt").read_text()
     assert "first long" in saved and "second long" in saved
@@ -668,6 +705,14 @@ def test_dropped_file_appends(gap_app, tmp_path) -> None:  # noqa: ANN001
     app.flush_deliveries()
     assert app.typist.events == ["ok ", "<ENTER>"]
     assert app._session_texts[app._msg_start:] == ["ok"]
+
+
+def test_prompt_keys_only_in_hands_free_hold(make_app) -> None:  # noqa: ANN001
+    app = make_app(mode="vad")
+    assert [k[0] for k in app._answer_keys()] == ["enter", "l", "esc"]
+    assert not app._answer_keys()[0][2]()  # not taken: no prompt up
+    assert make_app(mode="vad", held_max_words=0)._answer_keys() == []
+    assert make_app(mode="vad", wait_for_submit=False)._answer_keys() == []
 
 
 def test_under_word_cap_submits(gap_app) -> None:  # noqa: ANN001
@@ -750,7 +795,7 @@ def test_in_flight_words_after_queued_send_reach_the_clipboard(
     ]
 
 
-def test_queued_message_clears_cap_note_in_order(gap_app) -> None:  # noqa: ANN001
+def test_prompt_waits_through_a_queued_cleanup(gap_app) -> None:  # noqa: ANN001
     import threading
 
     gate = threading.Event()
@@ -764,51 +809,41 @@ def test_queued_message_clears_cap_note_in_order(gap_app) -> None:  # noqa: ANN0
     app._post = SlowClean()
     app.handle_utterance("first, send it")
     app.handle_utterance("one two three four, send it")
-    app.handle_utterance("last, send it")
     gate.set()
     app.flush_deliveries()
-    assert app.current_note() == ""  # "last" came after: no stale note
+    assert app.typist.events == ["first ", "<ENTER>"]
+    app._answer("all")
+    app.flush_deliveries()
+    assert app.typist.events[2:] == ["one two three four ", "<ENTER>"]
+    assert app.current_note() == ""
 
 
-def test_cap_note_survives_a_pause(gap_app) -> None:  # noqa: ANN001
+def test_prompt_stays_up_through_pause_and_resume(gap_app) -> None:  # noqa: ANN001
     app, _ = gap_app(held_max_words=2)
     app.handle_utterance("one two three")
     app.toggle()  # pause: releases it, over the cap
     app.flush_deliveries()
-    assert app.current_note().startswith("Over 2 words: nothing typed.")
+    assert app.current_note().startswith("3 words held.")
+    app._last_toggle = -10.0
+    app.toggle()  # resume: a new session; the prompt still waits
+    assert app.current_note().startswith("3 words held.")
+    app._answer("all")
+    app.flush_deliveries()
+    assert app.typist.events == ["one two three "]
 
 
-def test_cap_note_after_new_session_points_to_file(gap_app) -> None:  # noqa: ANN001
-    import threading
-
-    gate = threading.Event()
-
-    class SlowClean(CleanupSpy):
-        def clean(self, text, since=None):  # noqa: ANN001, ANN202
-            gate.wait(5)
-            return text
-
+def test_answer_after_new_session_points_to_file(gap_app) -> None:  # noqa: ANN001
     app, _ = gap_app(held_max_words=2, paste_hotkey="<cmd>+<ctrl>+v")
-    app._post = SlowClean()
-    app.handle_utterance("first, send it")
     app.handle_utterance("one two three, send it")
+    app.flush_deliveries()
     app._last_toggle = -10.0
     app.toggle()
     app._last_toggle = -10.0
     app.toggle()  # paused and resumed: a new session
-    gate.set()
+    app._answer("none")
     app.flush_deliveries()
     assert app.current_note() == (
-"Over 2 words: nothing typed.\nIt is saved in dropped.txt."
+        "Nothing typed.\nIt is saved in dropped.txt."
     )
-
-
-def test_resume_clears_cap_note(gap_app) -> None:  # noqa: ANN001
-    app, _ = gap_app(held_max_words=2, paste_hotkey="<cmd>+<ctrl>+v")
-    app.handle_utterance("one two three")
-    app.toggle()  # pause: over the cap, a note
-    app.flush_deliveries()
-    assert app.current_note() != ""
-    app._last_toggle = -10.0
-    app.toggle()  # resume: a new session
-    assert app.current_note() == ""
+    app.paste_last()  # the old session's text is not on the paste key
+    assert app.typist.events == []

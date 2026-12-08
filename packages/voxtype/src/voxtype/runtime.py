@@ -231,6 +231,9 @@ class RuntimeMixin:
                     ),
                 )
             )
+        # The large-paste prompt's Enter / L / Esc (see confirm.py):
+        # taken from other apps only while the prompt is up.
+        candidates += [("prompt", b) for b in self._answer_keys()]
         bindings: list[tuple] = []
         for name, binding in candidates:
             try:
