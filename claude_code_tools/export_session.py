@@ -3,6 +3,8 @@
 import json
 import os
 import re
+import shutil
+import tempfile
 from contextlib import closing
 from datetime import datetime
 from io import StringIO
@@ -900,11 +902,20 @@ def export_with_yaml_frontmatter(
     # Ensure output directory exists
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # Write output file
-    with open(output_path, "w", encoding="utf-8") as f:
-        f.write(yaml_frontmatter)
-        f.write("\n")
-        f.write(content)
+    # Batch indexing trusts the final file's modification time. Publish the
+    # header and transcript together only after the buffered write succeeds.
+    target = output_path.resolve()
+    with tempfile.TemporaryDirectory(dir=target.parent) as staging:
+        staged = Path(staging) / "export.txt"
+        with staged.open("w", encoding="utf-8") as stream:
+            stream.write(yaml_frontmatter)
+            stream.write("\n")
+            stream.write(content)
+        if target.exists():
+            if not os.access(target, os.W_OK):
+                raise PermissionError(f"Export is read-only: {target}")
+            shutil.copymode(target, staged)
+        staged.replace(target)
 
     return metadata
 

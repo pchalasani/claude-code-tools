@@ -5,13 +5,14 @@ from pathlib import Path
 
 import pytest
 
+from claude_code_tools.export_all import export_single_session
+from claude_code_tools.export_session import parse_exported_session
 from claude_code_tools.session_lineage import (
     _export_session_on_demand,
     get_continuation_lineage,
 )
 from tests.test_codex_history_chain import (  # noqa: F401
     SEG1,
-    SESSION,
     chain,
 )
 
@@ -153,7 +154,8 @@ def test_get_continuation_lineage_exports_trimmed_codex_session(
     assert trimmed_node.derivation_type == "trimmed"
     assert trimmed_node.exported_file is not None
     assert trimmed_node.exported_file.exists()
-    text = trimmed_node.exported_file.read_text(encoding="utf-8")
+    metadata, text = parse_exported_session(trimmed_node.exported_file)
+    assert metadata["agent"] == "codex"
     assert "> Trimmed Codex question" in text
     assert "⏺ Trimmed Codex answer" in text
     assert continued_node.parent is trimmed_node
@@ -164,20 +166,14 @@ def test_export_session_on_demand_paginated_codex_chain(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """On-demand export of a paginated Codex rollout includes every segment."""
-    # Point cwd to tmp_path so default_export_path writes inside the fixture dir
     monkeypatch.chdir(chain["tmp"])
-    # Rewrite base cwd from "/proj" to chain["tmp"] while preserving byte length
-    # isn't needed if we monkeypatch default_export_path or use chain["tmp"].
-    base_export = chain["tmp"] / "exported-sessions" / "codex" / (
+    base_export = chain["tmp"] / "proj" / "exported-sessions" / "codex" / (
         chain["base"].stem + ".txt"
-    )
-    monkeypatch.setattr(
-        "claude_code_tools.export_codex_session.default_export_path",
-        lambda session_file, agent: base_export,
     )
 
     exported = _export_session_on_demand(chain["base"])
 
+    assert exported is not None
     assert exported == base_export
     text = exported.read_text(encoding="utf-8")
     assert "BASE question one" in text
@@ -193,12 +189,8 @@ def test_export_session_on_demand_broken_codex_chain_returns_none(
 ) -> None:
     """A broken paginated Codex chain warns and returns None without writing."""
     monkeypatch.chdir(chain["tmp"])
-    base_export = chain["tmp"] / "exported-sessions" / "codex" / (
+    base_export = chain["tmp"] / "proj" / "exported-sessions" / "codex" / (
         chain["base"].stem + ".txt"
-    )
-    monkeypatch.setattr(
-        "claude_code_tools.export_codex_session.default_export_path",
-        lambda session_file, agent: base_export,
     )
     chain["seg1"].unlink()
 
@@ -243,6 +235,46 @@ def test_export_session_on_demand_claude_session(
     assert exported is not None
     assert exported.exists()
     assert exported.parent == project_dir / "exported-sessions" / "claude"
-    text = exported.read_text(encoding="utf-8")
+    metadata, text = parse_exported_session(exported)
+    assert metadata["agent"] == "claude"
     assert "> Hello Claude" in text
     assert "⏺ Hello from Claude" in text
+
+
+def test_lineage_returns_indexed_export(tmp_path: Path) -> None:
+    """Batch and lineage produce the same parseable file."""
+    rollout = tmp_path / ".codex" / "rollout-indexed.jsonl"
+    records = _codex_rollout_records("indexed", tmp_path, "Question", "Answer")
+    _write_jsonl(rollout, records)
+    batch = export_single_session(rollout, "codex")
+    assert batch["status"] == "exported", batch["error"]
+    indexed_path = batch["export_file"]
+    before = parse_exported_session(indexed_path)
+
+    assert _export_session_on_demand(rollout) == indexed_path
+    assert parse_exported_session(indexed_path) == before
+    assert export_single_session(rollout, "codex")["status"] == "skipped"
+
+
+@pytest.mark.parametrize("existing", [False, True], ids=["new", "refresh"])
+def test_failed_yaml_write_preserves_export(tmp_path: Path, existing: bool) -> None:
+    """A UTF-8 encoding failure leaves a new path absent or an old export intact."""
+    rollout = tmp_path / ".codex" / "rollout-write-error.jsonl"
+    records = _codex_rollout_records("write-error", tmp_path, "Question", "Answer")
+    _write_jsonl(rollout, records)
+    indexed_path = tmp_path / "exported-sessions" / "codex" / "rollout-write-error.txt"
+    if existing:
+        assert export_single_session(rollout, "codex")["status"] == "exported"
+    previous = indexed_path.read_bytes() if existing else None
+    records[-1]["payload"]["content"][0]["text"] = chr(0xD800)
+    _write_jsonl(rollout, records)
+
+    failed = export_single_session(rollout, "codex", force=True)
+    assert failed["status"] == "failed"
+    assert "surrogates not allowed" in failed["error"]
+    assert _export_session_on_demand(rollout) is None
+    if previous is None:
+        assert not indexed_path.exists()
+    else:
+        assert indexed_path.read_bytes() == previous
+    assert set(indexed_path.parent.iterdir()) == ({indexed_path} if existing else set())
