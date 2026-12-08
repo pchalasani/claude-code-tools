@@ -847,3 +847,53 @@ def test_answer_after_new_session_points_to_file(gap_app) -> None:  # noqa: ANN0
     )
     app.paste_last()  # the old session's text is not on the paste key
     assert app.typist.events == []
+
+
+def test_bare_submit_while_asking_presses_no_enter(gap_app) -> None:  # noqa: ANN001
+    app, _ = gap_app(held_max_words=2)
+    app.handle_utterance("one two three, ok show")
+    app.handle_utterance("send it")
+    app.flush_deliveries()
+    assert app.typist.events == []
+    assert app.current_note().startswith("3 words held. Enter: send all")
+    app._answer("all")
+    app.flush_deliveries()
+    assert app.typist.events == ["one two three ", "<ENTER>"]
+
+
+def test_in_flight_speech_after_pause_joins_the_prompt(gap_app) -> None:  # noqa: ANN001
+    app, _ = gap_app(held_max_words=2)
+    app.handle_utterance("one two three")
+    app.toggle()  # pause while "four, send it" is still decoding
+    app.handle_utterance("four, send it")
+    app.flush_deliveries()
+    assert app.typist.events == []
+    app._answer("all")
+    app.flush_deliveries()
+    assert app.typist.events == ["one two three four ", "<ENTER>"]
+
+
+def test_answer_keeps_order_with_a_racing_release(gap_app) -> None:  # noqa: ANN001
+    app, _ = gap_app(held_max_words=2)
+    app.handle_utterance("one two three, ok show")
+    app.flush_deliveries()
+    status = app._status
+
+    def interleave(msg: str) -> None:
+        status(msg)
+        if msg == "typing all of it":
+            app._status = status
+            import threading
+
+            t = threading.Thread(
+                target=app.handle_utterance, args=("next, send it",)
+            )
+            t.start()
+            t.join(0.3)  # blocked behind the answer's order lock
+            interleave.thread = t
+
+    app._status = interleave
+    app._answer("all")
+    interleave.thread.join(5)
+    app.flush_deliveries()
+    assert app.typist.events == ["one two three ", "next ", "<ENTER>"]

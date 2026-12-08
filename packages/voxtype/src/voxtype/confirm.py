@@ -56,8 +56,8 @@ class ConfirmMixin:
         pieces: list[str],
         session: list[str],
         enter: bool,
-    ) -> list[str]:
-        """The pieces to type now, or [] while the prompt asks.
+    ) -> list[str] | None:
+        """The pieces to type now, or None while the prompt asks.
 
         Over ``held_max_words`` words the prompt goes up instead. A
         release that arrives while it is up joins the text it asks
@@ -78,7 +78,27 @@ class ConfirmMixin:
             f"{n_words:,} words held: waiting for Enter (type all), "
             "L (only the last part) or Esc (none)"
         )
-        return []
+        return None
+
+    def _join_if_asking(self: VoiceTypeApp, text: str, enter: bool) -> bool:
+        """Add ``text`` (and its Enter) to the prompt's text, if it is up.
+
+        Speech still being decoded when the prompt went up (a pause, say)
+        must not be typed, or Enter pressed, ahead of the text it asks
+        about. Returns whether it was added.
+        """
+        with self._lock:
+            ask = self._asking
+            if ask is None:
+                return False
+            if text:
+                ask.pieces.append(text)
+            ask.enter = ask.enter or enter
+            n_words = len(" ".join(ask.pieces).split())
+            ask.note = prompt_text(n_words, ask.enter)
+        self._status(f'added to the prompt: "{text}"' if text else
+                     "Enter added to the prompt")
+        return True
 
     def _is_asking(self: VoiceTypeApp) -> bool:
         """Whether the prompt is up (its keys are taken only then)."""
@@ -87,11 +107,17 @@ class ConfirmMixin:
 
     def _answer(self: VoiceTypeApp, choice: str) -> None:
         """Key handler: type "all", the "last" piece, or "none"."""
-        with self._lock:
-            ask, self._asking = self._asking, None
-            version = self._state_version
-        if ask is None:
-            return
+        with self._order_lock:  # in turn with utterances (see app.py)
+            with self._lock:
+                ask, self._asking = self._asking, None
+                version = self._state_version
+            if ask is not None:
+                self._deliver_answer(ask, choice, version)
+
+    def _deliver_answer(
+        self: VoiceTypeApp, ask: Asking, choice: str, version: int
+    ) -> None:
+        """Type the part of ``ask`` that ``choice`` keeps."""
         pieces, session = ask.pieces, ask.session
         if choice == "all":
             keep, rest = pieces, []

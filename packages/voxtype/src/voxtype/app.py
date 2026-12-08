@@ -637,7 +637,7 @@ class VoiceTypeApp(ConfirmMixin, HeldNotesMixin, RuntimeMixin):
         if not asked:
             self._clear_note()
             typed = self._ask_or_release(pieces, session, enter)
-            if pieces and not typed:
+            if typed is None:
                 return
         else:
             typed = pieces
@@ -674,6 +674,8 @@ class VoiceTypeApp(ConfirmMixin, HeldNotesMixin, RuntimeMixin):
             self._enter_in_flight()
 
     def _enter_in_flight(self) -> None:
+        if self._join_if_asking("", True):
+            return
         with self._lock:
             self.typist.press_enter()
         self._status("submitted (Enter, in-flight)")
@@ -820,6 +822,8 @@ class VoiceTypeApp(ConfirmMixin, HeldNotesMixin, RuntimeMixin):
         (used for grace-window commits, which by definition arrive
         after a state transition). ``enter`` presses Enter after the
         text is typed (a submit suffix ended the utterance)."""
+        if self._join_if_asking(text, enter):
+            return  # the large-paste prompt is up: see confirm.py
         if self.cfg.strip_fillers:
             # Fillers first: removing "um"s can make a stutter run
             # adjacent ("I um I um I" -> "I I I"), which then collapses.
