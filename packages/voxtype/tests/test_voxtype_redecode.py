@@ -197,3 +197,41 @@ def test_prompt_merge_types_each_message_as_heard(make_app) -> None:  # noqa: AN
     assert app.typist.events == [
         "first message has enough words second message ", "<ENTER>"
     ]
+
+
+def test_whole_decode_runs_off_the_capture_thread(make_app) -> None:  # noqa: ANN001
+    import threading
+
+    threads: list[str] = []
+
+    class Recording(FakeModel):
+        def __call__(self, samples: np.ndarray, rate: int) -> str:
+            if samples.size > RATE // 2:
+                threads.append(threading.current_thread().name)
+            return super().__call__(samples, rate)
+
+    model = Recording({0.01: "Yeah.", 0.03: "the rest, send it"}, "Yeah, the middle")
+    app = make_app(mode="vad")  # no LLM cleanup: deliveries were inline
+    app._engine = engine_for(model)
+    for n in (1, 2, 3):
+        text = app._engine.transcribe(tone(n), RATE)
+        if text:
+            app.handle_utterance(text)
+    app.flush_deliveries()
+    assert threads and threads[0] != threading.current_thread().name
+    assert app.typist.events == ["Yeah, the middle the rest ", "<ENTER>"]
+
+
+def test_recovered_words_never_skip_the_large_paste_prompt(make_app) -> None:  # noqa: ANN001
+    model = FakeModel(
+        {0.01: "one two", 0.03: "three, send it"},
+        "one two and a television talking for a long while",
+    )
+    app = make_app(mode="vad", held_max_words=5)
+    app._engine = engine_for(model)
+    for n in (1, 2, 3):
+        text = app._engine.transcribe(tone(n), RATE)
+        if text:
+            app.handle_utterance(text)
+    app.flush_deliveries()
+    assert app.typist.events == ["one two three ", "<ENTER>"]

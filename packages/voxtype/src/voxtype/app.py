@@ -28,7 +28,7 @@ from .logic import (
 from .postprocess import effective_newlines, flatten_lines, strip_controls
 from .held import HeldNotesMixin
 from .recent import RecentText
-from .redecode import piece, whole_text
+from .redecode import piece, whole_text, will_decode
 from .runtime import RuntimeMixin
 
 
@@ -615,6 +615,7 @@ class VoiceTypeApp(ConfirmMixin, HeldNotesMixin, RuntimeMixin):
         self._deliver(
             version,
             lambda v, at: self._send_held(pieces, v, at, buf, enter),
+            queued=will_decode(self._engine, pieces),
         )
         return True
 
@@ -642,7 +643,8 @@ class VoiceTypeApp(ConfirmMixin, HeldNotesMixin, RuntimeMixin):
                 return
         else:
             typed = pieces
-        text = whole_text(self._engine, typed, self._status) or " ".join(typed)
+        cap = 0 if asked else self.cfg.held_max_words
+        text = whole_text(self._engine, typed, self._status, cap) or " ".join(typed)
         if text:
             self._status(f'typed: "{_preview(text)}"')
         # Message boundaries for the clipboard and paste-again: decided
@@ -685,8 +687,12 @@ class VoiceTypeApp(ConfirmMixin, HeldNotesMixin, RuntimeMixin):
         self,
         version: int | None,
         action: Callable[[int | None, float], None],
+        queued: bool = False,
     ) -> None:
         """Run a typing/Enter ``action(version, arrived)`` in order.
+
+        ``queued`` sends it through the worker even without cleanup (a
+        held message decoded again must not stall the microphone).
 
         Without LLM cleanup it runs inline, exactly as before. With it,
         actions go through ONE FIFO worker thread: cleanup can take up
@@ -710,7 +716,7 @@ class VoiceTypeApp(ConfirmMixin, HeldNotesMixin, RuntimeMixin):
         Esc discards only audio the engine has not yet transcribed.
         """
         arrived = time.monotonic()
-        if self._post is None:
+        if self._post is None and not queued:
             action(version, arrived)
             return
         if version is not None:

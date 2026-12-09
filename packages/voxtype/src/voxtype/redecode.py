@@ -108,37 +108,56 @@ def piece(text: str, engine: object, held: list[str]) -> str:
     return Piece(text, seq, first)
 
 
+def _span(engine: object, pieces: list[str]) -> tuple[int, int] | None:
+    """The segments to decode again for ``pieces``, or None for none."""
+    seqs = [getattr(p, "seq", None) for p in pieces]
+    starts = {getattr(p, "first", None) for p in pieces}
+    if len(pieces) < 2 or None in seqs or len(starts) != 1:
+        return None  # nothing to gain, not logged, or several messages
+    if getattr(engine, "transcribe_whole", None) is None:
+        return None
+    first, last = starts.pop(), seqs[-1] - 1
+    return (first, last) if first and last > first else None
+
+
+def will_decode(engine: object, pieces: list[str]) -> bool:
+    """Whether ``whole_text`` may decode: then it must not run on the
+    capture thread, where it would hold up the microphone."""
+    return _span(engine, pieces) is not None
+
+
 def whole_text(
-    engine: object, pieces: list[str], status: Callable[[str], None]
+    engine: object,
+    pieces: list[str],
+    status: Callable[[str], None],
+    max_words: int = 0,
 ) -> str | None:
     """The released ``pieces`` decoded again as one, or None to keep them.
 
     None when there is nothing to gain (fewer than two segments before
-    the last piece), when the audio is gone or too long, or when the
-    decode fails or loses too many words.
+    the last piece), when the audio is gone or too long, when the
+    decode fails or loses too many words, or when it comes to more than
+    ``max_words`` (0: no limit): the large-paste prompt was not asked
+    about that much text.
     """
+    span = _span(engine, pieces)
     log = getattr(engine, "segments", None)
-    decode = getattr(engine, "transcribe_whole", None)
-    seqs = [getattr(p, "seq", None) for p in pieces]
-    starts = {getattr(p, "first", None) for p in pieces}
-    if len(pieces) < 2 or log is None or decode is None or None in seqs:
+    if span is None or log is None:
         return None
-    if len(starts) != 1:  # more than one message: keep them as heard
-        return None
-    first, last = starts.pop(), seqs[-1] - 1
-    if not first or last <= first:
-        return None
-    got = log.audio(first, last)
+    got = log.audio(*span)
     if got is None or got[0].size / got[1] > MAX_SECONDS:
         return None
     heard = " ".join(pieces[:-1])
     try:
-        text = decode(*got).strip()
+        text = engine.transcribe_whole(*got).strip()  # type: ignore[attr-defined]
     except Exception as e:  # noqa: BLE001 - typing as heard is the fallback
         status(f"decoding the message again failed: {e}")
         return None
     if len(text.split()) < MIN_WORD_SHARE * len(heard.split()):
         status(f'decoded again, but kept as heard: "{text}"')
+        return None
+    if max_words and len(f"{text} {pieces[-1]}".split()) > max_words:
+        status(f'decoded again, but over held_max_words: "{text}"')
         return None
     if text != heard:
         status(f'decoded the message again: "{text}" (was "{heard}")')
