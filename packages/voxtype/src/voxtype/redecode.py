@@ -1,0 +1,142 @@
+"""Hands-free: decode a held message again, whole, before typing it.
+
+Pauses cut speech into short pieces, and the transcriber often gets a
+short piece wrong or returns nothing for it: "Yeah, this is a, um" came
+back as "Yeah." and "fix that will catch, um" as nothing. Decoded
+together, the same audio came out right. So voxtype keeps the audio of
+every recent piece, empty ones included, and when a held message is
+released it decodes the audio from the first held piece up to the last
+one in one pass, and types that, followed by the last piece as heard.
+The last piece is left out because it usually ends with the submit
+phrase, which was already taken off its text.
+
+A held piece is a ``Piece``: its text, plus the number of the audio
+segment it came from (see ``SegmentLog``).
+"""
+
+from __future__ import annotations
+
+import threading
+from collections import deque
+from typing import Callable
+
+import numpy as np
+
+from .rejoin import join_audio
+
+Transcribe = Callable[[np.ndarray, int], str]
+
+#: Audio kept for decoding again: enough for a long held message.
+KEEP_SECONDS = 300.0
+#: Longer stretches are typed as heard: decoding them would hold up typing.
+MAX_SECONDS = 120.0
+#: The whole decode is used only if it keeps at least this share of the
+#: words heard piece by piece; less means it went wrong.
+MIN_WORD_SHARE = 0.6
+
+
+class Piece(str):
+    """Held text that remembers the audio segment it came from."""
+
+    seq: int
+
+    def __new__(cls, text: str, seq: int) -> Piece:  # noqa: D102
+        obj = super().__new__(cls, text)
+        obj.seq = seq
+        return obj
+
+
+class SegmentLog:
+    """The audio of recent segments, numbered in the order heard."""
+
+    def __init__(self, keep_seconds: float = KEEP_SECONDS) -> None:
+        self._keep = keep_seconds
+        self._lock = threading.Lock()
+        self._segments: deque[tuple[int, np.ndarray, int]] = deque()
+        self.last_seq = 0
+
+    def wrap(self, transcribe: Transcribe) -> Transcribe:
+        """``transcribe``, recording each segment it is given first."""
+
+        def recording(samples: np.ndarray, sample_rate: int) -> str:
+            audio = np.asarray(samples, np.float32)
+            if audio.size and np.abs(audio).max() > 0:  # not a warm-up
+                self._add(audio.copy(), sample_rate)
+            return transcribe(samples, sample_rate)
+
+        return recording
+
+    def _add(self, audio: np.ndarray, rate: int) -> None:
+        with self._lock:
+            self.last_seq += 1
+            self._segments.append((self.last_seq, audio, rate))
+            total = sum(a.size / r for _, a, r in self._segments)
+            while len(self._segments) > 1 and total > self._keep:
+                _, a, r = self._segments.popleft()
+                total -= a.size / r
+
+    def audio(self, first: int, last: int) -> tuple[np.ndarray, int] | None:
+        """Segments ``first`` to ``last`` joined, or None if any is gone."""
+        with self._lock:
+            found = [s for s in self._segments if first <= s[0] <= last]
+        if len(found) != last - first + 1:
+            return None
+        rate = found[0][2]
+        joined = found[0][1]
+        for _, audio, r in found[1:]:
+            if r != rate:
+                return None
+            joined = join_audio(joined, audio, rate)
+        return joined, rate
+
+
+def piece(text: str, engine: object) -> str:
+    """``text`` as a ``Piece`` of the engine's latest segment, if logged."""
+    log = getattr(engine, "segments", None)
+    seq = getattr(log, "last_seq", 0)
+    return Piece(text, seq) if seq else text
+
+
+def whole_text(
+    engine: object, pieces: list[str], status: Callable[[str], None]
+) -> str | None:
+    """The released ``pieces`` decoded again as one, or None to keep them.
+
+    None when there is nothing to gain (fewer than two segments before
+    the last piece), when the audio is gone or too long, or when the
+    decode fails or loses too many words.
+    """
+    log = getattr(engine, "segments", None)
+    decode = getattr(engine, "transcribe_whole", None)
+    seqs = [getattr(p, "seq", None) for p in pieces]
+    if len(pieces) < 2 or log is None or decode is None or None in seqs:
+        return None
+    first, last = min(seqs[:-1]), seqs[-1] - 1
+    if last <= first:
+        return None
+    got = log.audio(first, last)
+    if got is None or got[0].size / got[1] > MAX_SECONDS:
+        return None
+    heard = " ".join(pieces[:-1])
+    try:
+        text = decode(*got).strip()
+    except Exception as e:  # noqa: BLE001 - typing as heard is the fallback
+        status(f"decoding the message again failed: {e}")
+        return None
+    if len(text.split()) < MIN_WORD_SHARE * len(heard.split()):
+        status(f'decoded again, but kept as heard: "{text}"')
+        return None
+    if text != heard:
+        status(f'decoded the message again: "{text}" (was "{heard}")')
+    return f"{text} {pieces[-1]}".strip()
+
+
+def serialized(transcribe: Transcribe) -> Transcribe:
+    """``transcribe`` callable from two threads, one decode at a time."""
+    lock = threading.Lock()
+
+    def one_at_a_time(samples: np.ndarray, sample_rate: int) -> str:
+        with lock:
+            return transcribe(samples, sample_rate)
+
+    return one_at_a_time

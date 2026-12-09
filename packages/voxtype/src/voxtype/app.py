@@ -28,6 +28,7 @@ from .logic import (
 from .postprocess import effective_newlines, flatten_lines, strip_controls
 from .held import HeldNotesMixin
 from .recent import RecentText
+from .redecode import piece, whole_text
 from .runtime import RuntimeMixin
 
 
@@ -597,7 +598,7 @@ class VoiceTypeApp(ConfirmMixin, HeldNotesMixin, RuntimeMixin):
                 if 0 < self.cfg.held_gap < gap:
                     kept = len(" ".join(self._held).split())
             if text:
-                self._held.append(text)
+                self._held.append(piece(text, self._engine))
                 self._held_at = arrived if arrived is not None else 0.0
             pieces = list(self._held)
             joined = " ".join(pieces)
@@ -641,7 +642,7 @@ class VoiceTypeApp(ConfirmMixin, HeldNotesMixin, RuntimeMixin):
                 return
         else:
             typed = pieces
-        text = " ".join(typed)
+        text = whole_text(self._engine, typed, self._status) or " ".join(typed)
         if text:
             self._status(f'typed: "{_preview(text)}"')
         # Message boundaries for the clipboard and paste-again: decided
