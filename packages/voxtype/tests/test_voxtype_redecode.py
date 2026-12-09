@@ -88,9 +88,10 @@ def test_old_segments_are_dropped() -> None:
 
 def test_piece_keeps_its_segment() -> None:
     eng = types.SimpleNamespace(segments=types.SimpleNamespace(last_seq=7))
-    p = piece("hello", eng)
-    assert isinstance(p, Piece) and p == "hello" and p.seq == 7
-    assert type(piece("hello", None)) is str
+    p = piece("hello", eng, [])
+    assert isinstance(p, Piece) and p == "hello" and (p.seq, p.first) == (7, 7)
+    assert piece("more", eng, [p]).first == 7
+    assert type(piece("hello", None, [])) is str
 
 
 def test_whole_text_fills_in_what_short_pieces_lost() -> None:
@@ -102,7 +103,7 @@ def test_whole_text_fills_in_what_short_pieces_lost() -> None:
     eng.transcribe(tone(1), RATE)  # "Yeah."
     eng.transcribe(tone(2), RATE)  # empty: "fix that will catch"
     last = eng.transcribe(tone(3), RATE)
-    pieces = [Piece("Yeah.", 1), Piece(last, 3)]
+    pieces = [Piece("Yeah.", 1, 1), Piece(last, 3, 1)]
     msgs: list[str] = []
     assert whole_text(eng, pieces, msgs.append) == (
         "Yeah, this is a fix that will catch a whole class of bugs"
@@ -113,8 +114,9 @@ def test_whole_text_fills_in_what_short_pieces_lost() -> None:
 @pytest.mark.parametrize(
     "pieces",
     [
-        [Piece("only", 1)],  # one piece: nothing to gain
-        [Piece("a", 1), Piece("b", 2)],  # nothing between: same audio
+        [Piece("only", 1, 1)],  # one piece: nothing to gain
+        [Piece("a", 1, 1), Piece("b", 2, 1)],  # nothing between: same audio
+        [Piece("a", 1, 1), Piece("b", 3, 3)],  # two messages (prompt merge)
         ["a", "b c"],  # not logged (tests, joined phrases)
     ],
 )
@@ -129,7 +131,9 @@ def test_whole_text_keeps_pieces_when_decode_loses_words() -> None:
     eng = engine_for(FakeModel({}, "short"))
     for n in (1, 2, 3, 4):
         eng.transcribe(tone(n), RATE)
-    pieces = [Piece("one two three", 1), Piece("four five six", 2), Piece("x", 4)]
+    pieces = [
+        Piece("one two three", 1, 1), Piece("four five six", 2, 1), Piece("x", 4, 1)
+    ]
     assert whole_text(eng, pieces, lambda m: None) is None
 
 
@@ -148,4 +152,48 @@ def test_held_message_is_typed_from_the_whole_decode(make_app) -> None:  # noqa:
     assert app.typist.events == [
         "Yeah, this is a fix that will catch a whole class of bugs ",
         "<ENTER>",
+    ]
+
+
+def test_discarded_speech_never_comes_back(make_app) -> None:  # noqa: ANN001
+    model = FakeModel(
+        {0.01: "keep this", 0.02: "private words", 0.03: "and this, send it"},
+        "DISCARDED AUDIO WAS DECODED",
+    )
+    app = make_app(mode="vad")
+    app._engine = engine_for(model)
+    app._ready.set()
+    app.handle_utterance(app._engine.transcribe(tone(1), RATE))
+    app.handle_utterance(app._engine.transcribe(tone(2), RATE))
+    app.discard()
+    app._discard_until = 0.0
+    app._discards_pending = 0
+    app.handle_utterance(app._engine.transcribe(tone(3), RATE))
+    app.flush_deliveries()
+    assert app.typist.events == ["and this ", "<ENTER>"]
+
+
+def test_prompt_merge_types_each_message_as_heard(make_app) -> None:  # noqa: ANN001
+    model = FakeModel(
+        {
+            0.01: "first message has enough words, send it",
+            0.02: "discard this private sentence",
+            0.03: "second message, send it",
+        },
+        "DISCARDED AUDIO WAS DECODED",
+    )
+    app = make_app(mode="vad", held_max_words=3)
+    app._engine = engine_for(model)
+    app._ready.set()
+    for n in (1, 2):
+        app.handle_utterance(app._engine.transcribe(tone(n), RATE))
+    app.discard()
+    app._discard_until = 0.0
+    app._discards_pending = 0
+    app.handle_utterance(app._engine.transcribe(tone(3), RATE))
+    app.flush_deliveries()
+    app._answer("all")
+    app.flush_deliveries()
+    assert app.typist.events == [
+        "first message has enough words second message ", "<ENTER>"
     ]

@@ -11,7 +11,10 @@ The last piece is left out because it usually ends with the submit
 phrase, which was already taken off its text.
 
 A held piece is a ``Piece``: its text, plus the number of the audio
-segment it came from (see ``SegmentLog``).
+segment it came from (see ``SegmentLog``) and of the segment its
+message started at. Only pieces of one message are decoded together:
+a discard, or a second message joining the large-paste prompt, starts
+a new message, whose audio must not bring back the earlier one's.
 """
 
 from __future__ import annotations
@@ -39,10 +42,11 @@ class Piece(str):
     """Held text that remembers the audio segment it came from."""
 
     seq: int
+    first: int
 
-    def __new__(cls, text: str, seq: int) -> Piece:  # noqa: D102
+    def __new__(cls, text: str, seq: int, first: int) -> Piece:  # noqa: D102
         obj = super().__new__(cls, text)
-        obj.seq = seq
+        obj.seq, obj.first = seq, first
         return obj
 
 
@@ -90,11 +94,18 @@ class SegmentLog:
         return joined, rate
 
 
-def piece(text: str, engine: object) -> str:
-    """``text`` as a ``Piece`` of the engine's latest segment, if logged."""
+def piece(text: str, engine: object, held: list[str]) -> str:
+    """``text`` as a ``Piece`` of the engine's latest segment, if logged.
+
+    ``held`` is what is held before it: its message starts at the first
+    held piece, or here when nothing is held.
+    """
     log = getattr(engine, "segments", None)
     seq = getattr(log, "last_seq", 0)
-    return Piece(text, seq) if seq else text
+    if not seq:
+        return text
+    first = getattr(held[0], "first", 0) if held else seq
+    return Piece(text, seq, first)
 
 
 def whole_text(
@@ -109,10 +120,13 @@ def whole_text(
     log = getattr(engine, "segments", None)
     decode = getattr(engine, "transcribe_whole", None)
     seqs = [getattr(p, "seq", None) for p in pieces]
+    starts = {getattr(p, "first", None) for p in pieces}
     if len(pieces) < 2 or log is None or decode is None or None in seqs:
         return None
-    first, last = min(seqs[:-1]), seqs[-1] - 1
-    if last <= first:
+    if len(starts) != 1:  # more than one message: keep them as heard
+        return None
+    first, last = starts.pop(), seqs[-1] - 1
+    if not first or last <= first:
         return None
     got = log.audio(first, last)
     if got is None or got[0].size / got[1] > MAX_SECONDS:

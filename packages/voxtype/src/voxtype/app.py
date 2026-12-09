@@ -598,7 +598,7 @@ class VoiceTypeApp(ConfirmMixin, HeldNotesMixin, RuntimeMixin):
                 if 0 < self.cfg.held_gap < gap:
                     kept = len(" ".join(self._held).split())
             if text:
-                self._held.append(piece(text, self._engine))
+                self._held.append(piece(text, self._engine, self._held))
                 self._held_at = arrived if arrived is not None else 0.0
             pieces = list(self._held)
             joined = " ".join(pieces)
