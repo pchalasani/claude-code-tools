@@ -28,6 +28,7 @@ from .logic import (
 from .postprocess import effective_newlines, flatten_lines, strip_controls
 from .held import HeldNotesMixin
 from .recent import RecentText
+from .redecode import piece, whole_text, will_decode
 from .runtime import RuntimeMixin
 
 
@@ -206,6 +207,7 @@ class VoiceTypeApp(ConfirmMixin, HeldNotesMixin, RuntimeMixin):
                 lambda v, at: self._send_held(
                     pieces, v, at, buf, False
                 ),
+                queued=will_decode(self._engine, pieces),
             )
             # Typing it may have used up a toggle-off's grace window; the
             # in-flight words get a full one after it. Still inside
@@ -597,7 +599,7 @@ class VoiceTypeApp(ConfirmMixin, HeldNotesMixin, RuntimeMixin):
                 if 0 < self.cfg.held_gap < gap:
                     kept = len(" ".join(self._held).split())
             if text:
-                self._held.append(text)
+                self._held.append(piece(text, self._engine, self._held))
                 self._held_at = arrived if arrived is not None else 0.0
             pieces = list(self._held)
             joined = " ".join(pieces)
@@ -614,6 +616,7 @@ class VoiceTypeApp(ConfirmMixin, HeldNotesMixin, RuntimeMixin):
         self._deliver(
             version,
             lambda v, at: self._send_held(pieces, v, at, buf, enter),
+            queued=will_decode(self._engine, pieces),
         )
         return True
 
@@ -641,7 +644,8 @@ class VoiceTypeApp(ConfirmMixin, HeldNotesMixin, RuntimeMixin):
                 return
         else:
             typed = pieces
-        text = " ".join(typed)
+        cap = 0 if asked else self.cfg.held_max_words
+        text = whole_text(self._engine, typed, self._status, cap) or " ".join(typed)
         if text:
             self._status(f'typed: "{_preview(text)}"')
         # Message boundaries for the clipboard and paste-again: decided
@@ -684,8 +688,12 @@ class VoiceTypeApp(ConfirmMixin, HeldNotesMixin, RuntimeMixin):
         self,
         version: int | None,
         action: Callable[[int | None, float], None],
+        queued: bool = False,
     ) -> None:
         """Run a typing/Enter ``action(version, arrived)`` in order.
+
+        ``queued`` sends it through the worker even without cleanup (a
+        held message decoded again must not stall the microphone).
 
         Without LLM cleanup it runs inline, exactly as before. With it,
         actions go through ONE FIFO worker thread: cleanup can take up
@@ -709,9 +717,12 @@ class VoiceTypeApp(ConfirmMixin, HeldNotesMixin, RuntimeMixin):
         Esc discards only audio the engine has not yet transcribed.
         """
         arrived = time.monotonic()
-        if self._post is None:
-            action(version, arrived)
-            return
+        if self._post is None and not queued:
+            with self._lock:  # never overtake queued work (FIFO)
+                busy = self._cleaning > 0
+            if not busy:
+                action(version, arrived)
+                return
         if version is not None:
             with self._lock:
                 current = version == self._state_version
