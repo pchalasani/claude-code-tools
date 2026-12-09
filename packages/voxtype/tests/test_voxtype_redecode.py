@@ -266,3 +266,32 @@ def test_later_message_never_overtakes_a_queued_one(make_app) -> None:  # noqa: 
     assert app.typist.events == [
         "first middle end ", "<ENTER>", "second ", "<ENTER>"
     ]
+
+
+def test_prompt_answer_decodes_off_the_calling_thread(make_app) -> None:  # noqa: ANN001
+    import threading
+
+    threads: list[str] = []
+
+    class Recording(FakeModel):
+        def __call__(self, samples: np.ndarray, rate: int) -> str:
+            if samples.size > RATE // 2:
+                threads.append(threading.current_thread().name)
+            return super().__call__(samples, rate)
+
+    model = Recording(
+        {0.01: "one two three", 0.03: "four five, send it"},
+        "one two three and more",
+    )
+    app = make_app(mode="vad", held_max_words=3)
+    app._engine = engine_for(model)
+    for n in (1, 2, 3):
+        text = app._engine.transcribe(tone(n), RATE)
+        if text:
+            app.handle_utterance(text)
+    app.flush_deliveries()
+    assert app._is_asking()
+    app._answer("all")
+    app.flush_deliveries()
+    assert threads and threads[0] != threading.current_thread().name
+    assert app.typist.events == ["one two three and more four five ", "<ENTER>"]

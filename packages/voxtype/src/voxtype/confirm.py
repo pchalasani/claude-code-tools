@@ -130,7 +130,12 @@ class ConfirmMixin:
                 ask.answered, ask.note = choice, said[0].upper() + said[1:]
                 version = self._state_version
             self._status(said)
-            self._deliver(version, lambda v, at: self._apply_answer(ask, v, at))
+            # Queued: typing may decode the message again (redecode.py),
+            # which must not run here, holding up the capture thread.
+            self._deliver(
+                version, lambda v, at: self._apply_answer(ask, v, at),
+                queued=True,
+            )
 
     def _apply_answer(
         self: VoiceTypeApp, ask: Asking, v: int | None, at: float
