@@ -207,6 +207,7 @@ class VoiceTypeApp(ConfirmMixin, HeldNotesMixin, RuntimeMixin):
                 lambda v, at: self._send_held(
                     pieces, v, at, buf, False
                 ),
+                queued=will_decode(self._engine, pieces),
             )
             # Typing it may have used up a toggle-off's grace window; the
             # in-flight words get a full one after it. Still inside

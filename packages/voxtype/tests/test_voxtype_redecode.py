@@ -295,3 +295,28 @@ def test_prompt_answer_decodes_off_the_calling_thread(make_app) -> None:  # noqa
     app.flush_deliveries()
     assert threads and threads[0] != threading.current_thread().name
     assert app.typist.events == ["one two three and more four five ", "<ENTER>"]
+
+
+def test_pause_release_decodes_off_the_calling_thread(make_app) -> None:  # noqa: ANN001
+    import threading
+
+    threads: list[str] = []
+
+    class Recording(FakeModel):
+        def __call__(self, samples: np.ndarray, rate: int) -> str:
+            if samples.size > RATE // 2:
+                threads.append(threading.current_thread().name)
+            return super().__call__(samples, rate)
+
+    model = Recording({0.01: "one", 0.03: "three"}, "one two")
+    app = make_app(mode="vad")
+    app._engine = engine_for(model)
+    app._ready.set()
+    for n in (1, 2, 3):
+        text = app._engine.transcribe(tone(n), RATE)
+        if text:
+            app.handle_utterance(text)
+    app.toggle()  # pause: releases what is held, without Enter
+    app.flush_deliveries()
+    assert threads and threads[0] != threading.current_thread().name
+    assert app.typist.events == ["one two three "]
