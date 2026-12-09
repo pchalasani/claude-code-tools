@@ -72,9 +72,12 @@ def test_segments_are_numbered_and_joined() -> None:
     for n in (1, 2, 3):
         hear(tone(n), RATE)
     assert log.last_seq == 3
-    audio, rate = log.audio(1, 3)
-    assert rate == RATE and audio.size > 3 * (RATE // 2)
+    groups, rate = log.audio(1, 3)
+    assert rate == RATE and len(groups) == 1
+    assert groups[0].size > 3 * (RATE // 2)
     assert log.audio(2, 4) is None
+    groups, _ = log.audio(1, 3, group_seconds=1.0)
+    assert len(groups) == 2  # 0.5 s segments: two fit a 1 s group
 
 
 def test_old_segments_are_dropped() -> None:

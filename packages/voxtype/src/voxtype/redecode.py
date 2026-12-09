@@ -33,6 +33,11 @@ Transcribe = Callable[[np.ndarray, int], str]
 KEEP_SECONDS = 300.0
 #: Longer stretches are typed as heard: decoding them would hold up typing.
 MAX_SECONDS = 120.0
+#: Audio is decoded again in groups of whole segments up to this long.
+#: The transcriber is shared with the capture thread, which cannot read
+#: the microphone while it waits (its buffer holds about half a second),
+#: so no single decode may take long: ~20 s decodes in ~0.5 s.
+GROUP_SECONDS = 20.0
 #: The whole decode is used only if it keeps at least this share of the
 #: words heard piece by piece; less means it went wrong.
 MIN_WORD_SHARE = 0.6
@@ -79,19 +84,26 @@ class SegmentLog:
                 _, a, r = self._segments.popleft()
                 total -= a.size / r
 
-    def audio(self, first: int, last: int) -> tuple[np.ndarray, int] | None:
-        """Segments ``first`` to ``last`` joined, or None if any is gone."""
+    def audio(
+        self, first: int, last: int, group_seconds: float = GROUP_SECONDS
+    ) -> tuple[list[np.ndarray], int] | None:
+        """Segments ``first`` to ``last``, joined into groups of at most
+        ``group_seconds`` (a longer segment is a group of its own), or
+        None if any segment is gone."""
         with self._lock:
             found = [s for s in self._segments if first <= s[0] <= last]
         if len(found) != last - first + 1:
             return None
         rate = found[0][2]
-        joined = found[0][1]
-        for _, audio, r in found[1:]:
-            if r != rate:
-                return None
-            joined = join_audio(joined, audio, rate)
-        return joined, rate
+        if any(r != rate for _, _, r in found):
+            return None
+        groups: list[np.ndarray] = []
+        for _, audio, _ in found:
+            if groups and (groups[-1].size + audio.size) / rate <= group_seconds:
+                groups[-1] = join_audio(groups[-1], audio, rate)
+            else:
+                groups.append(audio)
+        return groups, rate
 
 
 def piece(text: str, engine: object, held: list[str]) -> str:
@@ -145,11 +157,13 @@ def whole_text(
     if span is None or log is None:
         return None
     got = log.audio(*span)
-    if got is None or got[0].size / got[1] > MAX_SECONDS:
+    if got is None or sum(g.size for g in got[0]) / got[1] > MAX_SECONDS:
         return None
     heard = " ".join(pieces[:-1])
     try:
-        text = engine.transcribe_whole(*got).strip()  # type: ignore[attr-defined]
+        decode = engine.transcribe_whole  # type: ignore[attr-defined]
+        groups, rate = got
+        text = " ".join(t for g in groups if (t := decode(g, rate).strip()))
     except Exception as e:  # noqa: BLE001 - typing as heard is the fallback
         status(f"decoding the message again failed: {e}")
         return None
