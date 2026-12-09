@@ -717,8 +717,11 @@ class VoiceTypeApp(ConfirmMixin, HeldNotesMixin, RuntimeMixin):
         """
         arrived = time.monotonic()
         if self._post is None and not queued:
-            action(version, arrived)
-            return
+            with self._lock:  # never overtake queued work (FIFO)
+                busy = self._cleaning > 0
+            if not busy:
+                action(version, arrived)
+                return
         if version is not None:
             with self._lock:
                 current = version == self._state_version

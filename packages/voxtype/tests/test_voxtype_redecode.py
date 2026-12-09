@@ -235,3 +235,31 @@ def test_recovered_words_never_skip_the_large_paste_prompt(make_app) -> None:  #
             app.handle_utterance(text)
     app.flush_deliveries()
     assert app.typist.events == ["one two three ", "<ENTER>"]
+
+
+def test_later_message_never_overtakes_a_queued_one(make_app) -> None:  # noqa: ANN001
+    import threading
+
+    gate = threading.Event()
+
+    class Slow(FakeModel):
+        def __call__(self, samples: np.ndarray, rate: int) -> str:
+            if samples.size > RATE // 2:
+                gate.wait(5)
+            return super().__call__(samples, rate)
+
+    model = Slow(
+        {0.01: "first", 0.03: "end, send it", 0.04: "second, send it"},
+        "first middle",
+    )
+    app = make_app(mode="vad")
+    app._engine = engine_for(model)
+    for n in (1, 2, 3, 4):
+        text = app._engine.transcribe(tone(n), RATE)
+        if text:
+            app.handle_utterance(text)
+    gate.set()
+    app.flush_deliveries()
+    assert app.typist.events == [
+        "first middle end ", "<ENTER>", "second ", "<ENTER>"
+    ]
