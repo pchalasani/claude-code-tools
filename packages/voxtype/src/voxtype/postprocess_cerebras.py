@@ -115,7 +115,14 @@ words, cleaned and structured, and never new content.
 CLEANUP:
 - Remove filler words (um, uh, etc.), unnecessary repetitions,
   and abandoned false starts.
-- Resolve explicit self-corrections using the speaker's final choice.
+- Resolve explicit self-corrections using the speaker's final choice:
+  keep the words after the correction cue ("sorry", "I mean", "no
+  wait") and drop only the words they replace. "send the red file,
+  sorry, the blue file, to Sam" becomes "send the blue file to Sam",
+  never "send the red file to Sam".
+- Do not swap a real word for a different real word unless it is
+  clearly misheard; an unfamiliar word may be a technical name (Lean,
+  Rust, Zed) and stays as said, capitalized if it is a name.
 - Correct punctuation, capitalization, and obvious formatting issues.
 - Questions stay questions, wherever they occur, even when more
   sentences follow. A tag question ("..., right?", "..., isn't it?",
