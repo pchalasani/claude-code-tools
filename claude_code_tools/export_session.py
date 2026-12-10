@@ -7,7 +7,7 @@ import re
 import shutil
 import stat
 import tempfile
-from contextlib import closing
+from contextlib import ExitStack, closing
 from datetime import datetime
 from io import StringIO
 from pathlib import Path
@@ -904,17 +904,22 @@ def export_with_yaml_frontmatter(
     # New files can be published in one step. An existing destination keeps
     # its inode, including its ACL, ownership, hard links, and stream semantics.
     temp_parent = None if os.path.lexists(output_path) else output_path.parent
-    try:
-        staging_dir = tempfile.TemporaryDirectory(dir=temp_parent)
-    except PermissionError:
-        if temp_parent is None:
-            raise
-        # A directory ACL can permit file creation and deny subdirectories.
-        temp_parent = None
-        staging_dir = tempfile.TemporaryDirectory()
-    with staging_dir as staging:
-        staged = Path(staging) / "export.txt"
-        with staged.open("w", encoding="utf-8") as stream:
+    with ExitStack() as staging_dirs:
+        try:
+            staging = staging_dirs.enter_context(
+                tempfile.TemporaryDirectory(dir=temp_parent)
+            )
+            staged = Path(staging) / "export.txt"
+            stream = staged.open("w", encoding="utf-8")
+        except PermissionError:
+            if temp_parent is None:
+                raise
+            # The ACL can allow direct files while forbidding nested staging.
+            temp_parent = None
+            staging = staging_dirs.enter_context(tempfile.TemporaryDirectory())
+            staged = Path(staging) / "export.txt"
+            stream = staged.open("w", encoding="utf-8")
+        with stream:
             stream.write(yaml_frontmatter)
             stream.write("\n")
             _write_conversation(session_file, agent, stream)

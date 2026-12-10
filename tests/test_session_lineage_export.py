@@ -289,19 +289,35 @@ def test_failed_yaml_write_preserves_export(tmp_path: Path, existing: bool) -> N
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS extended ACL syntax")
-def test_new_export_with_file_only_creation_permissions(tmp_path: Path) -> None:
-    """Export into a directory that lets its owner create files only."""
+@pytest.mark.parametrize(
+    ("acl", "can_create_subdirectory"),
+    [
+        ("everyone deny add_subdirectory", False),
+        ("everyone deny add_file,directory_inherit,only_inherit", True),
+    ],
+    ids=["no-subdirectory", "no-file-in-subdirectory"],
+)
+def test_new_export_with_file_only_creation_permissions(
+    tmp_path: Path, acl: str, can_create_subdirectory: bool
+) -> None:
+    """Export when an ACL allows direct files and blocks nested staging."""
     rollout = tmp_path / "rollout-file-only.jsonl"
     _write_jsonl(rollout, _codex_rollout_records("file-only", tmp_path, "Q", "Reply"))
     output_dir = tmp_path / "exports"
     output_dir.mkdir()
-    acl = "everyone deny add_subdirectory"
     subprocess.run(["chmod", "+a", acl, output_dir], check=True)
 
     try:
         (output_dir / "control.txt").touch()
-        with pytest.raises(PermissionError):
-            (output_dir / "control-dir").mkdir()
+        control_dir = output_dir / "control-dir"
+        if can_create_subdirectory:
+            control_dir.mkdir()
+            with pytest.raises(PermissionError):
+                (control_dir / "control.txt").touch()
+            control_dir.rmdir()
+        else:
+            with pytest.raises(PermissionError):
+                control_dir.mkdir()
         target = output_dir / "indexed.txt"
         export_with_yaml_frontmatter(rollout, target, "codex")
         assert "⏺ Reply" in parse_exported_session(target)[1]
