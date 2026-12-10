@@ -1,13 +1,17 @@
 """Export sessions with YAML front matter for indexing."""
 
+import errno
 import json
 import os
 import re
-from contextlib import closing
+import shutil
+import stat
+import tempfile
+from contextlib import ExitStack, closing, suppress
 from datetime import datetime
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
-from typing import Any, Iterator, Optional, Union
+from typing import Any, Iterator, Optional, TextIO, Union
 
 from claude_code_tools.codex_rollout_header import (
     header_fields, owning_header, rollout_header_id,
@@ -847,17 +851,27 @@ def export_conversation_content(session_file: Path, agent: str) -> str:
         Formatted conversation content
     """
     output = StringIO()
+    _write_conversation(session_file, agent, output)
+    return output.getvalue()
 
+
+def _write_conversation(session_file: Path, agent: str, output: TextIO) -> None:
+    """Stream one conversation with the agent's regular transcript renderer."""
     if agent == "claude":
         from claude_code_tools.export_claude_session import export_session_to_markdown
-
-        export_session_to_markdown(session_file, output)
     else:
         from claude_code_tools.export_codex_session import export_session_to_markdown
 
-        export_session_to_markdown(session_file, output)
+    export_session_to_markdown(session_file, output)
 
-    return output.getvalue()
+
+def _write_yaml_export(
+    session_file: Path, agent: str, frontmatter: str, stream: TextIO
+) -> None:
+    """Write an indexed transcript to an open text stream."""
+    stream.write(frontmatter)
+    stream.write("\n")
+    _write_conversation(session_file, agent, stream)
 
 
 def export_with_yaml_frontmatter(
@@ -894,17 +908,41 @@ def export_with_yaml_frontmatter(
     # Generate YAML front matter
     yaml_frontmatter = generate_yaml_frontmatter(metadata)
 
-    # Export conversation content
-    content = export_conversation_content(session_file, agent)
-
-    # Ensure output directory exists
     output_path.parent.mkdir(parents=True, exist_ok=True)
-
-    # Write output file
-    with open(output_path, "w", encoding="utf-8") as f:
-        f.write(yaml_frontmatter)
-        f.write("\n")
-        f.write(content)
+    # Generate and encode the entire export before touching its destination.
+    # Create new files in the destination directory to inherit its file ACL.
+    # Existing destinations keep their inode, including ACLs and hard links.
+    with ExitStack() as staging:
+        try:
+            staged = Path(staging.enter_context(tempfile.TemporaryDirectory()))
+            staged /= "export.txt"
+            with staged.open("w", encoding="utf-8") as stream:
+                _write_yaml_export(session_file, agent, yaml_frontmatter, stream)
+            source = staging.enter_context(staged.open("rb"))
+        except OSError as error:
+            if error.errno not in (
+                errno.ENOSPC, errno.EDQUOT, errno.EACCES, errno.EPERM,
+                errno.EROFS, errno.ENOENT,
+            ):
+                raise
+            staging.close()
+            with StringIO(newline=os.linesep) as stream:
+                _write_yaml_export(session_file, agent, yaml_frontmatter, stream)
+                encoded = stream.getvalue().encode("utf-8")
+                source = staging.enter_context(BytesIO(encoded))
+        destination = output_path.open("wb")
+        opened = os.fstat(destination.fileno())
+        try:
+            with destination:
+                shutil.copyfileobj(source, destination)
+        except BaseException:
+            # Remove a partial export only if the path directly names the
+            # inode we opened. Never unlink a symlink's referent.
+            if stat.S_ISREG(opened.st_mode):
+                with suppress(FileNotFoundError):
+                    if os.path.samestat(opened, output_path.lstat()):
+                        output_path.unlink()
+            raise
 
     return metadata
 

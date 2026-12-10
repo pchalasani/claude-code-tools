@@ -181,6 +181,26 @@ def get_continuation_lineage(
     return nodes
 
 
+def _detect_session_agent(session_file: Path) -> str:
+    """Detect whether a session file belongs to Codex or Claude.
+
+    Content detection runs first so a Codex rollout stored outside
+    ``~/.codex`` (e.g., a custom ``--codex-home`` or copied file) is still
+    dispatched to the Codex exporter. Falls back to path conventions when
+    content is inconclusive, defaulting to ``"claude"``.
+    """
+    from claude_code_tools.session_utils import (
+        detect_agent_from_content,
+        detect_agent_from_path,
+    )
+
+    detected = detect_agent_from_content(session_file, max_lines=None)
+    if detected is not None:
+        return detected
+
+    return detect_agent_from_path(session_file) or "claude"
+
+
 def _export_session_on_demand(session_file: Path) -> Optional[Path]:
     """
     Export a session file to txt format on demand.
@@ -195,15 +215,12 @@ def _export_session_on_demand(session_file: Path) -> Optional[Path]:
         Path to the exported txt file, or None if export failed
     """
     try:
-        # Import here to avoid circular dependency
-        from claude_code_tools.export_claude_session import (
-            export_session_programmatic,
-        )
+        from claude_code_tools.export_session import export_with_yaml_frontmatter
+        from claude_code_tools.session_utils import default_export_path
 
-        # Export with auto-generated filename
-        exported_path = export_session_programmatic(
-            str(session_file), output_path=None, verbose=False
-        )
+        agent = _detect_session_agent(session_file)
+        exported_path = default_export_path(session_file, agent)
+        export_with_yaml_frontmatter(session_file, exported_path, agent)
         return exported_path
 
     except Exception as e:
