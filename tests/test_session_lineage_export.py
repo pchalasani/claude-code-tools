@@ -327,6 +327,47 @@ def test_new_export_with_file_only_creation_permissions(
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS extended ACL syntax")
+def test_new_export_inherits_directory_file_acl(tmp_path: Path) -> None:
+    """New exports inherit ACL entries that apply to direct files only."""
+    rollout = tmp_path / "rollout-inherit.jsonl"
+    records = _codex_rollout_records("inherit", tmp_path, "Question", "Reply")
+    _write_jsonl(rollout, records)
+    output_dir = tmp_path / "exports"
+    output_dir.mkdir()
+    acl = "everyone deny execute,file_inherit,only_inherit"
+    subprocess.run(["chmod", "+a", acl, output_dir], check=True)
+
+    target = output_dir / "indexed.txt"
+    export_with_yaml_frontmatter(rollout, target, "codex")
+    assert "⏺ Reply" in parse_exported_session(target)[1]
+    acl_listing = subprocess.check_output(["ls", "-le", target], text=True)
+    assert "group:everyone inherited deny execute" in acl_listing
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS extended ACL syntax")
+def test_new_export_without_directory_delete_permission(tmp_path: Path) -> None:
+    """Publishing a new export does not require removing anything beside it."""
+    rollout = tmp_path / "rollout-no-delete.jsonl"
+    records = _codex_rollout_records("no-delete", tmp_path, "Question", "Reply")
+    _write_jsonl(rollout, records)
+    output_dir = tmp_path / "exports"
+    output_dir.mkdir()
+    acl = "everyone deny delete_child"
+    subprocess.run(["chmod", "+a", acl, output_dir], check=True)
+
+    try:
+        (output_dir / "control").mkdir()
+        with pytest.raises(PermissionError):
+            (output_dir / "control").rmdir()
+        target = output_dir / "indexed.txt"
+        export_with_yaml_frontmatter(rollout, target, "codex")
+        assert "⏺ Reply" in parse_exported_session(target)[1]
+        assert set(output_dir.iterdir()) == {output_dir / "control", target}
+    finally:
+        subprocess.run(["chmod", "-a", acl, output_dir], check=True)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS extended ACL syntax")
 def test_refresh_preserves_macos_acl(tmp_path: Path) -> None:
     """An explicit ACL on a transcript survives a batch refresh."""
     rollout = tmp_path / ".codex" / "rollout-acl.jsonl"

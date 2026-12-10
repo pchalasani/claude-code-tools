@@ -1,13 +1,12 @@
 """Export sessions with YAML front matter for indexing."""
 
-import errno
 import json
 import os
 import re
 import shutil
 import stat
 import tempfile
-from contextlib import ExitStack, closing
+from contextlib import closing
 from datetime import datetime
 from io import StringIO
 from pathlib import Path
@@ -901,38 +900,14 @@ def export_with_yaml_frontmatter(
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     # Generate and encode the entire export before touching its destination.
-    # New files can be published in one step. An existing destination keeps
-    # its inode, including its ACL, ownership, hard links, and stream semantics.
-    temp_parent = None if os.path.lexists(output_path) else output_path.parent
-    with ExitStack() as staging_dirs:
-        try:
-            staging = staging_dirs.enter_context(
-                tempfile.TemporaryDirectory(dir=temp_parent)
-            )
-            staged = Path(staging) / "export.txt"
-            stream = staged.open("w", encoding="utf-8")
-        except PermissionError:
-            if temp_parent is None:
-                raise
-            # The ACL can allow direct files while forbidding nested staging.
-            temp_parent = None
-            staging = staging_dirs.enter_context(tempfile.TemporaryDirectory())
-            staged = Path(staging) / "export.txt"
-            stream = staged.open("w", encoding="utf-8")
-        with stream:
+    # Create new files in the destination directory to inherit its file ACL.
+    # Existing destinations keep their inode, including ACLs and hard links.
+    with tempfile.TemporaryDirectory() as staging:
+        staged = Path(staging) / "export.txt"
+        with staged.open("w", encoding="utf-8") as stream:
             stream.write(yaml_frontmatter)
             stream.write("\n")
             _write_conversation(session_file, agent, stream)
-        if temp_parent is not None:
-            try:
-                os.link(staged, output_path)
-            except OSError as error:
-                # A competing creator or a filesystem without hard links can
-                # still receive the staged bytes via its normal file handle.
-                if error.errno not in (errno.EEXIST, errno.EPERM, errno.ENOTSUP):
-                    raise
-            else:
-                return metadata
         with staged.open("rb") as source:
             destination = output_path.open("wb")
             opened = os.fstat(destination.fileno())
