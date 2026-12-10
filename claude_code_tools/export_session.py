@@ -1,14 +1,15 @@
 """Export sessions with YAML front matter for indexing."""
 
+import errno
 import json
 import os
 import re
 import shutil
 import stat
 import tempfile
-from contextlib import closing, suppress
+from contextlib import ExitStack, closing, suppress
 from datetime import datetime
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from typing import Any, Iterator, Optional, TextIO, Union
 
@@ -864,6 +865,15 @@ def _write_conversation(session_file: Path, agent: str, output: TextIO) -> None:
     export_session_to_markdown(session_file, output)
 
 
+def _write_yaml_export(
+    session_file: Path, agent: str, frontmatter: str, stream: TextIO
+) -> None:
+    """Write an indexed transcript to an open text stream."""
+    stream.write(frontmatter)
+    stream.write("\n")
+    _write_conversation(session_file, agent, stream)
+
+
 def export_with_yaml_frontmatter(
     session_file: Path,
     output_path: Path,
@@ -902,26 +912,37 @@ def export_with_yaml_frontmatter(
     # Generate and encode the entire export before touching its destination.
     # Create new files in the destination directory to inherit its file ACL.
     # Existing destinations keep their inode, including ACLs and hard links.
-    with tempfile.TemporaryDirectory() as staging:
-        staged = Path(staging) / "export.txt"
-        with staged.open("w", encoding="utf-8") as stream:
-            stream.write(yaml_frontmatter)
-            stream.write("\n")
-            _write_conversation(session_file, agent, stream)
-        with staged.open("rb") as source:
-            destination = output_path.open("wb")
-            opened = os.fstat(destination.fileno())
-            try:
-                with destination:
-                    shutil.copyfileobj(source, destination)
-            except BaseException:
-                # Remove a partial export only if the path directly names the
-                # inode we opened. Never unlink a symlink's referent.
-                if stat.S_ISREG(opened.st_mode):
-                    with suppress(FileNotFoundError):
-                        if os.path.samestat(opened, output_path.lstat()):
-                            output_path.unlink()
+    with ExitStack() as staging:
+        try:
+            staged = Path(staging.enter_context(tempfile.TemporaryDirectory()))
+            staged /= "export.txt"
+            with staged.open("w", encoding="utf-8") as stream:
+                _write_yaml_export(session_file, agent, yaml_frontmatter, stream)
+            source = staging.enter_context(staged.open("rb"))
+        except OSError as error:
+            if error.errno not in (
+                errno.ENOSPC, errno.EDQUOT, errno.EACCES, errno.EPERM,
+                errno.EROFS, errno.ENOENT,
+            ):
                 raise
+            staging.close()
+            with StringIO(newline=os.linesep) as stream:
+                _write_yaml_export(session_file, agent, yaml_frontmatter, stream)
+                encoded = stream.getvalue().encode("utf-8")
+                source = staging.enter_context(BytesIO(encoded))
+        destination = output_path.open("wb")
+        opened = os.fstat(destination.fileno())
+        try:
+            with destination:
+                shutil.copyfileobj(source, destination)
+        except BaseException:
+            # Remove a partial export only if the path directly names the
+            # inode we opened. Never unlink a symlink's referent.
+            if stat.S_ISREG(opened.st_mode):
+                with suppress(FileNotFoundError):
+                    if os.path.samestat(opened, output_path.lstat()):
+                        output_path.unlink()
+            raise
 
     return metadata
 

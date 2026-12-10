@@ -1,10 +1,12 @@
 """On-demand lineage export dispatches Codex rollouts to export_codex_session (#277)."""
 
+import errno
 import json
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import BinaryIO
 
@@ -466,3 +468,21 @@ def test_failed_copy_keeps_symlink_referent(
     with pytest.raises(OSError, match="injected destination error"):
         export_with_yaml_frontmatter(rollout, target, "codex")
     assert target.is_symlink() and target.samefile(existing)
+
+
+def test_yaml_export_with_full_scratch_filesystem(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A scratch-space failure falls back to rendering in memory."""
+    rollout = tmp_path / "rollout-scratch.jsonl"
+    records = _codex_rollout_records("scratch", tmp_path, "Question", "Answer")
+    _write_jsonl(rollout, records)
+    target = tmp_path / "indexed.txt"
+
+    def full_scratch(*args: object, **kwargs: object) -> None:
+        raise OSError(errno.ENOSPC, "injected scratch-space error")
+
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", full_scratch)
+    export_with_yaml_frontmatter(rollout, target, "codex")
+    metadata, body = parse_exported_session(target)
+    assert metadata["agent"] == "codex" and "⏺ Answer" in body
