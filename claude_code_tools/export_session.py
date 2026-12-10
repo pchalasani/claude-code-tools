@@ -6,7 +6,7 @@ import re
 import shutil
 import stat
 import tempfile
-from contextlib import closing
+from contextlib import closing, suppress
 from datetime import datetime
 from io import StringIO
 from pathlib import Path
@@ -915,12 +915,12 @@ def export_with_yaml_frontmatter(
                 with destination:
                     shutil.copyfileobj(source, destination)
             except BaseException:
-                # A truncated regular export must not look up-to-date to
-                # batch indexing. Keep a concurrently replaced file intact.
+                # Remove a partial export only if the path directly names the
+                # inode we opened. Never unlink a symlink's referent.
                 if stat.S_ISREG(opened.st_mode):
-                    target = output_path.resolve()
-                    if target.exists() and os.path.samestat(opened, target.stat()):
-                        target.unlink()
+                    with suppress(FileNotFoundError):
+                        if os.path.samestat(opened, output_path.lstat()):
+                            output_path.unlink()
                 raise
 
     return metadata

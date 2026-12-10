@@ -445,3 +445,24 @@ def test_failed_copy_cleans_only_its_output(
         assert target.read_bytes() == valid
     else:
         assert not target.exists()
+
+
+def test_failed_copy_keeps_symlink_referent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cleanup can only remove the export path itself."""
+    rollout = tmp_path / "rollout-copy-error.jsonl"
+    records = _codex_rollout_records("copy-error", tmp_path, "Question", "Answer")
+    _write_jsonl(rollout, records)
+    existing = tmp_path / "existing.txt"
+    export_with_yaml_frontmatter(rollout, existing, "codex")
+    target = tmp_path / "indexed.txt"
+    target.symlink_to(existing)
+
+    def fail_copy(source: BinaryIO, destination: BinaryIO) -> None:
+        raise OSError("injected destination error")
+
+    monkeypatch.setattr(shutil, "copyfileobj", fail_copy)
+    with pytest.raises(OSError, match="injected destination error"):
+        export_with_yaml_frontmatter(rollout, target, "codex")
+    assert target.is_symlink() and target.samefile(existing)
