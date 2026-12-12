@@ -20,6 +20,7 @@ a new message, whose audio must not bring back the earlier one's.
 from __future__ import annotations
 
 import threading
+import time
 from collections import deque
 from typing import Callable
 
@@ -44,14 +45,20 @@ MIN_WORD_SHARE = 0.6
 
 
 class Piece(str):
-    """Held text that remembers the audio segment it came from."""
+    """Held text that remembers the audio segment it came from (``seq``,
+    0 if not logged), its message's first segment, when it arrived
+    (``time.monotonic``) and how long its segment was, in seconds."""
 
     seq: int
     first: int
+    at: float
+    secs: float
 
-    def __new__(cls, text: str, seq: int, first: int) -> Piece:  # noqa: D102
+    def __new__(  # noqa: D102
+        cls, text: str, seq: int, first: int, at: float = 0.0, secs: float = 0.0
+    ) -> Piece:
         obj = super().__new__(cls, text)
-        obj.seq, obj.first = seq, first
+        obj.seq, obj.first, obj.at, obj.secs = seq, first, at, secs
         return obj
 
 
@@ -63,6 +70,8 @@ class SegmentLog:
         self._lock = threading.Lock()
         self._segments: deque[tuple[int, np.ndarray, int]] = deque()
         self.last_seq = 0
+        #: Length in seconds of the latest segment.
+        self.last_secs = 0.0
 
     def wrap(self, transcribe: Transcribe) -> Transcribe:
         """``transcribe``, recording each segment it is given first."""
@@ -78,6 +87,7 @@ class SegmentLog:
     def _add(self, audio: np.ndarray, rate: int) -> None:
         with self._lock:
             self.last_seq += 1
+            self.last_secs = audio.size / rate
             self._segments.append((self.last_seq, audio, rate))
             total = sum(a.size / r for _, a, r in self._segments)
             while len(self._segments) > 1 and total > self._keep:
@@ -106,29 +116,53 @@ class SegmentLog:
         return groups, rate
 
 
-def piece(text: str, engine: object, held: list[str]) -> str:
-    """``text`` as a ``Piece`` of the engine's latest segment, if logged.
+def piece(text: str, engine: object, held: list[str]) -> Piece:
+    """``text`` as a ``Piece`` of the engine's latest segment.
 
     ``held`` is what is held before it: its message starts at the first
     held piece, or here when nothing is held.
     """
     log = getattr(engine, "segments", None)
     seq = getattr(log, "last_seq", 0)
-    if not seq:
-        return text
+    secs = getattr(log, "last_secs", 0.0) if seq else 0.0
     first = getattr(held[0], "first", 0) if held else seq
-    return Piece(text, seq, first)
+    return Piece(text, seq, first, time.monotonic(), secs)
+
+
+#: A silence longer than this between held pieces ends "the last part".
+LAST_PART_GAP = 15.0
+
+
+def last_part(pieces: list[str], max_words: int = 0) -> int:
+    """Where the last part of ``pieces`` starts: what was said since the
+    last silence over ``LAST_PART_GAP`` seconds, kept to ``max_words``
+    words (0: no limit) but never less than the last piece."""
+    i, words = len(pieces) - 1, len(pieces[-1].split()) if pieces else 0
+    while i > 0:
+        prev, cur = pieces[i - 1], pieces[i]
+        a, b = getattr(prev, "at", 0.0), getattr(cur, "at", 0.0)
+        # Its segment's length, or about 0.4 s a word when not logged.
+        secs = getattr(cur, "secs", 0.0) or 0.4 * len(cur.split())
+        if not a or not b or b - secs - a > LAST_PART_GAP:
+            break
+        words += len(prev.split())
+        if max_words and words > max_words:
+            break
+        i -= 1
+    return max(i, 0)
 
 
 def _span(engine: object, pieces: list[str]) -> tuple[int, int] | None:
     """The segments to decode again for ``pieces``, or None for none."""
-    seqs = [getattr(p, "seq", None) for p in pieces]
-    starts = {getattr(p, "first", None) for p in pieces}
-    if len(pieces) < 2 or None in seqs or len(starts) != 1:
+    seqs = [getattr(p, "seq", 0) for p in pieces]
+    starts = {getattr(p, "first", 0) for p in pieces}
+    if len(pieces) < 2 or not all(seqs) or len(starts) != 1:
         return None  # nothing to gain, not logged, or several messages
     if getattr(engine, "transcribe_whole", None) is None:
         return None
-    first, last = starts.pop(), seqs[-1] - 1
+    # From the first piece given: a message's own first piece, or the
+    # start of its last part when only that is typed (confirm.py).
+    first, last = seqs[0], seqs[-1] - 1
     return (first, last) if first and last > first else None
 
 

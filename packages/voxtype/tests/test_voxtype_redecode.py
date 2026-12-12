@@ -94,7 +94,7 @@ def test_piece_keeps_its_segment() -> None:
     p = piece("hello", eng, [])
     assert isinstance(p, Piece) and p == "hello" and (p.seq, p.first) == (7, 7)
     assert piece("more", eng, [p]).first == 7
-    assert type(piece("hello", None, [])) is str
+    assert piece("hello", None, []).seq == 0  # not logged
 
 
 def test_whole_text_fills_in_what_short_pieces_lost() -> None:
@@ -320,3 +320,67 @@ def test_pause_release_decodes_off_the_calling_thread(make_app) -> None:  # noqa
     app.flush_deliveries()
     assert threads and threads[0] != threading.current_thread().name
     assert app.typist.events == ["one two three "]
+
+
+def test_last_part_is_what_was_said_since_the_last_long_silence() -> None:
+    from voxtype.redecode import last_part
+
+    def p(text: str, at: float, secs: float = 2.0) -> Piece:
+        return Piece(text, 0, 0, at, secs)
+
+    tv = [p("Okay.", 100), p("Right.", 111), p("S.", 131)]  # TV, hours ago
+    said = [p("Yeah, so", 313), p("enable eleven AM", 318), p("too long", 321)]
+    assert last_part(tv + said) == 3
+    assert last_part(tv + said, max_words=4) == 5  # never over the cap
+    assert last_part([p("x", 1)]) == 0
+    assert last_part(["plain", "strings"]) == 1  # no times: last piece only
+
+
+def test_answer_last_types_the_whole_last_part(make_app, monkeypatch) -> None:  # noqa: ANN001
+    import voxtype.redecode as rd
+
+    clock = [1000.0]
+    monkeypatch.setattr(rd.time, "monotonic", lambda: clock[0])
+    app = make_app(mode="vad", held_max_words=8)
+    app._ready.set()
+    for at, text in [
+        (1000, "television talk one two three"),
+        (1010, "more television four five six"),
+        (4000, "Yeah, so"),
+        (4005, "enable eleven AM"),
+        (4008, "too long, send it"),
+    ]:
+        clock[0] = at
+        app.handle_utterance(text)
+    app.flush_deliveries()
+    assert app._is_asking()
+    app._answer("last")
+    app.flush_deliveries()
+    assert app.typist.events == ["Yeah, so enable eleven AM too long ", "<ENTER>"]
+
+
+def test_last_part_without_segment_lengths_counts_speech_time() -> None:
+    from voxtype.redecode import last_part
+
+    long = " ".join(["word"] * 50)  # ~20 s of speech, said in one go
+    pieces = [Piece("before", 0, 0, 100.0), Piece(long, 0, 0, 121.0)]
+    assert last_part(pieces) == 0
+
+
+def test_answer_last_keeps_the_cap_after_decoding_again(make_app) -> None:  # noqa: ANN001
+    model = FakeModel(
+        {0.01: "tv tv tv tv tv tv", 0.02: "one", 0.04: "two, send it"},
+        "one and many recovered words beyond the cap",
+    )
+    app = make_app(mode="vad", held_max_words=5)
+    app._engine = engine_for(model)
+    for n in (1, 2, 3, 4):
+        text = app._engine.transcribe(tone(n), RATE)
+        if text:
+            app.handle_utterance(text)
+    app.flush_deliveries()
+    assert app._is_asking()
+    app._answer("last")
+    app.flush_deliveries()
+    typed = app.typist.events[0]
+    assert len(typed.split()) <= 5 and "recovered" not in typed

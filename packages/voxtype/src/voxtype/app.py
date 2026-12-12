@@ -627,13 +627,13 @@ class VoiceTypeApp(ConfirmMixin, HeldNotesMixin, RuntimeMixin):
         arrived: float,
         session: list[str],
         enter: bool,
-        asked: bool = False,
+        asked: str = "",
     ) -> None:
         """Type released held pieces (on the delivery thread).
 
         Over ``held_max_words`` words (a long accidental recording, say)
         a prompt asks first (see confirm.py), unless it ``asked``
-        already. Any note goes: what it was about is released now (in
+        already ("all" or "last": the answer). Any note goes: what it was about is released now (in
         delivery order, so a later message never clears an earlier
         one's note too soon).
         """
@@ -644,7 +644,7 @@ class VoiceTypeApp(ConfirmMixin, HeldNotesMixin, RuntimeMixin):
                 return
         else:
             typed = pieces
-        cap = 0 if asked else self.cfg.held_max_words
+        cap = 0 if asked == "all" else self.cfg.held_max_words
         text = whole_text(self._engine, typed, self._status, cap) or " ".join(typed)
         if text:
             self._status(f'typed: "{_preview(text)}"')

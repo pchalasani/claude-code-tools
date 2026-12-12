@@ -6,7 +6,8 @@ than ``held_max_words`` words is not typed at once: a prompt above the
 ghost waits, with no time limit, for one of three keys:
 
 - Enter types everything (and presses Enter if a submit released it);
-- L types only the last piece, usually what you just said;
+- L types only the last part: what was said since the last silence of
+  more than 15 s, usually what you just said (redecode.last_part);
 - Esc types nothing.
 
 Whatever is not typed goes to ``dropped.txt`` (see held.py). The keys
@@ -19,6 +20,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+
+from .redecode import last_part
 
 if TYPE_CHECKING:
     from .app import VoiceTypeApp
@@ -149,14 +152,15 @@ class ConfirmMixin:
         if choice == "all":
             keep, rest = pieces, []
         elif choice == "last":
-            keep, rest = pieces[-1:], pieces[:-1]
+            i = last_part(pieces, self.cfg.held_max_words)
+            keep, rest = pieces[i:], pieces[:i]
         else:
             keep, rest = [], pieces
         self._clear_note()
         if rest:
             self._hold_over_cap(" ".join(rest), session, bool(keep))
         self._send_held(
-            keep, v, at, session, enter and bool(keep), asked=True
+            keep, v, at, session, enter and bool(keep), asked=choice
         )
 
     def _answer_keys(self: VoiceTypeApp) -> list[tuple]:
