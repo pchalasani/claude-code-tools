@@ -141,7 +141,9 @@ def last_part(pieces: list[str], max_words: int = 0) -> int:
     while i > 0:
         prev, cur = pieces[i - 1], pieces[i]
         a, b = getattr(prev, "at", 0.0), getattr(cur, "at", 0.0)
-        if not a or not b or b - getattr(cur, "secs", 0.0) - a > LAST_PART_GAP:
+        # Its segment's length, or about 0.4 s a word when not logged.
+        secs = getattr(cur, "secs", 0.0) or 0.4 * len(cur.split())
+        if not a or not b or b - secs - a > LAST_PART_GAP:
             break
         words += len(prev.split())
         if max_words and words > max_words:

@@ -357,3 +357,30 @@ def test_answer_last_types_the_whole_last_part(make_app, monkeypatch) -> None:  
     app._answer("last")
     app.flush_deliveries()
     assert app.typist.events == ["Yeah, so enable eleven AM too long ", "<ENTER>"]
+
+
+def test_last_part_without_segment_lengths_counts_speech_time() -> None:
+    from voxtype.redecode import last_part
+
+    long = " ".join(["word"] * 50)  # ~20 s of speech, said in one go
+    pieces = [Piece("before", 0, 0, 100.0), Piece(long, 0, 0, 121.0)]
+    assert last_part(pieces) == 0
+
+
+def test_answer_last_keeps_the_cap_after_decoding_again(make_app) -> None:  # noqa: ANN001
+    model = FakeModel(
+        {0.01: "tv tv tv tv tv tv", 0.02: "one", 0.04: "two, send it"},
+        "one and many recovered words beyond the cap",
+    )
+    app = make_app(mode="vad", held_max_words=5)
+    app._engine = engine_for(model)
+    for n in (1, 2, 3, 4):
+        text = app._engine.transcribe(tone(n), RATE)
+        if text:
+            app.handle_utterance(text)
+    app.flush_deliveries()
+    assert app._is_asking()
+    app._answer("last")
+    app.flush_deliveries()
+    typed = app.typist.events[0]
+    assert len(typed.split()) <= 5 and "recovered" not in typed

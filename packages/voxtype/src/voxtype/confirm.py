@@ -160,7 +160,7 @@ class ConfirmMixin:
         if rest:
             self._hold_over_cap(" ".join(rest), session, bool(keep))
         self._send_held(
-            keep, v, at, session, enter and bool(keep), asked=True
+            keep, v, at, session, enter and bool(keep), asked=choice
         )
 
     def _answer_keys(self: VoiceTypeApp) -> list[tuple]:
