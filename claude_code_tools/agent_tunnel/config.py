@@ -12,6 +12,7 @@ the daemon reads. This config only holds the Discord wiring and limits.
 from __future__ import annotations
 
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -167,10 +168,10 @@ def oauth_token(claude: "ClaudeConfig") -> Optional[str]:
         text = Path(claude.oauth_token_file).expanduser().read_text(
             encoding="utf-8"
         )
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
     if not claude.oauth_token_key:
-        return text.strip() or None
+        return _valid_token(text.strip())
     token = None
     for line in text.splitlines():
         line = line.strip()
@@ -180,12 +181,20 @@ def oauth_token(claude: "ClaudeConfig") -> Optional[str]:
         if not sep or key.strip() != claude.oauth_token_key:
             continue
         value = value.strip()
-        if value[:1] in ("'", '"') and value.find(value[0], 1) > 0:
-            value = value[1:value.find(value[0], 1)]
+        if value[:1] in ("'", '"'):
+            end = value.find(value[0], 1)
+            if end < 0:  # an unterminated quote is no value
+                continue
+            value = value[1:end]
         else:
             value = value.split(" #", 1)[0].strip()
-        token = value or None  # the last one wins, as in dotenv
+        token = _valid_token(value) or token  # the last valid one wins
     return token
+
+
+def _valid_token(value: str) -> Optional[str]:
+    """``value`` if it looks like a token (no spaces, quotes or NULs)."""
+    return value if value and re.fullmatch(r"[A-Za-z0-9._~+/=-]+", value) else None
 
 
 def with_oauth_token(env: dict[str, str], claude: "ClaudeConfig") -> dict[str, str]:

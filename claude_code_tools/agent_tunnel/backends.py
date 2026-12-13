@@ -522,6 +522,7 @@ class HeadlessBackend(_BaseBackend):
                 local_cli=rec.thread_key.startswith("cli:"),
             ),
         ]
+        env = self._env(rec)
         try:
             result = subprocess.run(
                 argv,
@@ -529,7 +530,7 @@ class HeadlessBackend(_BaseBackend):
                 capture_output=True,
                 text=True,
                 cwd=rec.project_dir,
-                env=self._env(rec),
+                env=env,
                 timeout=self.cfg.limits.answer_timeout_s,
             )
         except subprocess.TimeoutExpired as exc:
@@ -541,6 +542,9 @@ class HeadlessBackend(_BaseBackend):
 
         if result.returncode != 0:
             tail = (result.stderr or result.stdout or "").strip()[-500:]
+            token = env.get("CLAUDE_CODE_OAUTH_TOKEN")
+            if token:  # never relay a login to a chat or a log
+                tail = tail.replace(token, "***")
             raise BackendError(f"claude exited {result.returncode}: {tail}")
         try:
             data = json.loads(result.stdout)

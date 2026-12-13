@@ -1074,3 +1074,19 @@ def test_the_token_settings_load_from_toml(tmp_path: Path) -> None:
     cfg = load_config(path)
     assert cfg.claude.oauth_token_file == "~/x/.env"
     assert cfg.claude.oauth_token_key == "CLAUDE_OAUTH_TOKEN"
+
+
+
+def test_a_bad_token_file_falls_back_quietly(tmp_path: Path) -> None:
+    from claude_code_tools.agent_tunnel.config import ClaudeConfig, oauth_token
+
+    bad = tmp_path / "bad"
+    bad.write_bytes(b"\xff\xfe")
+    assert oauth_token(ClaudeConfig(oauth_token_file=str(bad))) is None
+    nul = tmp_path / "nul"
+    nul.write_text("sk-ant\x00oat")
+    assert oauth_token(ClaudeConfig(oauth_token_file=str(nul))) is None
+    env = tmp_path / ".env"
+    env.write_text('T="sk-ant-oat-good"\nT="unfinished\n')
+    assert oauth_token(ClaudeConfig(oauth_token_file=str(env),
+                                    oauth_token_key="T")) == "sk-ant-oat-good"
