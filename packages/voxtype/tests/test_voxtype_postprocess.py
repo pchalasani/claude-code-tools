@@ -1329,3 +1329,22 @@ def test_real_stale_server_is_killed(tmp_path: Path) -> None:
         assert not dead.exists()
     finally:
         server.stop()
+
+
+def test_answer_no_is_not_a_retraction() -> None:
+    """A "No." answering the speaker's own question is not "scratch that"
+    (live: everything before it was dropped)."""
+    from voxtype.postprocess import rejection_reason
+
+    raw = (
+        "Okay, so you're saying by making the automatic reviewer narrow, we "
+        "are kind of relying more on obvious incompatibilities visible to a "
+        "human checker or something like that? No. I don't think that's "
+        "what you're saying."
+    )
+    assert rejection_reason(raw, "I don't think that's what you're saying.")
+    # A real correction cue still allows the cut.
+    assert rejection_reason(
+        "Let's meet on Tuesday at noon with the whole team, no wait, "
+        "Wednesday.", "Let's meet Wednesday."
+    ) is None

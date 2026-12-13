@@ -226,7 +226,23 @@ def rejection_reason(raw: str, cleaned: str) -> str | None:
     number_format = n_raw <= 40 and re.search(r"\d", cleaned)
     if shrank and (new_words or not out_words) and not number_format:
         return "output lost most of the input"
+    # Deleting most of the take is a self-correction only if the speaker
+    # said a correction cue: "... like that? No. I don't think so." once
+    # lost everything before "No." to the model.
+    if shrank and not number_format and not _CORRECTION_CUE.search(raw):
+        return "output lost most of the input"
     return None
+
+
+#: Words that make a big deletion a self-correction ("..., scratch
+#: that, ..."); a bare "No." ending a sentence is an answer, not a cue.
+_CORRECTION_CUE = re.compile(
+    r"\b(scratch|strike|delete|cancel|ignore|forget) that\b"
+    r"|\b(sorry|i mean|no wait|wait|actually|never ?mind|rather"
+    r"|correction|start over|let me rephrase)\b"
+    r"|\bno,? (?=\w)",
+    re.IGNORECASE,
+)
 
 
 def mostly_non_ascii(text: str) -> bool:

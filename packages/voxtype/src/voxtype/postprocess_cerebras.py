@@ -120,6 +120,8 @@ CLEANUP:
   wait") and drop only the words they replace. "send the red file,
   sorry, the blue file, to Sam" becomes "send the blue file to Sam",
   never "send the red file to Sam".
+- A "no" or "yes" that answers the speaker's own question is not a
+  correction cue: never drop the question or anything before it.
 - Do not swap a real word for a different real word unless it is
   clearly misheard; an unfamiliar word may be a technical name (Lean,
   Rust, Zed) and stays as said, capitalized if it is a name.
