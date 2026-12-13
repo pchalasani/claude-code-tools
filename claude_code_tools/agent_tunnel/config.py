@@ -165,10 +165,11 @@ def oauth_token(claude: "ClaudeConfig") -> Optional[str]:
     if not claude.oauth_token_file:
         return None
     try:
-        text = Path(claude.oauth_token_file).expanduser().read_text(
-            encoding="utf-8"
-        )
-    except (OSError, UnicodeDecodeError):
+        path = Path(claude.oauth_token_file).expanduser()
+        if not path.is_absolute():  # never relative to wherever it runs
+            return None
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError, RuntimeError):  # RuntimeError: ~nobody
         return None
     if not claude.oauth_token_key:
         return _valid_token(text.strip())

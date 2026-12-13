@@ -540,20 +540,23 @@ class HeadlessBackend(_BaseBackend):
         except OSError as exc:
             raise BackendError(f"Could not run claude: {exc}") from exc
 
+        token = env.get("CLAUDE_CODE_OAUTH_TOKEN")
+
+        def scrub(text: str) -> str:
+            """Never relay a login to a chat or a log (before any cut)."""
+            return text.replace(token, "***") if token else text
+
         if result.returncode != 0:
-            tail = (result.stderr or result.stdout or "").strip()[-500:]
-            token = env.get("CLAUDE_CODE_OAUTH_TOKEN")
-            if token:  # never relay a login to a chat or a log
-                tail = tail.replace(token, "***")
+            tail = scrub((result.stderr or result.stdout or "").strip())[-500:]
             raise BackendError(f"claude exited {result.returncode}: {tail}")
         try:
             data = json.loads(result.stdout)
         except json.JSONDecodeError as exc:
             raise BackendError(
-                f"Unparseable claude output: {result.stdout[:300]}"
+                f"Unparseable claude output: {scrub(result.stdout)[:300]}"
             ) from exc
         if data.get("is_error"):
-            raise BackendError(str(data.get("result", "unknown error"))[:500])
+            raise BackendError(scrub(str(data.get("result", "unknown error")))[:500])
 
         fork_id = data.get("session_id") or resume_id
         rec.fork_session_id = fork_id
