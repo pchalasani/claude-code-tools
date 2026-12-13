@@ -232,7 +232,7 @@ def rejection_reason(raw: str, cleaned: str) -> str | None:
     # Counted in distinct words other than fillers and small words, so
     # dropping "okay, so, you know" or a repeat ("send it, send it") is
     # not a big cut.
-    said = _words(raw) - _FILLERS
+    said = _content_words(raw)
     kept = said & _words(cleaned)
     if (
         len(said) >= 4
@@ -242,6 +242,13 @@ def rejection_reason(raw: str, cleaned: str) -> str | None:
     ):
         return "output lost most of the input"
     return None
+
+
+def _content_words(text: str) -> set[str]:
+    """``text``'s distinct words, less fillers, small words and
+    contractions (a cleanup may spell "isn't" out as "is not")."""
+    found = re.findall(r"[^\W_]+(?:['’][^\W_]+)*", text)
+    return {w.casefold() for w in found if not re.search("['’]", w)} - _FILLERS
 
 
 #: Fillers and small words: dropping or rewording them is no cut.

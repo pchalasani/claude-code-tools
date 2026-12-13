@@ -1355,3 +1355,12 @@ def test_filler_and_repeat_removal_is_not_a_big_cut() -> None:
 
     assert rejection_reason("Okay, so, you know, go ahead.", "Go ahead.") is None
     assert rejection_reason("Send it, send it, send it.", "Send it.") is None
+
+
+def test_spelling_out_contractions_is_not_a_big_cut() -> None:
+    from voxtype.postprocess import rejection_reason
+
+    assert rejection_reason(
+        "He isn't ready, wasn't ready, and won't be ready.",
+        "He is not ready, was not ready, and will not be ready.",
+    ) is None
