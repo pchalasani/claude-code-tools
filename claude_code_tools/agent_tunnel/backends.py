@@ -37,7 +37,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Optional, Protocol, Sequence
 
-from .config import TunnelConfig, resolve_tools
+from .config import TunnelConfig, resolve_tools, with_oauth_token
 from .readonly import is_http_thread, strip_permission_args
 from .paths import (
     changed_files,
@@ -372,7 +372,7 @@ class _BaseBackend:
         if self.cfg.claude.unset_api_key:
             for var in AUTH_OVERRIDE_VARS:
                 env.pop(var, None)
-        return env
+        return with_oauth_token(env, self.cfg.claude)
 
     def _state_dir(self) -> Path:
         """Tunnel state dir (parent of state.json), home of upload dirs."""
