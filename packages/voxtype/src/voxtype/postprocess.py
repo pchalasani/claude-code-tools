@@ -229,9 +229,29 @@ def rejection_reason(raw: str, cleaned: str) -> str | None:
     # Deleting most of the take is a self-correction only if the speaker
     # said a correction cue: "... like that? No. I don't think so." once
     # lost everything before "No." to the model.
-    if shrank and not number_format and not _CORRECTION_CUE.search(raw):
+    # Counted in distinct words other than fillers and small words, so
+    # dropping "okay, so, you know" or a repeat ("send it, send it") is
+    # not a big cut.
+    said = _words(raw) - _FILLERS
+    kept = said & _words(cleaned)
+    if (
+        len(said) >= 4
+        and len(kept) < 0.35 * len(said)
+        and not number_format
+        and not _CORRECTION_CUE.search(raw)
+    ):
         return "output lost most of the input"
     return None
+
+
+#: Fillers and small words: dropping or rewording them is no cut.
+_FILLERS = frozenset(
+    "um uh er ah hmm mm okay ok so like you know yeah well right "
+    "basically actually just kind of sort oh "
+    "a an the to of in on at by for with and or but is are was were be "
+    "i me my we us our it its this that these those he she they them "
+    "do does did don t s re ve ll d m not".split()
+)
 
 
 #: Words that make a big deletion a self-correction ("..., scratch

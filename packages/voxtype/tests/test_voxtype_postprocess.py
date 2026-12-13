@@ -1348,3 +1348,10 @@ def test_answer_no_is_not_a_retraction() -> None:
         "Let's meet on Tuesday at noon with the whole team, no wait, "
         "Wednesday.", "Let's meet Wednesday."
     ) is None
+
+
+def test_filler_and_repeat_removal_is_not_a_big_cut() -> None:
+    from voxtype.postprocess import rejection_reason
+
+    assert rejection_reason("Okay, so, you know, go ahead.", "Go ahead.") is None
+    assert rejection_reason("Send it, send it, send it.", "Send it.") is None
