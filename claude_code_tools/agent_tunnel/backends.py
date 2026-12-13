@@ -37,7 +37,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Optional, Protocol, Sequence
 
-from .config import TunnelConfig, resolve_tools
+from .config import TunnelConfig, resolve_tools, with_oauth_token
 from .readonly import is_http_thread, strip_permission_args
 from .paths import (
     changed_files,
@@ -372,7 +372,7 @@ class _BaseBackend:
         if self.cfg.claude.unset_api_key:
             for var in AUTH_OVERRIDE_VARS:
                 env.pop(var, None)
-        return env
+        return with_oauth_token(env, self.cfg.claude)
 
     def _state_dir(self) -> Path:
         """Tunnel state dir (parent of state.json), home of upload dirs."""
@@ -522,6 +522,7 @@ class HeadlessBackend(_BaseBackend):
                 local_cli=rec.thread_key.startswith("cli:"),
             ),
         ]
+        env = self._env(rec)
         try:
             result = subprocess.run(
                 argv,
@@ -529,7 +530,7 @@ class HeadlessBackend(_BaseBackend):
                 capture_output=True,
                 text=True,
                 cwd=rec.project_dir,
-                env=self._env(rec),
+                env=env,
                 timeout=self.cfg.limits.answer_timeout_s,
             )
         except subprocess.TimeoutExpired as exc:
@@ -539,17 +540,23 @@ class HeadlessBackend(_BaseBackend):
         except OSError as exc:
             raise BackendError(f"Could not run claude: {exc}") from exc
 
+        token = env.get("CLAUDE_CODE_OAUTH_TOKEN")
+
+        def scrub(text: str) -> str:
+            """Never relay a login to a chat or a log (before any cut)."""
+            return text.replace(token, "***") if token else text
+
         if result.returncode != 0:
-            tail = (result.stderr or result.stdout or "").strip()[-500:]
+            tail = scrub((result.stderr or result.stdout or "").strip())[-500:]
             raise BackendError(f"claude exited {result.returncode}: {tail}")
         try:
             data = json.loads(result.stdout)
         except json.JSONDecodeError as exc:
             raise BackendError(
-                f"Unparseable claude output: {result.stdout[:300]}"
+                f"Unparseable claude output: {scrub(result.stdout)[:300]}"
             ) from exc
         if data.get("is_error"):
-            raise BackendError(str(data.get("result", "unknown error"))[:500])
+            raise BackendError(scrub(str(data.get("result", "unknown error")))[:500])
 
         fork_id = data.get("session_id") or resume_id
         rec.fork_session_id = fork_id
