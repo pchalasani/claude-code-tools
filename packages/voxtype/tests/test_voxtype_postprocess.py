@@ -1364,3 +1364,12 @@ def test_spelling_out_contractions_is_not_a_big_cut() -> None:
         "He isn't ready, wasn't ready, and won't be ready.",
         "He is not ready, was not ready, and will not be ready.",
     ) is None
+
+
+def test_numbers_written_as_digits_are_not_a_big_cut() -> None:
+    from voxtype.postprocess import rejection_reason
+
+    assert rejection_reason(
+        "The numbers are one two three four five six seven eight nine ten.",
+        "The numbers are 1, 2, 3, 4, 5, 6, 7, 8, 9, 10.",
+    ) is None

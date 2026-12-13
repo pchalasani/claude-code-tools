@@ -233,6 +233,8 @@ def rejection_reason(raw: str, cleaned: str) -> str | None:
     # dropping "okay, so, you know" or a repeat ("send it, send it") is
     # not a big cut.
     said = _content_words(raw)
+    if re.search(r"\d", cleaned):  # spoken numbers written as digits
+        said -= _NUMBER_WORDS
     kept = said & _words(cleaned)
     if (
         len(said) >= 4
@@ -250,6 +252,14 @@ def _content_words(text: str) -> set[str]:
     found = re.findall(r"[^\W_]+(?:['’][^\W_]+)*", text)
     return {w.casefold() for w in found if not re.search("['’]", w)} - _FILLERS
 
+
+#: Spoken number words, which a cleanup may write as digits.
+_NUMBER_WORDS = frozenset(
+    "zero one two three four five six seven eight nine ten eleven twelve "
+    "thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty "
+    "thirty forty fifty sixty seventy eighty ninety hundred thousand "
+    "million billion point percent first second third half quarter".split()
+)
 
 #: Fillers and small words: dropping or rewording them is no cut.
 _FILLERS = frozenset(
