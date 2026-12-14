@@ -364,6 +364,7 @@ def test_new_export_without_directory_delete_permission(tmp_path: Path) -> None:
         export_with_yaml_frontmatter(rollout, target, "codex")
         assert "⏺ Reply" in parse_exported_session(target)[1]
         assert set(output_dir.iterdir()) == {output_dir / "control", target}
+        assert target.stat().st_mode & 0o077 == 0
     finally:
         subprocess.run(["chmod", "-a", acl, output_dir], check=True)
 

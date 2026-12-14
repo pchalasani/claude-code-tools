@@ -926,7 +926,8 @@ def export_with_yaml_frontmatter(
         with StringIO(newline=os.linesep) as buffer:
             _write_yaml_export(session_file, agent, yaml_frontmatter, buffer)
             data = buffer.getvalue().encode("utf-8")
-        with target.open("xb", buffering=0) as destination:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        with os.fdopen(os.open(target, flags, 0o600), "wb", 0) as destination:
             try:
                 if destination.write(data) != len(data):
                     raise OSError("Incomplete export")
