@@ -136,7 +136,7 @@ def extract_export_dir_from_session(session_file: Path, agent: str) -> Optional[
     Returns:
         Path to export directory, or None if cwd cannot be extracted
     """
-    cwd = extract_cwd_from_session(session_file)
+    cwd = extract_cwd_from_session(session_file, agent=agent)
     if not cwd:
         return None
     return Path(cwd) / "exported-sessions" / agent
@@ -287,15 +287,14 @@ def export_single_session(
         result["error"] = "no cwd in session"
         return result
 
-    export_dir.mkdir(parents=True, exist_ok=True)
     export_file = export_dir / f"{session_file.stem}.txt"
     result["export_file"] = export_file
 
-    if not force and not needs_export(session_file, export_file):
-        result["status"] = "skipped"
-        return result
-
     try:
+        if not force and not needs_export(session_file, export_file):
+            result["status"] = "skipped"
+            return result
+
         export_with_yaml_frontmatter(session_file, export_file, agent=agent)
         result["status"] = "exported"
     except Exception as e:

@@ -3,11 +3,14 @@
 import json
 import os
 import re
-from contextlib import closing
+import stat
+import sys
+import tempfile
+from contextlib import closing, suppress
 from datetime import datetime
 from io import StringIO
 from pathlib import Path
-from typing import Any, Iterator, Optional, Union
+from typing import Any, Iterator, Optional, TextIO, Union
 
 from claude_code_tools.codex_rollout_header import (
     header_fields, owning_header, rollout_header_id,
@@ -834,30 +837,29 @@ def generate_yaml_frontmatter(metadata: dict[str, Any]) -> str:
 
 
 def export_conversation_content(session_file: Path, agent: str) -> str:
-    """
-    Export conversation content (without YAML front matter).
-
-    Reuses existing export logic from export_claude_session / export_codex_session.
-
-    Args:
-        session_file: Path to session file
-        agent: Agent type ('claude' or 'codex')
-
-    Returns:
-        Formatted conversation content
-    """
+    """Render the conversation without YAML front matter."""
     output = StringIO()
+    _write_conversation(session_file, agent, output)
+    return output.getvalue()
 
+
+def _write_conversation(session_file: Path, agent: str, output: TextIO) -> None:
+    """Stream one conversation with the agent's regular transcript renderer."""
     if agent == "claude":
         from claude_code_tools.export_claude_session import export_session_to_markdown
-
-        export_session_to_markdown(session_file, output)
     else:
         from claude_code_tools.export_codex_session import export_session_to_markdown
 
-        export_session_to_markdown(session_file, output)
+    export_session_to_markdown(session_file, output)
 
-    return output.getvalue()
+
+def _write_yaml_export(
+    session_file: Path, agent: str, frontmatter: str, stream: TextIO
+) -> None:
+    """Write an indexed transcript to an open text stream."""
+    stream.write(frontmatter)
+    stream.write("\n")
+    _write_conversation(session_file, agent, stream)
 
 
 def export_with_yaml_frontmatter(
@@ -869,10 +871,6 @@ def export_with_yaml_frontmatter(
     """
     Export a session with YAML front matter.
 
-    Creates an export file with:
-    1. YAML front matter containing all metadata
-    2. Conversation content
-
     Args:
         session_file: Path to session JSONL file
         output_path: Path for output file
@@ -882,7 +880,6 @@ def export_with_yaml_frontmatter(
     Returns:
         Metadata dict that was written to YAML
     """
-    # Extract metadata
     metadata = extract_session_metadata(session_file, agent)
 
     # Find original session ID if this is a derived session
@@ -891,20 +888,71 @@ def export_with_yaml_frontmatter(
         if original_id:
             metadata["original_session_id"] = original_id
 
-    # Generate YAML front matter
     yaml_frontmatter = generate_yaml_frontmatter(metadata)
 
-    # Export conversation content
-    content = export_conversation_content(session_file, agent)
-
-    # Ensure output directory exists
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    # Resolve each parent strictly, allowing only the final file to be absent.
+    target = output_path
+    for _ in range(40):
+        target = target.parent.resolve(strict=True) / target.name
+        if not target.is_symlink():
+            break
+        link = os.readlink(target)
+        if link.endswith(("/", "/.")):
+            raise NotADirectoryError(link)
+        target = target.parent / link
+    else:
+        raise OSError(f"Too many symbolic links: {output_path}")
+    try:
+        existing = target.stat()
+    except FileNotFoundError:
+        existing = None
 
-    # Write output file
-    with open(output_path, "w", encoding="utf-8") as f:
-        f.write(yaml_frontmatter)
-        f.write("\n")
-        f.write(content)
+    if existing and not stat.S_ISREG(existing.st_mode):
+        # Streams such as FIFOs cannot be replaced with a regular file.
+        with target.open("w", encoding="utf-8") as stream:
+            _write_yaml_export(session_file, agent, yaml_frontmatter, stream)
+    elif sys.platform == "darwin" and not os.access(target.parent, 1 << 14):
+        # Darwin _RMFILE_OK (sys/unistd.h). No rename or cleanup is possible.
+        # Permit exclusive creation only, after rendering and encoding.
+        if existing:
+            raise PermissionError(f"Cannot replace export in {target.parent}")
+        with StringIO(newline=os.linesep) as buffer:
+            _write_yaml_export(session_file, agent, yaml_frontmatter, buffer)
+            data = buffer.getvalue().encode("utf-8")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        with os.fdopen(os.open(target, flags, 0o600), "wb", 0) as destination:
+            try:
+                if destination.write(data) != len(data):
+                    raise OSError("Incomplete export")
+            except BaseException:
+                # Make an unremovable partial file stale for batch export.
+                os.utime(destination.fileno(), (0, 0))
+                raise
+    else:
+        # Only publish a completed, closed file. Each writer cleans up its
+        # own sibling, never the indexed name or another writer's result.
+        fd, name = tempfile.mkstemp(dir=target.parent)
+        staged = Path(name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                if existing:
+                    # Require write access without truncating the old export.
+                    with os.fdopen(os.open(target, os.O_WRONLY), "wb") as old:
+                        if sys.platform == "darwin":
+                            import posix
+
+                            # COPYFILE_ACL (copyfile.h), without copying data.
+                            copy_acl = getattr(posix, "_fcopyfile")
+                            copy_acl(old.fileno(), stream.fileno(), 1)
+                    # Group bits can be an ACL mask, not a group grant.
+                    staged.chmod(existing.st_mode & 0o600)
+                _write_yaml_export(session_file, agent, yaml_frontmatter, stream)
+            staged.replace(target)
+        except BaseException:
+            with suppress(FileNotFoundError):
+                staged.unlink()
+            raise
 
     return metadata
 
