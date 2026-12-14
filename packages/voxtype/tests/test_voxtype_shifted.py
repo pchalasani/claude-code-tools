@@ -106,6 +106,41 @@ def test_lookup_runs_on_every_take() -> None:
     assert len(calls) == 2
 
 
+def test_other_threads_never_read_the_layout() -> None:
+    """Reading the layout off the main thread can kill the process on
+    macOS 26 (SIGTRAP in TSMGetInputSourceProperty), so a take typed
+    from a worker thread uses the map the main thread read last."""
+    import threading
+
+    pytest.importorskip("pynput")
+    calls = []
+    typist = Typist()
+    typist._keyboard = _Keys()
+    typist._shifted_lookup = lambda _kb: calls.append(1) or dict(US_SHIFTED)
+    typist.refresh_layout(force=True)
+    assert len(calls) == 1
+    from pynput.keyboard import Key, KeyCode
+
+    worker = threading.Thread(target=typist.type_text, args=("Ok?",))
+    worker.start()
+    worker.join()
+    assert len(calls) == 1
+    assert typist._keyboard.events == [
+        "type:Ok",
+        f"tap:{Key.shift}+{KeyCode.from_vk(44)}",
+    ]
+
+
+def test_layout_refresh_is_throttled() -> None:
+    pytest.importorskip("pynput")
+    calls = []
+    typist = Typist()
+    typist._shifted_lookup = lambda _kb: calls.append(1) or {}
+    typist.refresh_layout(force=True)
+    typist.refresh_layout()
+    assert len(calls) == 1
+
+
 def test_off_macos_the_map_is_empty(monkeypatch) -> None:
     monkeypatch.setattr(sys, "platform", "linux")
     assert _shifted_keycodes(object()) == {}

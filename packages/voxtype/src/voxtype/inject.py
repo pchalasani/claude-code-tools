@@ -15,8 +15,12 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
+
+#: How often the main thread reads the keyboard layout again (seconds).
+_LAYOUT_REFRESH_S = 1.0
 
 _SYSTEM_SOUNDS = Path("/System/Library/Sounds")
 # Pause between typed text and its Enter (see Typist.press_enter): a
@@ -36,8 +40,32 @@ class Typist:
         self._keyboard = Controller()
         self._typed_at = 0.0
         self._settle_s = 0.0
-        # Looked up per take: the keyboard layout can change in between.
+        # The keyboard layout can change between takes, but macOS lets
+        # only the main thread read it: off it, the read can kill the
+        # process (SIGTRAP in TSMGetInputSourceProperty). So the main
+        # thread reads it (here, on every take it types itself, and
+        # from the app's tick via refresh_layout) and other threads
+        # type with the latest map.
         self._shifted_lookup = _shifted_keycodes
+        self._shifted: dict[str, int] = {}
+        self._layout_at = 0.0
+        self.refresh_layout(force=True)
+
+    def refresh_layout(self, force: bool = False) -> None:
+        """Read the keyboard layout again; does nothing off the main thread.
+
+        Args:
+            force: Read it even if it was read less than
+                ``_LAYOUT_REFRESH_S`` seconds ago.
+        """
+        if threading.current_thread() is not threading.main_thread():
+            return
+        now = time.monotonic()
+        if not force and now - getattr(self, "_layout_at", 0.0) < _LAYOUT_REFRESH_S:
+            return
+        lookup = getattr(self, "_shifted_lookup", None)
+        self._shifted = lookup(self._keyboard) if lookup else {}
+        self._layout_at = now
 
     def type_text(self, text: str) -> None:
         """Type ``text`` at the current cursor position.
@@ -49,8 +77,8 @@ class Typist:
         only structured LLM cleanup output does.)
         """
         # 128 key translations, well under a millisecond per take.
-        lookup = getattr(self, "_shifted_lookup", None)
-        shifted = lookup(self._keyboard) if lookup else {}
+        self.refresh_layout(force=True)
+        shifted = getattr(self, "_shifted", {})
         # Every line-break form, including a lone "\r" (which pynput
         # would also type as a bare Enter).
         lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")

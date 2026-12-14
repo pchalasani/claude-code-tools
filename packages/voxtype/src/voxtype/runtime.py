@@ -140,6 +140,10 @@ class RuntimeMixin:
 
         def tick() -> None:
             self._check_idle_timeout()
+            # On the main thread, the only one macOS lets read the layout.
+            refresh = getattr(self.typist, "refresh_layout", None)
+            if refresh is not None:
+                refresh()
             fatal = getattr(engine, "fatal_error", None)
             if fatal:
                 self._status(f"engine failed: {fatal}")
