@@ -12,6 +12,7 @@ the daemon reads. This config only holds the Discord wiring and limits.
 from __future__ import annotations
 
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -137,12 +138,73 @@ class ClaudeConfig:
     # use API billing (and can break: "connectors are disabled…"). Set false
     # to let forks use whatever auth the daemon has.
     unset_api_key: bool = True
+    # A long-lived login (``claude setup-token``) for forks whose caller's
+    # environment carries none. Without it a fork falls back to the keychain
+    # login, which expires and cannot be renewed ("this login reached its
+    # time limit"), breaking every unattended ask. Either a file holding just
+    # the token, or a dotenv file with ``oauth_token_key`` naming the line.
+    # An already-set CLAUDE_CODE_OAUTH_TOKEN always wins.
+    oauth_token_file: str = ""
+    oauth_token_key: str = ""
     # Opt-in gate for the "all" access level (>share
     # --dangerously-skip-permissions): only when true do those forks launch
     # with --dangerously-skip-permissions (any tool/MCP, no prompts). Off by
     # default — handing a remote colleague's agent full machine access is a
     # deliberate double opt-in (this flag AND the per-share flag).
     allow_skip_permissions: bool = False
+
+
+def oauth_token(claude: "ClaudeConfig") -> Optional[str]:
+    """The long-lived login ``oauth_token_file`` points at, or None.
+
+    A plain file is the token itself; with ``oauth_token_key`` the file is
+    read as dotenv (``KEY=value``, optional ``export`` and quotes) and the
+    named line's value is the token. Unreadable or absent means None: the
+    fork then uses whatever login it would have used anyway.
+    """
+    if not claude.oauth_token_file:
+        return None
+    try:
+        path = Path(claude.oauth_token_file).expanduser()
+        if not path.is_absolute():  # never relative to wherever it runs
+            return None
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError, RuntimeError):  # RuntimeError: ~nobody
+        return None
+    if not claude.oauth_token_key:
+        return _valid_token(text.strip())
+    token = None
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("export "):
+            line = line[len("export "):].lstrip()
+        key, sep, value = line.partition("=")
+        if not sep or key.strip() != claude.oauth_token_key:
+            continue
+        value = value.strip()
+        if value[:1] in ("'", '"'):
+            end = value.find(value[0], 1)
+            if end < 0:  # an unterminated quote is no value
+                continue
+            value = value[1:end]
+        else:
+            value = value.split(" #", 1)[0].strip()
+        token = _valid_token(value) or token  # the last valid one wins
+    return token
+
+
+def _valid_token(value: str) -> Optional[str]:
+    """``value`` if it looks like a token (no spaces, quotes or NULs)."""
+    return value if value and re.fullmatch(r"[A-Za-z0-9._~+/=-]+", value) else None
+
+
+def with_oauth_token(env: dict[str, str], claude: "ClaudeConfig") -> dict[str, str]:
+    """``env`` with CLAUDE_CODE_OAUTH_TOKEN filled from the config if unset."""
+    if not env.get("CLAUDE_CODE_OAUTH_TOKEN"):
+        token = oauth_token(claude)
+        if token:
+            env["CLAUDE_CODE_OAUTH_TOKEN"] = token
+    return env
 
 
 def resolve_tools(
@@ -420,6 +482,11 @@ auto_trust = true
 # Strip ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN from forks so they use your
 # claude.ai subscription login, not an API key. false = inherit the daemon's.
 unset_api_key = true
+# A long-lived login (`claude setup-token`) for forks, so unattended asks do
+# not die when the keychain login expires. A file with just the token, or a
+# dotenv file plus the key naming its line:
+# oauth_token_file = "~/.config/agent-tunnel/claude-token"
+# oauth_token_key = ""
 # DANGEROUS: enable the "all" access level (>share
 # --dangerously-skip-permissions). Those forks run with
 # --dangerously-skip-permissions — a colleague's agent can then use ANY tool

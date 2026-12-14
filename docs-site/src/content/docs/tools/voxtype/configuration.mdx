@@ -181,11 +181,10 @@ wait_for_submit = true
 # silence, with words still held, shows a note that they are kept
 # (Shift+Esc drops them); 0 = off
 held_gap = 600.0
-# Hands-free hold: when more words than this are held, a note warns
-# you and a submit or show phrase types only your last piece; the rest
-# is saved to dropped.txt, and up to twice this many words stay on the
-# paste-again hotkey; 0 = off
-held_max_words = 2000
+# Hands-free hold: before typing more held words than this, a prompt
+# asks: Enter types all, L only your last part, Esc none; what is not
+# typed is saved to dropped.txt; 0 = off
+held_max_words = 300
 ```
 
 (These recipes leave `engine` unset so it auto-selects

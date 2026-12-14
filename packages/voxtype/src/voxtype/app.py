@@ -16,18 +16,19 @@ from enum import Enum
 from typing import Callable
 
 from .config import Config
+from .confirm import ConfirmMixin
 from .inject import SoundPlayer, Typist, copy_to_clipboard
 from .logic import (
     collapse_repeats,
     contains_phrase,
     is_exact_phrase,
     strip_fillers,
-    strip_submit_suffix,
     text_after_wake_word,
 )
 from .postprocess import effective_newlines, flatten_lines, strip_controls
 from .held import HeldNotesMixin
 from .recent import RecentText
+from .redecode import piece, whole_text, will_decode
 from .runtime import RuntimeMixin
 
 
@@ -54,7 +55,7 @@ def _preview(text: str, limit: int = 60) -> str:
 _REJECTED = -1
 
 
-class VoiceTypeApp(HeldNotesMixin, RuntimeMixin):
+class VoiceTypeApp(ConfirmMixin, HeldNotesMixin, RuntimeMixin):
     """Runs the mic transcriber and types utterances per the config."""
 
     def __init__(self, cfg: Config) -> None:
@@ -206,6 +207,7 @@ class VoiceTypeApp(HeldNotesMixin, RuntimeMixin):
                 lambda v, at: self._send_held(
                     pieces, v, at, buf, False
                 ),
+                queued=will_decode(self._engine, pieces),
             )
             # Typing it may have used up a toggle-off's grace window; the
             # in-flight words get a full one after it. Still inside
@@ -597,7 +599,7 @@ class VoiceTypeApp(HeldNotesMixin, RuntimeMixin):
                 if 0 < self.cfg.held_gap < gap:
                     kept = len(" ".join(self._held).split())
             if text:
-                self._held.append(text)
+                self._held.append(piece(text, self._engine, self._held))
                 self._held_at = arrived if arrived is not None else 0.0
             pieces = list(self._held)
             joined = " ".join(pieces)
@@ -607,15 +609,14 @@ class VoiceTypeApp(HeldNotesMixin, RuntimeMixin):
         if kept:
             self._note_kept(kept, gap)
         if not (enter or show):
-            if 0 < self.cfg.held_max_words < len(joined.split()):
-                self._note_over_cap()
             self._status(f'held: "{_preview(text)}"')
             return True
         if not joined and show:
             return True  # "ok show" with nothing held: nothing to show
         self._deliver(
             version,
-            lambda v, at: self._send_held(pieces, v, at, buf, enter, True),
+            lambda v, at: self._send_held(pieces, v, at, buf, enter),
+            queued=will_decode(self._engine, pieces),
         )
         return True
 
@@ -626,21 +627,25 @@ class VoiceTypeApp(HeldNotesMixin, RuntimeMixin):
         arrived: float,
         session: list[str],
         enter: bool,
-        spoken: bool = False,
+        asked: str = "",
     ) -> None:
         """Type released held pieces (on the delivery thread).
 
         Over ``held_max_words`` words (a long accidental recording, say)
-        at most the last piece is typed, and only if ``spoken`` (a
-        submit or show phrase released it): see ``_cap_release``. Any
-        note goes: what it was about is released now (in delivery order,
-        so a later message never clears an earlier one's note too soon).
+        a prompt asks first (see confirm.py), unless it ``asked``
+        already ("all" or "last": the answer). Any note goes: what it was about is released now (in
+        delivery order, so a later message never clears an earlier
+        one's note too soon).
         """
-        self._clear_note()
-        typed = self._cap_release(pieces, session, spoken)
-        if pieces and not typed:
-            return
-        text = " ".join(typed)
+        if not asked:
+            self._clear_note()
+            typed = self._ask_or_release(pieces, session, enter)
+            if typed is None:
+                return
+        else:
+            typed = pieces
+        cap = 0 if asked == "all" else self.cfg.held_max_words
+        text = whole_text(self._engine, typed, self._status, cap) or " ".join(typed)
         if text:
             self._status(f'typed: "{_preview(text)}"')
         # Message boundaries for the clipboard and paste-again: decided
@@ -654,23 +659,6 @@ class VoiceTypeApp(HeldNotesMixin, RuntimeMixin):
                 if enter:
                     self._sent = True
         self._type(text, version, arrived, session, None, enter)
-
-    def _split_suffix(self, text: str) -> tuple[str, bool, bool]:
-        """Split off a trailing submit ("send it") or show ("ok show") phrase.
-
-        Returns the text to type, whether to press Enter after it, and
-        whether a show phrase ended it (type held text, no Enter).
-        """
-        for phrases, enter in (
-            (self.cfg.submit_suffixes, True), (self.cfg.show_suffixes, False)
-        ):
-            rest = strip_submit_suffix(text, phrases)
-            if rest is not None:
-                said = text[len(rest):].strip(" \t\n,;:-–—")
-                kind = "submit" if enter else "show"
-                self._status(f'{kind} phrase: "{said}"')
-                return rest, enter, not enter
-        return text, False, False
 
     def _submit(self, version: int | None, at: float) -> None:
         """Press Enter for a submit phrase that arrived at ``at``.
@@ -690,6 +678,8 @@ class VoiceTypeApp(HeldNotesMixin, RuntimeMixin):
             self._enter_in_flight()
 
     def _enter_in_flight(self) -> None:
+        if self._join_if_asking("", True):
+            return
         with self._lock:
             self.typist.press_enter()
         self._status("submitted (Enter, in-flight)")
@@ -698,8 +688,12 @@ class VoiceTypeApp(HeldNotesMixin, RuntimeMixin):
         self,
         version: int | None,
         action: Callable[[int | None, float], None],
+        queued: bool = False,
     ) -> None:
         """Run a typing/Enter ``action(version, arrived)`` in order.
+
+        ``queued`` sends it through the worker even without cleanup (a
+        held message decoded again must not stall the microphone).
 
         Without LLM cleanup it runs inline, exactly as before. With it,
         actions go through ONE FIFO worker thread: cleanup can take up
@@ -723,9 +717,12 @@ class VoiceTypeApp(HeldNotesMixin, RuntimeMixin):
         Esc discards only audio the engine has not yet transcribed.
         """
         arrived = time.monotonic()
-        if self._post is None:
-            action(version, arrived)
-            return
+        if self._post is None and not queued:
+            with self._lock:  # never overtake queued work (FIFO)
+                busy = self._cleaning > 0
+            if not busy:
+                action(version, arrived)
+                return
         if version is not None:
             with self._lock:
                 current = version == self._state_version
@@ -836,6 +833,8 @@ class VoiceTypeApp(HeldNotesMixin, RuntimeMixin):
         (used for grace-window commits, which by definition arrive
         after a state transition). ``enter`` presses Enter after the
         text is typed (a submit suffix ended the utterance)."""
+        if self._join_if_asking(text, enter):
+            return  # the large-paste prompt is up: see confirm.py
         if self.cfg.strip_fillers:
             # Fillers first: removing "um"s can make a stutter run
             # adjacent ("I um I um I" -> "I I I"), which then collapses.

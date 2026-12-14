@@ -1032,3 +1032,61 @@ def test_store_upsert_does_not_resurrect_forgotten(tmp_path: Path) -> None:
     other = TunnelStore(path)
     assert other.get("th:1") is None  # stays gone
     assert SID_FORK in other.known_fork_ids()  # fork id still excluded
+
+
+
+def test_forks_get_the_long_lived_login_from_the_config(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A keychain login expires for good; the setup-token does not."""
+    from claude_code_tools.agent_tunnel.store import ThreadRecord
+
+    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
+    cfg = TunnelConfig()
+    cfg.state_path = tmp_path / "state.json"
+    backend = HeadlessBackend(cfg, TunnelStore(cfg.state_path))
+    rec = ThreadRecord("t", config_dir=str(tmp_path))
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in backend._env(rec)  # not configured
+
+    plain = tmp_path / "token"
+    plain.write_text("sk-ant-oat-plain\n")
+    cfg.claude.oauth_token_file = str(plain)
+    assert backend._env(rec)["CLAUDE_CODE_OAUTH_TOKEN"] == "sk-ant-oat-plain"
+
+    dotenv = tmp_path / ".env"
+    dotenv.write_text('OTHER=x\nexport CLAUDE_OAUTH_TOKEN="sk-ant-oat-env"  # note\n')
+    cfg.claude.oauth_token_file = str(dotenv)
+    cfg.claude.oauth_token_key = "CLAUDE_OAUTH_TOKEN"
+    assert backend._env(rec)["CLAUDE_CODE_OAUTH_TOKEN"] == "sk-ant-oat-env"
+
+    # The caller's own token wins; a missing file changes nothing.
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat-caller")
+    assert backend._env(rec)["CLAUDE_CODE_OAUTH_TOKEN"] == "sk-ant-oat-caller"
+    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN")
+    cfg.claude.oauth_token_file = str(tmp_path / "missing")
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in backend._env(rec)
+
+
+def test_the_token_settings_load_from_toml(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text('[claude]\noauth_token_file = "~/x/.env"\n'
+                    'oauth_token_key = "CLAUDE_OAUTH_TOKEN"\n')
+    cfg = load_config(path)
+    assert cfg.claude.oauth_token_file == "~/x/.env"
+    assert cfg.claude.oauth_token_key == "CLAUDE_OAUTH_TOKEN"
+
+
+
+def test_a_bad_token_file_falls_back_quietly(tmp_path: Path) -> None:
+    from claude_code_tools.agent_tunnel.config import ClaudeConfig, oauth_token
+
+    bad = tmp_path / "bad"
+    bad.write_bytes(b"\xff\xfe")
+    assert oauth_token(ClaudeConfig(oauth_token_file=str(bad))) is None
+    nul = tmp_path / "nul"
+    nul.write_text("sk-ant\x00oat")
+    assert oauth_token(ClaudeConfig(oauth_token_file=str(nul))) is None
+    env = tmp_path / ".env"
+    env.write_text('T="sk-ant-oat-good"\nT="unfinished\n')
+    assert oauth_token(ClaudeConfig(oauth_token_file=str(env),
+                                    oauth_token_key="T")) == "sk-ant-oat-good"

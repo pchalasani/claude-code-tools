@@ -11,7 +11,12 @@ import time
 from typing import TYPE_CHECKING
 
 from .config import DEFAULT_CONFIG_PATH
-from .logic import collapse_repeats, is_any_phrase, strip_fillers
+from .logic import (
+    collapse_repeats,
+    is_any_phrase,
+    strip_fillers,
+    strip_submit_suffix,
+)
 from .mode_menu import chord_label
 
 if TYPE_CHECKING:
@@ -27,31 +32,6 @@ PASTE_MAX_CAPS = 2
 
 class HeldNotesMixin:
     """Word cap and notes for ``VoiceTypeApp`` (see app.py)."""
-
-    def _cap_release(
-        self: VoiceTypeApp,
-        pieces: list[str],
-        session: list[str],
-        keep_last: bool,
-    ) -> list[str]:
-        """Apply ``held_max_words`` to released ``pieces``.
-
-        Returns the pieces to type: all of them under the cap. Over it,
-        a stray recording must not flood the app, but the words just
-        spoken must not vanish with it: with ``keep_last`` (a spoken
-        release) only the last piece is typed, the rest set aside (see
-        ``_hold_over_cap``). A last piece over the cap itself is set
-        aside too, leaving nothing to type.
-        """
-        cap = self.cfg.held_max_words
-        if not 0 < cap < len(" ".join(pieces).split()):
-            return pieces
-        keep = pieces[-1:] if keep_last else []
-        if len(" ".join(keep).split()) > cap:
-            keep = []
-        rest = pieces[: len(pieces) - len(keep)]
-        self._hold_over_cap(" ".join(rest), session, bool(keep))
-        return keep
 
     def _hold_over_cap(
         self: VoiceTypeApp, text: str, session: list[str], more: bool
@@ -77,18 +57,12 @@ class HeldNotesMixin:
             session.append(text)
             if current and not pasteable:
                 self._msg_start = len(session)
-        where = self._save_unsent(
-            text, f"{n_words} words, over held_max_words ({cap})"
-        )
-        self._status(
-            f"{n_words} words held, over held_max_words ({cap}): "
-            f"not typed{where}"
-        )
-        did = "typed only your last part" if more else "nothing typed"
+        where = self._save_unsent(text, f"{n_words} words, not typed")
+        self._status(f"{n_words} held words not typed{where}")
+        did = "Typed only your last part" if more else "Nothing typed"
         rest = "The rest is" if more else "It is"
         self._show_note(
-            f"Over {cap:,} words: {did}."
-            + (f"\n{rest} saved in dropped.txt." if where else "")
+            f"{did}." + (f"\n{rest} saved in dropped.txt." if where else "")
         )
 
     def _join_split_phrase(self: VoiceTypeApp, text: str) -> str:
@@ -126,18 +100,22 @@ class HeldNotesMixin:
             )
         )
 
-    def _note_over_cap(self: VoiceTypeApp) -> None:
-        """Warn, before any release, that held words passed the cap."""
-        key = self.cfg.discard_hotkey
-        self._show_note(
-            f"Over {self.cfg.held_max_words:,} words recorded, "
-            "maybe by accident."
-            + (
-                f"\nTo discard them, press {chord_label(key)} before you speak."
-                if key
-                else ""
-            )
-        )
+    def _split_suffix(self, text: str) -> tuple[str, bool, bool]:
+        """Split off a trailing submit ("send it") or show ("ok show") phrase.
+
+        Returns the text to type, whether to press Enter after it, and
+        whether a show phrase ended it (type held text, no Enter).
+        """
+        for phrases, enter in (
+            (self.cfg.submit_suffixes, True), (self.cfg.show_suffixes, False)
+        ):
+            rest = strip_submit_suffix(text, phrases)
+            if rest is not None:
+                said = text[len(rest):].strip(" \t\n,;:-–—")
+                kind = "submit" if enter else "show"
+                self._status(f'{kind} phrase: "{said}"')
+                return rest, enter, not enter
+        return text, False, False
 
     @staticmethod
     def _save_unsent(text: str, why: str) -> str:
@@ -170,6 +148,8 @@ class HeldNotesMixin:
     def current_note(self: VoiceTypeApp) -> str:
         """The note to show under the ghost now, or ""."""
         with self._lock:
+            if self._asking is not None:
+                return self._asking.note
             if time.monotonic() < self._note_until:
                 return self._note
             return ""

@@ -25,6 +25,7 @@ from .config import (
     TunnelConfig,
     load_config,
     sample_config,
+    with_oauth_token,
 )
 from .registry import Registry
 from .session import count_turns, find_latest_session, transcript_dir
@@ -536,7 +537,7 @@ def resume(
                 err=True,
             )
 
-    env = {**os.environ}
+    env = with_oauth_token({**os.environ}, cfg.claude)
     if chosen.config_dir:
         env["CLAUDE_CONFIG_DIR"] = chosen.config_dir
     try:

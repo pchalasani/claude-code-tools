@@ -1,9 +1,9 @@
 ---
 title: "Alternative LLM Providers"
 description: >
-  Use Claude Code with open-weight LLMs via
+  Use Claude Code with alternative LLMs via
   Anthropic-compatible API providers like Kimi K2,
-  GLM-4.5, DeepSeek, and MiniMax M3.1 Flash / M3.
+  GLM-4.5, DeepSeek, and MiniMax M4 / M3.1 Flash / M3.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
@@ -122,10 +122,10 @@ dseek -p "explain X"   # one-shot prompt
 ```
 
 </TabItem>
-<TabItem label="MiniMax M3.1 Flash / M3">
+<TabItem label="MiniMax M4 / M3.1 Flash / M3">
 
-[MiniMax M3.1 Flash and M3](https://platform.minimax.io/docs/token-plan/claude-code.md)
-from MiniMax.
+See the [MiniMax setup guide](https://platform.minimax.io/docs/m-plan/claude-code)
+for the four `MiniMax-M4[1m]` model slots.
 
 ```bash
 ccmm() {
@@ -133,10 +133,10 @@ ccmm() {
         export ANTHROPIC_BASE_URL=https://api.minimax.io/anthropic
         export ANTHROPIC_AUTH_TOKEN=$MINIMAX_API_KEY
         export CLAUDE_CODE_AUTO_COMPACT_WINDOW=524288
-        export ANTHROPIC_MODEL='MiniMax-M3.1-Flash[1m]'
-        export ANTHROPIC_DEFAULT_SONNET_MODEL='MiniMax-M3.1-Flash[1m]'
-        export ANTHROPIC_DEFAULT_OPUS_MODEL='MiniMax-M3.1-Flash[1m]'
-        export ANTHROPIC_DEFAULT_HAIKU_MODEL='MiniMax-M3.1-Flash[1m]'
+        export ANTHROPIC_MODEL="${CCMM_MODEL:-MiniMax-M3.1-Flash[1m]}"
+        export ANTHROPIC_DEFAULT_SONNET_MODEL="$ANTHROPIC_MODEL"
+        export ANTHROPIC_DEFAULT_OPUS_MODEL="$ANTHROPIC_MODEL"
+        export ANTHROPIC_DEFAULT_HAIKU_MODEL="$ANTHROPIC_MODEL"
         claude "$@"
     )
 }
@@ -153,6 +153,7 @@ window (`524288`). Flash always enables thinking.
 ```bash
 ccmm                   # start interactive session
 ccmm -p "explain X"    # one-shot prompt
+CCMM_MODEL='MiniMax-M4[1m]' ccmm  # use M4 for all four slots
 ccmm --model 'MiniMax-M3[1m]'  # explicitly select M3
 ```
 

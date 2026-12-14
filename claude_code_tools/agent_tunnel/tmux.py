@@ -71,8 +71,8 @@ class TmuxSession:
                     f"Could not create tmux session {self.session!r}"
                 )
 
-    def list_windows(self) -> list[str]:
-        """Names of all windows in the session ([] if session absent)."""
+    def list_windows(self, *, require_session: bool = False) -> list[str]:
+        """List window names, optionally requiring a successful session query."""
         out, code = self._run(
             [
                 "list-windows",
@@ -83,6 +83,8 @@ class TmuxSession:
             ]
         )
         if code != 0 or not out:
+            if require_session:
+                raise TmuxError(f"Could not list windows in session {self.session!r}")
             return []
         return out.split("\n")
 
@@ -90,17 +92,28 @@ class TmuxSession:
         """True if a window with this exact name exists."""
         return window in self.list_windows()
 
-    def new_window(self, window: str, command: str, cwd: str) -> None:
+    def fork_policy(self, window: str) -> str:
+        """Read the launch policy recorded on this exact live window."""
+        value, code = self._run(
+            ["show-options", "-wqv", "-t", self._target(window), "@tunnel-policy-v1"]
+        )
+        return value if code == 0 else ""
+
+    def new_window(self, window: str, command: str, cwd: str, policy: str) -> None:
         """Create a named background window running `command` in `cwd`.
 
         The window is set to remain-on-exit so a crashed command leaves its
         output capturable for diagnostics.
         """
         self.ensure_session()
-        _, code = self._run(
+        if window in self.list_windows(require_session=True):
+            raise TmuxError(f"Previous window {window!r} still exists.")
+        window_id, code = self._run(
             [
                 "new-window",
-                "-d",
+                "-dP",
+                "-F",
+                "#{window_id}",
                 "-t",
                 f"={self.session}:",
                 "-n",
@@ -110,18 +123,25 @@ class TmuxSession:
                 command,
             ]
         )
-        if code != 0:
+        if code != 0 or not window_id.startswith("@"):
             raise TmuxError(f"Could not create window {window!r}")
         self._run(
             [
                 "set-option",
                 "-w",
                 "-t",
-                self._target(window),
+                window_id,
                 "remain-on-exit",
                 "on",
             ]
         )
+
+        _, code = self._run(
+            ["set-option", "-w", "-t", window_id, "@tunnel-policy-v1", policy]
+        )
+        if code != 0:
+            self._run(["kill-window", "-t", window_id])
+            raise TmuxError(f"Could not record launch policy for window {window!r}")
 
     def kill_window(self, window: str) -> None:
         """Kill a window if it exists."""

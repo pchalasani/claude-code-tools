@@ -229,11 +229,10 @@ class Config:
             after a silence longer than this many seconds, with text
             still held from before it, the ghost shows a note that the
             old text is kept (Shift+Esc drops it). 0 turns this off.
-        held_max_words: Hands-free hold only: when more than this many
-            words are held, a note warns; on a submit or show phrase
-            only the last piece is typed. The rest is saved to
-            ``dropped.txt`` next to the config, and up to twice this
-            many words stay on the paste-again hotkey. 0 turns this off.
+        held_max_words: Hands-free hold only: releasing more than this
+            many held words asks first: Enter types all, L only the
+            last piece, Esc none. What is not typed is saved to
+            ``dropped.txt`` next to the config. 0 turns this off.
         trailing_space: Append a space after each typed utterance.
         sounds: Play a system sound on activate/deactivate (macOS).
         sound_start: Sound when recording starts — a macOS system
@@ -324,7 +323,7 @@ class Config:
     wait_for_submit: bool = True
     idle_timeout: float = 20.0
     held_gap: float = 600.0
-    held_max_words: int = 2000
+    held_max_words: int = 300
     trailing_space: bool = True
     sounds: bool = True
     sound_start: str = "Glass"
@@ -930,12 +929,11 @@ wait_for_submit = true
 # ghost that they are kept (Shift+Esc drops them). 0 turns this off.
 held_gap = 600.0
 
-# Hands-free hold: when more than this many words are held, a note
-# warns you, and a submit or show phrase types only your last piece
-# (no giant paste). The rest is saved to dropped.txt next to this file;
-# up to twice this many words stay on the paste-again hotkey.
-# 0 turns this off.
-held_max_words = 2000
+# Hands-free hold: before typing more than this many held words (say,
+# the TV it heard while you were away), a prompt above the ghost asks:
+# Enter types all, L only your last part, Esc none. What is not typed
+# is saved to dropped.txt next to this file. 0 turns this off.
+held_max_words = 300
 
 # In "wake" mode, go back to passive after this many seconds of silence.
 idle_timeout = 20.0

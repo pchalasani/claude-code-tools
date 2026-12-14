@@ -453,7 +453,7 @@ def test_http_flags_pin_permission_mode_and_mcp(stack) -> None:
     cfg.claude.permission_mode = "bypassPermissions"
     loose = build_claude_flags(cfg, "sid", fork=True, access="read")
     assert loose[loose.index("--permission-mode") + 1] == "bypassPermissions"
-    assert "--strict-mcp-config" not in loose
+    assert "--strict-mcp-config" in loose
     pinned = build_claude_flags(cfg, "sid", fork=True, access="read", force_read=True)
     assert pinned[pinned.index("--permission-mode") + 1] == "dontAsk"
     assert "--strict-mcp-config" in pinned
