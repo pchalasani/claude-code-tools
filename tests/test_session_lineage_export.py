@@ -540,3 +540,17 @@ def test_stage_in_physical_directory(tmp_path: Path) -> None:
     target = tmp_path / "link" / ".." / "exports" / "new.txt"
     export_with_yaml_frontmatter(rollout, target, "codex")
     assert "⏺ A" in parse_exported_session(target)[1]
+
+
+@pytest.mark.parametrize("suffix", ["/", "/."])
+def test_directory_only_link_target(tmp_path: Path, suffix: str) -> None:
+    """Directory-only symlink syntax cannot name a regular transcript."""
+    rollout = tmp_path / "rollout-link.jsonl"
+    _write_jsonl(rollout, _codex_rollout_records("dir", tmp_path, "Q", "A"))
+    unrelated = tmp_path / "keep.txt"
+    unrelated.write_bytes(b"keep")
+    target = tmp_path / "link.txt"
+    os.symlink("keep.txt" + suffix, target)
+    with pytest.raises(NotADirectoryError):
+        export_with_yaml_frontmatter(rollout, target, "codex")
+    assert unrelated.read_bytes() == b"keep"

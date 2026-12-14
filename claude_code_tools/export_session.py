@@ -837,18 +837,7 @@ def generate_yaml_frontmatter(metadata: dict[str, Any]) -> str:
 
 
 def export_conversation_content(session_file: Path, agent: str) -> str:
-    """
-    Export conversation content (without YAML front matter).
-
-    Reuses existing export logic from export_claude_session / export_codex_session.
-
-    Args:
-        session_file: Path to session file
-        agent: Agent type ('claude' or 'codex')
-
-    Returns:
-        Formatted conversation content
-    """
+    """Render the conversation without YAML front matter."""
     output = StringIO()
     _write_conversation(session_file, agent, output)
     return output.getvalue()
@@ -908,7 +897,10 @@ def export_with_yaml_frontmatter(
         target = target.parent.resolve(strict=True) / target.name
         if not target.is_symlink():
             break
-        target = target.parent / target.readlink()
+        link = os.readlink(target)
+        if link.endswith(("/", "/.")):
+            raise NotADirectoryError(link)
+        target = target.parent / link
     else:
         raise OSError(f"Too many symbolic links: {output_path}")
     try:
