@@ -908,7 +908,9 @@ def export_with_yaml_frontmatter(
     yaml_frontmatter = generate_yaml_frontmatter(metadata)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    target = output_path.resolve()
+    target = (
+        output_path.resolve(strict=True) if output_path.is_symlink() else output_path
+    )
     try:
         existing = target.stat()
     except FileNotFoundError:

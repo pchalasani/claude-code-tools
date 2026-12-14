@@ -504,3 +504,17 @@ def test_unusable_custom_root_project_is_session_failure(tmp_path: Path) -> None
     result = export_single_session(rollout, "codex")
     assert result["status"] == "failed"
     assert str(project) in result["error"]
+
+
+def test_dangling_link_does_not_overwrite_unrelated_file(tmp_path: Path) -> None:
+    """A missing component before .. cannot be collapsed through a symlink."""
+    rollout = tmp_path / "rollout-dangling.jsonl"
+    _write_jsonl(rollout, _codex_rollout_records("link", tmp_path, "Q", "A"))
+    unrelated = tmp_path / "keep.txt"
+    unrelated.write_bytes(b"keep")
+    target = tmp_path / "link.txt"
+    target.symlink_to("missing/../keep.txt")
+    with pytest.raises(FileNotFoundError):
+        export_with_yaml_frontmatter(rollout, target, "codex")
+    assert unrelated.read_bytes() == b"keep"
+    assert target.is_symlink()
