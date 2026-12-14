@@ -493,3 +493,14 @@ def test_refresh_keeps_transcript_private(tmp_path: Path) -> None:
     export_with_yaml_frontmatter(rollout, target, "codex")
     assert target.stat().st_mode & 0o777 == 0o600
     assert "⏺ New" in parse_exported_session(target)[1]
+
+
+def test_unusable_custom_root_project_is_session_failure(tmp_path: Path) -> None:
+    """One inaccessible project must not abort the batch."""
+    rollout = tmp_path / "custom" / "rollout-unusable.jsonl"
+    project = tmp_path / "not-a-directory"
+    project.touch()
+    _write_jsonl(rollout, _codex_rollout_records("bad", project, "Q", "A"))
+    result = export_single_session(rollout, "codex")
+    assert result["status"] == "failed"
+    assert str(project) in result["error"]
