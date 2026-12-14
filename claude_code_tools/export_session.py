@@ -1,15 +1,14 @@
 """Export sessions with YAML front matter for indexing."""
 
-import errno
 import json
 import os
 import re
-import shutil
 import stat
+import sys
 import tempfile
-from contextlib import ExitStack, closing, suppress
+from contextlib import closing, suppress
 from datetime import datetime
-from io import BytesIO, StringIO
+from io import StringIO
 from pathlib import Path
 from typing import Any, Iterator, Optional, TextIO, Union
 
@@ -909,39 +908,54 @@ def export_with_yaml_frontmatter(
     yaml_frontmatter = generate_yaml_frontmatter(metadata)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    # Generate and encode the entire export before touching its destination.
-    # Create new files in the destination directory to inherit its file ACL.
-    # Existing destinations keep their inode, including ACLs and hard links.
-    with ExitStack() as staging:
-        try:
-            staged = Path(staging.enter_context(tempfile.TemporaryDirectory()))
-            staged /= "export.txt"
-            with staged.open("w", encoding="utf-8") as stream:
-                _write_yaml_export(session_file, agent, yaml_frontmatter, stream)
-            source = staging.enter_context(staged.open("rb"))
-        except OSError as error:
-            if error.errno not in (
-                errno.ENOSPC, errno.EDQUOT, errno.EACCES, errno.EPERM,
-                errno.EROFS, errno.ENOENT,
-            ):
+    target = output_path.resolve()
+    try:
+        existing = target.stat()
+    except FileNotFoundError:
+        existing = None
+
+    if existing and not stat.S_ISREG(existing.st_mode):
+        # Streams such as FIFOs cannot be replaced with a regular file.
+        with target.open("w", encoding="utf-8") as stream:
+            _write_yaml_export(session_file, agent, yaml_frontmatter, stream)
+    elif sys.platform == "darwin" and not os.access(target.parent, 1 << 14):
+        # Darwin _RMFILE_OK (sys/unistd.h). No rename or cleanup is possible.
+        # Permit exclusive creation only, after rendering and encoding.
+        if existing:
+            raise PermissionError(f"Cannot replace export in {target.parent}")
+        with StringIO(newline=os.linesep) as buffer:
+            _write_yaml_export(session_file, agent, yaml_frontmatter, buffer)
+            data = buffer.getvalue().encode("utf-8")
+        with target.open("xb", buffering=0) as destination:
+            try:
+                if destination.write(data) != len(data):
+                    raise OSError("Incomplete export")
+            except BaseException:
+                # Make an unremovable partial file stale for batch export.
+                os.utime(destination.fileno(), (0, 0))
                 raise
-            staging.close()
-            with StringIO(newline=os.linesep) as stream:
-                _write_yaml_export(session_file, agent, yaml_frontmatter, stream)
-                encoded = stream.getvalue().encode("utf-8")
-                source = staging.enter_context(BytesIO(encoded))
-        destination = output_path.open("wb")
-        opened = os.fstat(destination.fileno())
+    else:
+        # Only publish a completed, closed file. Each writer cleans up its
+        # own sibling, never the indexed name or another writer's result.
+        fd, name = tempfile.mkstemp(dir=target.parent)
+        staged = Path(name)
         try:
-            with destination:
-                shutil.copyfileobj(source, destination)
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                if existing:
+                    # Require write access without truncating the old export.
+                    with os.fdopen(os.open(target, os.O_WRONLY), "wb") as old:
+                        if sys.platform == "darwin":
+                            import posix
+
+                            # COPYFILE_ACL (copyfile.h), without copying data.
+                            copy_acl = getattr(posix, "_fcopyfile")
+                            copy_acl(old.fileno(), stream.fileno(), 1)
+                    staged.chmod(existing.st_mode & 0o777)
+                _write_yaml_export(session_file, agent, yaml_frontmatter, stream)
+            staged.replace(target)
         except BaseException:
-            # Remove a partial export only if the path directly names the
-            # inode we opened. Never unlink a symlink's referent.
-            if stat.S_ISREG(opened.st_mode):
-                with suppress(FileNotFoundError):
-                    if os.path.samestat(opened, output_path.lstat()):
-                        output_path.unlink()
+            with suppress(FileNotFoundError):
+                staged.unlink()
             raise
 
     return metadata

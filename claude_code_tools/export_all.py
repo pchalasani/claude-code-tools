@@ -136,7 +136,7 @@ def extract_export_dir_from_session(session_file: Path, agent: str) -> Optional[
     Returns:
         Path to export directory, or None if cwd cannot be extracted
     """
-    cwd = extract_cwd_from_session(session_file)
+    cwd = extract_cwd_from_session(session_file, agent=agent)
     if not cwd:
         return None
     return Path(cwd) / "exported-sessions" / agent

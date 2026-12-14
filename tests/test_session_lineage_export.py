@@ -8,7 +8,6 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import BinaryIO
 
 import pytest
 
@@ -97,6 +96,7 @@ def test_export_session_on_demand_codex_rollout(
     text = exported.read_text(encoding="utf-8")
     assert "> Explain the lineage bug" in text
     assert "⏺ Codex rollouts need export_codex_session." in text
+    assert export_single_session(rollout, "codex")["status"] == "skipped"
 
 
 def test_get_continuation_lineage_exports_trimmed_codex_session(
@@ -399,8 +399,8 @@ def test_yaml_export_to_fifo_keeps_stream(tmp_path: Path) -> None:
         assert b"> Question" in reader.read()
 
 
-def test_refresh_updates_write_only_hardlink(tmp_path: Path) -> None:
-    """A refresh only needs write access and updates all names for its inode."""
+def test_refresh_replaces_write_only_hardlink(tmp_path: Path) -> None:
+    """A refresh replaces only the indexed name and preserves its mode."""
     rollout = tmp_path / ".codex" / "rollout-links.jsonl"
     records = _codex_rollout_records("links", tmp_path, "Question", "Answer")
     _write_jsonl(rollout, records)
@@ -414,60 +414,73 @@ def test_refresh_updates_write_only_hardlink(tmp_path: Path) -> None:
     _write_jsonl(rollout, records)
     try:
         assert _export_session_on_demand(rollout) == indexed
-        assert indexed.samefile(alias)
+        assert not indexed.samefile(alias)
+        assert indexed.stat().st_mode & 0o777 == 0o200
     finally:
         indexed.chmod(0o600)
-    assert "Updated reply" in parse_exported_session(alias)[1]
+        alias.chmod(0o600)
+    assert "Updated reply" in parse_exported_session(indexed)[1]
+    assert "⏺ Answer" in parse_exported_session(alias)[1]
 
 
-@pytest.mark.parametrize("replace", [False, True], ids=["partial", "replacement"])
-def test_failed_copy_cleans_only_its_output(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replace: bool
+@pytest.mark.parametrize("case", ["refresh", "race", "symlink", "no-delete"])
+def test_interrupted_refresh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
-    """A destination write failure discards only the incomplete indexed file."""
-    rollout = tmp_path / "rollout-copy-error.jsonl"
-    records = _codex_rollout_records("copy-error", tmp_path, "Question", "Answer")
-    _write_jsonl(rollout, records)
+    """A failed writer cannot damage the old export or a concurrent success."""
+    rollout = tmp_path / "rollout-error.jsonl"
+    _write_jsonl(rollout, _codex_rollout_records("error", tmp_path, "Q", "New"))
     target = tmp_path / "indexed.txt"
-    export_with_yaml_frontmatter(rollout, target, "codex")
-    valid = target.read_bytes()
+    old = tmp_path / "original" if case == "symlink" else target
+    old.write_bytes(b"previous")
+    before = old.stat()
+    if case == "symlink":
+        target.symlink_to(old)
 
-    def fail_copy(source: BinaryIO, destination: BinaryIO) -> None:
-        destination.write(b"partial")
-        if replace:
-            completed = tmp_path / "completed.txt"
-            completed.write_bytes(valid)
-            completed.replace(target)
-        raise OSError("injected destination error")
+    def interrupt(*args: object, **kwargs: object) -> None:
+        if case == "race":
+            monkeypatch.undo()
+            export_with_yaml_frontmatter(rollout, target, "codex")
+        raise OSError(errno.ENOSPC, "disk full")
 
-    monkeypatch.setattr(shutil, "copyfileobj", fail_copy)
-    with pytest.raises(OSError, match="injected destination error"):
-        export_with_yaml_frontmatter(rollout, target, "codex")
-    if replace:
-        assert target.read_bytes() == valid
+    # Interrupt publication in both the old copy and the atomic rename path.
+    monkeypatch.setattr(shutil, "copyfileobj", interrupt)
+    monkeypatch.setattr(os, "replace", interrupt)
+    acl = "everyone deny delete_child"
+    if case == "no-delete":
+        if sys.platform != "darwin":
+            pytest.skip("macOS ACL syntax")
+        subprocess.run(["chmod", "+a", acl, tmp_path], check=True)
+    try:
+        with pytest.raises(OSError):
+            export_with_yaml_frontmatter(rollout, target, "codex")
+    finally:
+        if case == "no-delete":
+            subprocess.run(["chmod", "-a", acl, tmp_path], check=True)
+    if case == "race":
+        assert "⏺ New" in parse_exported_session(target)[1]
     else:
-        assert not target.exists()
+        assert target.read_bytes() == b"previous"
+        assert old.stat().st_mtime_ns == before.st_mtime_ns
+        assert target.is_symlink() == (case == "symlink")
+    assert set(tmp_path.iterdir()) == {rollout, old, target}
 
 
-def test_failed_copy_keeps_symlink_referent(
+def test_single_write_for_refresh(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Cleanup can only remove the export path itself."""
-    rollout = tmp_path / "rollout-copy-error.jsonl"
-    records = _codex_rollout_records("copy-error", tmp_path, "Question", "Answer")
-    _write_jsonl(rollout, records)
-    existing = tmp_path / "existing.txt"
-    export_with_yaml_frontmatter(rollout, existing, "codex")
+    """Publishing needs no second transcript-sized copy."""
+    rollout = tmp_path / "rollout-space.jsonl"
+    _write_jsonl(rollout, _codex_rollout_records("space", tmp_path, "Q", "New"))
     target = tmp_path / "indexed.txt"
-    target.symlink_to(existing)
+    target.write_text("old")
 
-    def fail_copy(source: BinaryIO, destination: BinaryIO) -> None:
-        raise OSError("injected destination error")
+    def no_space(*args: object, **kwargs: object) -> None:
+        raise OSError(errno.ENOSPC, "no room for another copy")
 
-    monkeypatch.setattr(shutil, "copyfileobj", fail_copy)
-    with pytest.raises(OSError, match="injected destination error"):
-        export_with_yaml_frontmatter(rollout, target, "codex")
-    assert target.is_symlink() and target.samefile(existing)
+    monkeypatch.setattr(shutil, "copyfileobj", no_space)
+    export_with_yaml_frontmatter(rollout, target, "codex")
+    assert "⏺ New" in parse_exported_session(target)[1]
 
 
 def test_yaml_export_with_full_scratch_filesystem(
