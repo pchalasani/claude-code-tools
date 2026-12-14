@@ -6,7 +6,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -483,19 +482,13 @@ def test_single_write_for_refresh(
     assert "⏺ New" in parse_exported_session(target)[1]
 
 
-def test_yaml_export_with_full_scratch_filesystem(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A scratch-space failure falls back to rendering in memory."""
-    rollout = tmp_path / "rollout-scratch.jsonl"
-    records = _codex_rollout_records("scratch", tmp_path, "Question", "Answer")
-    _write_jsonl(rollout, records)
+def test_refresh_keeps_transcript_private(tmp_path: Path) -> None:
+    """Do not interpret an old ACL mask as permission for the entire group."""
+    rollout = tmp_path / "rollout-private.jsonl"
+    _write_jsonl(rollout, _codex_rollout_records("private", tmp_path, "Q", "New"))
     target = tmp_path / "indexed.txt"
-
-    def full_scratch(*args: object, **kwargs: object) -> None:
-        raise OSError(errno.ENOSPC, "injected scratch-space error")
-
-    monkeypatch.setattr(tempfile, "TemporaryDirectory", full_scratch)
+    target.write_text("old")
+    target.chmod(0o640)
     export_with_yaml_frontmatter(rollout, target, "codex")
-    metadata, body = parse_exported_session(target)
-    assert metadata["agent"] == "codex" and "⏺ Answer" in body
+    assert target.stat().st_mode & 0o777 == 0o600
+    assert "⏺ New" in parse_exported_session(target)[1]

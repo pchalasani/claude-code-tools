@@ -950,7 +950,8 @@ def export_with_yaml_frontmatter(
                             # COPYFILE_ACL (copyfile.h), without copying data.
                             copy_acl = getattr(posix, "_fcopyfile")
                             copy_acl(old.fileno(), stream.fileno(), 1)
-                    staged.chmod(existing.st_mode & 0o777)
+                    # Group bits can be an ACL mask, not a group grant.
+                    staged.chmod(existing.st_mode & 0o600)
                 _write_yaml_export(session_file, agent, yaml_frontmatter, stream)
             staged.replace(target)
         except BaseException:
