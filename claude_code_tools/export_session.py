@@ -882,10 +882,6 @@ def export_with_yaml_frontmatter(
     """
     Export a session with YAML front matter.
 
-    Creates an export file with:
-    1. YAML front matter containing all metadata
-    2. Conversation content
-
     Args:
         session_file: Path to session JSONL file
         output_path: Path for output file
@@ -895,7 +891,6 @@ def export_with_yaml_frontmatter(
     Returns:
         Metadata dict that was written to YAML
     """
-    # Extract metadata
     metadata = extract_session_metadata(session_file, agent)
 
     # Find original session ID if this is a derived session
@@ -904,13 +899,18 @@ def export_with_yaml_frontmatter(
         if original_id:
             metadata["original_session_id"] = original_id
 
-    # Generate YAML front matter
     yaml_frontmatter = generate_yaml_frontmatter(metadata)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    target = (
-        output_path.resolve(strict=True) if output_path.is_symlink() else output_path
-    )
+    # Resolve each parent strictly, allowing only the final file to be absent.
+    target = output_path
+    for _ in range(40):
+        target = target.parent.resolve(strict=True) / target.name
+        if not target.is_symlink():
+            break
+        target = target.parent / target.readlink()
+    else:
+        raise OSError(f"Too many symbolic links: {output_path}")
     try:
         existing = target.stat()
     except FileNotFoundError:

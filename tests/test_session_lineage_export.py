@@ -518,3 +518,25 @@ def test_dangling_link_does_not_overwrite_unrelated_file(tmp_path: Path) -> None
         export_with_yaml_frontmatter(rollout, target, "codex")
     assert unrelated.read_bytes() == b"keep"
     assert target.is_symlink()
+
+
+def test_create_through_symlink(tmp_path: Path) -> None:
+    """Follow relative symlinks even if the final file has not been created."""
+    rollout = tmp_path / "rollout-symlink.jsonl"
+    _write_jsonl(rollout, _codex_rollout_records("link", tmp_path, "Q", "A"))
+    link = tmp_path / "link.txt"
+    link.symlink_to("new.txt")
+    export_with_yaml_frontmatter(rollout, link, "codex")
+    assert link.is_symlink()
+    assert "⏺ A" in parse_exported_session(tmp_path / "new.txt")[1]
+
+
+def test_stage_in_physical_directory(tmp_path: Path) -> None:
+    """A symlink before .. changes the parent used for staging."""
+    rollout = tmp_path / "rollout-dir.jsonl"
+    _write_jsonl(rollout, _codex_rollout_records("dir", tmp_path, "Q", "A"))
+    (tmp_path / "real" / "child").mkdir(parents=True)
+    (tmp_path / "link").symlink_to("real/child")
+    target = tmp_path / "link" / ".." / "exports" / "new.txt"
+    export_with_yaml_frontmatter(rollout, target, "codex")
+    assert "⏺ A" in parse_exported_session(target)[1]
