@@ -18,6 +18,7 @@ from .logic import (
     strip_submit_suffix,
 )
 from .mode_menu import chord_label
+from .postprocess import soften_swearing
 
 if TYPE_CHECKING:
     from .app import VoiceTypeApp
@@ -45,6 +46,8 @@ class HeldNotesMixin:
         n_words = len(text.split())
         if self.cfg.strip_fillers:
             text = collapse_repeats(strip_fillers(text))
+        if self.cfg.soften_swearing:  # it can be pasted again later
+            text = soften_swearing(text)
         cap = self.cfg.held_max_words
         with self._lock:
             # A pause and resume since it arrived started a new session:

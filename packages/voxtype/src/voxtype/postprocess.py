@@ -100,11 +100,12 @@ def max_output_tokens(text: str) -> int:
     return int(1.3 * approx_tokens) + 32
 
 
+#: Each pattern's "w" group is the word replaced; text before it stays.
 _SWEARS = (
-    (re.compile(r"\bfuckin(?:g\b|'|\b)", re.IGNORECASE), "freaking"),
-    (re.compile(r"\bfuck\b", re.IGNORECASE), "hell"),
-    (re.compile(r"(?:(?<=\boh )|(?<=\boh, ))shit\b", re.IGNORECASE), "crap"),
-    (re.compile(r"\bshit\b", re.IGNORECASE), "stuff"),
+    (re.compile(r"\b(?P<w>fuckin(?:g\b|['\u2019]|\b))", re.IGNORECASE), "freaking"),
+    (re.compile(r"\b(?P<w>fuck)\b", re.IGNORECASE), "hell"),
+    (re.compile(r"\boh,?\s+(?P<w>shit)\b", re.IGNORECASE), "crap"),
+    (re.compile(r"\b(?P<w>shit)\b", re.IGNORECASE), "stuff"),
 )
 
 
@@ -120,7 +121,11 @@ def soften_swearing(text: str) -> str:
     ("what the fuck" becomes "what the hell") and "shit" as "stuff" ("oh
     shit" as "oh crap"), keeping capitals."""
     for pattern, new in _SWEARS:
-        text = pattern.sub(lambda m, new=new: _like(m.group(0), new), text)
+        text = pattern.sub(
+            lambda m, new=new: m.group(0)[: m.start("w") - m.start()]
+            + _like(m.group("w"), new),
+            text,
+        )
     return text
 
 

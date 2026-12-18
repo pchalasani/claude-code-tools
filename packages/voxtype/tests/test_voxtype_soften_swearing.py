@@ -19,6 +19,8 @@ from voxtype.postprocess import soften_swearing
         ("Fuck.", "Hell."),
         ("Oh shit, the build.", "Oh crap, the build."),
         ("oh, shit", "oh, crap"),
+        ("Oh,  shit!", "Oh,  crap!"),
+        ("this fuckin\u2019 thing", "this freaking thing"),
         ("nothing to change here", "nothing to change here"),
         ("Shitake and fuchsia stay.", "Shitake and fuchsia stay."),
     ],
