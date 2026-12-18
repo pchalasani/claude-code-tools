@@ -132,6 +132,8 @@ class Config:
             fastest for v3-int8 on Apple Silicon; 8 helps v2-fp16).
         strip_fillers: Drop standalone filler words (uh, um, ...) from
             typed text.
+        soften_swearing: Type "fucking" as "freaking", "fuck" as "hell"
+            and "shit" as "stuff", whether or not LLM cleanup ran.
         overlay: Show the floating ghost indicator while recording
             (macOS only; ignored elsewhere). The ghost is hidden while
             paused/passive — its presence IS the recording indicator.
@@ -266,6 +268,7 @@ class Config:
     parakeet_threads: int = 4
     mlx_model: str = "mlx-community/parakeet-tdt-0.6b-v3"
     strip_fillers: bool = True
+    soften_swearing: bool = False
     overlay: bool = True
     overlay_flex: float = 1.0
     overlay_speed: float = 1.0
@@ -393,12 +396,8 @@ class Config:
                 f"model id), got {self.mlx_model!r}"
             )
         for name in (
-            "strip_fillers",
-            "trailing_space",
-            "wait_for_submit",
-            "sounds",
-            "overlay",
-            "post_process",
+            "strip_fillers", "soften_swearing", "trailing_space",
+            "wait_for_submit", "sounds", "overlay", "post_process",
             "post_process_log_text",
         ):
             value = getattr(self, name)
@@ -787,6 +786,9 @@ overlay_opacity = 1.0
 
 # Remove standalone filler words (uh, um, ...) from typed text.
 strip_fillers = true
+
+# Type "fucking", "fuck" and "shit" as "freaking", "hell" and "stuff".
+soften_swearing = false
 
 # Keep the model's memory warm (parakeet-mlx only): after this many
 # minutes without a decode, quietly decode a short silent clip so the

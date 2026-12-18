@@ -25,7 +25,8 @@ from .logic import (
     strip_fillers,
     text_after_wake_word,
 )
-from .postprocess import effective_newlines, flatten_lines, strip_controls
+from .postprocess import (
+    effective_newlines, flatten_lines, soften_swearing, strip_controls)
 from .held import HeldNotesMixin
 from .recent import RecentText
 from .redecode import piece, whole_text, will_decode
@@ -867,6 +868,7 @@ class VoiceTypeApp(ConfirmMixin, HeldNotesMixin, RuntimeMixin):
                 self.cfg.post_process_provider,
             ) == "flatten":
                 text = flatten_lines(text)
+        text = soften_swearing(text) if self.cfg.soften_swearing else text
         # Record for the paste-again hotkey / clipboard BEFORE typing:
         # even text that lands in the wrong window (or is skipped as
         # stale) stays rescuable.

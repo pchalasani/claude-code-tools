@@ -588,6 +588,22 @@ def test_word_cap_asks_then_l_types_the_last_piece(gap_app, tmp_path) -> None:  
     assert app.typist.events == ["one two three four five six "]
 
 
+def test_word_cap_rescue_is_softened_too(gap_app) -> None:  # noqa: ANN001
+    """Held-back text the paste-again hotkey types later is softened."""
+    app, _ = gap_app(
+        held_max_words=5, paste_hotkey="<cmd>+<ctrl>+v", soften_swearing=True
+    )
+    app.handle_utterance("what the fuck is this")
+    app.handle_utterance("five six, send it")
+    app.flush_deliveries()
+    app._answer("last")
+    app.flush_deliveries()
+    assert app.typist.events == ["five six ", "<ENTER>"]
+    app.typist.events.clear()
+    app.paste_last()
+    assert app.typist.events == ["what the hell is this five six "]
+
+
 def test_word_cap_enter_types_everything(gap_app) -> None:  # noqa: ANN001
     app, _ = gap_app(held_max_words=3)
     app.handle_utterance("a stray call heard")
