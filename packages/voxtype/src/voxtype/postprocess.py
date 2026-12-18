@@ -100,6 +100,30 @@ def max_output_tokens(text: str) -> int:
     return int(1.3 * approx_tokens) + 32
 
 
+_SWEARS = (
+    (re.compile(r"\bfuckin(?:g\b|'|\b)", re.IGNORECASE), "freaking"),
+    (re.compile(r"\bfuck\b", re.IGNORECASE), "hell"),
+    (re.compile(r"(?:(?<=\boh )|(?<=\boh, ))shit\b", re.IGNORECASE), "crap"),
+    (re.compile(r"\bshit\b", re.IGNORECASE), "stuff"),
+)
+
+
+def _like(word: str, new: str) -> str:
+    """``new`` in the case of ``word``: all caps, capitalized, or lower."""
+    if word.isupper() and len(word) > 1:
+        return new.upper()
+    return new.capitalize() if word[:1].isupper() else new
+
+
+def soften_swearing(text: str) -> str:
+    """``text`` with "fucking" typed as "freaking", "fuck" as "hell"
+    ("what the fuck" becomes "what the hell") and "shit" as "stuff" ("oh
+    shit" as "oh crap"), keeping capitals."""
+    for pattern, new in _SWEARS:
+        text = pattern.sub(lambda m, new=new: _like(m.group(0), new), text)
+    return text
+
+
 def sanitize_output(text: str) -> str:
     """Strip template debris the model or server may leave around the text."""
     text = _THINK_RE.sub("", text)
