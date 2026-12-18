@@ -299,6 +299,11 @@ wait_for_submit = true
 # collapse 3+ word stutters ("I I I think" -> "I think")
 strip_fillers = true
 
+# Type "fucking", "fuck" and "shit" as "freaking", "hell" and "stuff"
+# ("what the fuck" -> "what the hell", "oh shit" -> "oh crap"). A plain
+# word swap on the final text, with or without LLM cleanup.
+soften_swearing = false
+
 # Optional LLM cleanup, off by default — see "Post-processing" below
 post_process = false
 post_process_provider = "s1-mini"    # s1-mini (local) | cerebras (external API)
