@@ -896,5 +896,7 @@ if __name__ == "__main__":
             sys.exit("unreadable Codex session header")
         for line in iter_codex_history_lines(path):
             sys.stdout.buffer.write(line.encode("utf-8"))
+            if not line.endswith("\n"):
+                sys.stdout.buffer.write(b"\n")
     except (OSError, CodexHistoryChainError) as exc:
         sys.exit(str(exc))
