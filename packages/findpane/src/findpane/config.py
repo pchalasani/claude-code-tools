@@ -144,10 +144,10 @@ def load(path: Path | None = None) -> Config:
         ConfigError: If the file is invalid or refers to an unknown model.
     """
     path = path or default_path()
-    if not path.exists():
-        return Config(hosts=[Host(name="local")])
     try:
         raw = tomllib.loads(path.read_text())
+    except FileNotFoundError:
+        return Config(hosts=[Host(name="local")])
     except (ValueError, OSError) as e:  # TOMLDecodeError is a ValueError
         raise ConfigError(f"{path}: {e}") from e
     top_keys = {"hosts", "models", "ranker", "summarizer", "apps", "tail_lines",

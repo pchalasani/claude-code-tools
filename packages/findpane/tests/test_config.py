@@ -142,3 +142,11 @@ def test_summarizer_false_at_the_top(tmp_path: Path) -> None:
 def test_bad_numbers_are_config_errors(tmp_path: Path, line: str) -> None:
     with pytest.raises(ConfigError):
         load(write(tmp_path, line + "\n"))
+
+
+def test_an_unreadable_config_path_is_an_error(tmp_path: Path) -> None:
+    (tmp_path / "findpane").write_text("")
+    with pytest.raises(ConfigError):
+        load(tmp_path / "findpane" / "config.toml")
+    with pytest.raises(ConfigError):
+        load(tmp_path)  # a folder, not a file
