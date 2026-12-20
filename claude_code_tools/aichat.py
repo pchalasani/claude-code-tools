@@ -3134,7 +3134,10 @@ def search(
         # Run Rust TUI (interactive - needs TTY)
         tui_args = rust_args + [out_path]
         try:
-            result = subprocess.run(tui_args)
+            # View resolves paginated Codex histories with this installation.
+            result = subprocess.run(
+                tui_args, env={**os.environ, "AICHAT_PYTHON": sys.executable}
+            )
         except Exception as e:
             print(f"Error running Rust TUI: {e}")
             try:
