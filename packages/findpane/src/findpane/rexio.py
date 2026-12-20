@@ -113,20 +113,55 @@ def focus(host: Host, session_id: str, block_id: str) -> str:
     return str(run_lua(host, code).get("window_id") or "")
 
 
-def type_text(host: Host, session_id: str, block_id: str, text: str) -> None:
+def lua_string(text: str) -> str:
+    """A Lua string literal holding ``text`` byte for byte (UTF-8 kept)."""
+    level = ""
+    while f"]{level}]" in text or text.endswith("]" + level):
+        level += "="
+    # A newline right after the opening bracket would be dropped by Lua.
+    return f"[{level}[\n{text}]{level}]"
+
+
+TYPE_LUA = """
+rex.call('session.attach', { session_id = a.session_id })
+local function call(method, args)
+  local r, err = rex.call('block.method', { session_id = a.session_id,
+    block_id = a.block_id, method = method, args = args or {} })
+  if r == nil then error(method .. ': ' .. tostring(err), 0) end
+  return r
+end
+-- Type only while the agent that reported the status is still in front:
+-- after it exits, the pane may hold a shell or an editor instead.
+local front = (call('process').foreground or {}).pid
+local here = false
+for _, rec in ipairs(call('program_status').records or {}) do
+  local app = rec.effective_app or rec.app
+  for _, want in ipairs(a.apps) do
+    if app == want and front and (rec.owner or {}).pid == front then
+      here = true
+    end
+  end
+end
+if not here then error('the agent is no longer running in that pane', 0) end
+call('write', { data = a.text })
+print(rex.json.encode({ ran = true }))
+"""
+
+
+def type_text(host: Host, session_id: str, block_id: str, text: str,
+              apps: list[str]) -> None:
     """Type ``text`` into a pane's prompt without pressing Return.
 
-    Line breaks become spaces, so the text can't submit itself.
+    Line breaks become spaces, so the text can't submit itself. Nothing is
+    typed unless one of ``apps`` is the pane's foreground program.
+
+    Raises:
+        RexError: If the agent isn't in front any more, or Rex fails.
     """
     flat = " ".join(text.split())
-    args = lua_value({"session_id": session_id, "block_id": block_id,
-                      "method": "write", "args": {"data": flat}})
-    code = (f"local a = {args}\n"
-            "rex.call('session.attach', { session_id = a.session_id })\n"
-            "local _, err = rex.call('block.method', a)\n"
-            "if err then error(err, 0) end\n"
-            "print(rex.json.encode({ ran = true }))\n")
-    run_lua(host, code)
+    a = lua_value({"session_id": session_id, "block_id": block_id,
+                   "text": flat, "apps": apps})
+    run_lua(host, f"local a = {a}\n" + TYPE_LUA)
 
 
 class Live:

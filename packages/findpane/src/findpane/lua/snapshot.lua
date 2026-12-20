@@ -14,18 +14,26 @@ local function method(sid, bid, name)
   return r
 end
 
+local function list_of(value, what)
+  -- Rex leaves an empty list out; anything else must be a list.
+  if value == nil then return {} end
+  if type(value) ~= "table" then error(what .. ": not a list", 0) end
+  return value
+end
+
 local listed, err = rex.call("session.list")
-if not listed then error("session.list: " .. tostring(err), 0) end
-for _, s in ipairs(listed.sessions or {}) do
+if type(listed) ~= "table" then error("session.list: " .. tostring(err), 0) end
+for _, s in ipairs(list_of(listed.sessions, "session.list")) do
   -- A script sees a session's blocks only after attaching to it.
   rex.call("session.attach", { session_id = s.session_id })
   local blocks, berr = rex.call("session.list_blocks",
     { session_id = s.session_id })
-  if not blocks then
+  if type(blocks) ~= "table" then
     error("session.list_blocks " .. s.session_id .. ": " .. tostring(berr), 0)
   end
-  for _, b in ipairs(blocks.blocks or {}) do
-    if b.creator_name == T then
+  for _, b in ipairs(list_of(blocks.blocks, "session.list_blocks")) do
+    -- A detached block has no window, so it can't be focused.
+    if b.creator_name == T and b.window_id and b.placement ~= "detached" then
       local status, serr = method(s.session_id, b.block_id, "program_status")
       local title = method(s.session_id, b.block_id, "title") or {}
       local pwd = method(s.session_id, b.block_id, "pwd") or {}

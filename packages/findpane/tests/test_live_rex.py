@@ -34,10 +34,20 @@ exec cat
 """
 
 
-@pytest.fixture
-def session(tmp_path: Path) -> Iterator[dict]:
+# The agent reports, then exits; a different program takes the pane (job
+# control gives it the foreground, as in an interactive shell).
+GONE = r"""
+set -m
+sh -c 'printf "\033]0;fp-test-pane\007\033]7501;state=done:app=claude-code\033\\"'
+echo "Refactoring the zebra-crossing parser in widgets.py"
+sleep 1
+cat
+"""
+
+
+def start(tmp_path: Path, agent: str) -> Iterator[dict]:
     script = tmp_path / "agent.sh"
-    script.write_text(AGENT)
+    script.write_text(agent)
     label = f"findpane-test-{uuid.uuid4().hex[:6]}"
     out = subprocess.run([REX, "new", label, "--json", "--", "sh", str(script)],
                          capture_output=True, text=True, check=True).stdout
@@ -53,6 +63,16 @@ def session(tmp_path: Path) -> Iterator[dict]:
         yield {"session_id": sid, "label": label, "pane": panes[0]}
     finally:
         subprocess.run([REX, "kill", sid], capture_output=True, check=False)
+
+
+@pytest.fixture
+def session(tmp_path: Path) -> Iterator[dict]:
+    yield from start(tmp_path, AGENT)
+
+
+@pytest.fixture
+def gone(tmp_path: Path) -> Iterator[dict]:
+    yield from start(tmp_path, GONE)
 
 
 def run(capsys: pytest.CaptureFixture, *args: str) -> dict:
@@ -131,3 +151,15 @@ def test_lua_shell_quoting_survives_a_real_shell() -> None:
             "local r = rex.exec({ 'sh', '-c', 'printf %s ' .. shell_quote(t) })\n"
             "print(rex.json.encode({ ran = true, out = r.stdout }))\n")
     assert rexio.run_lua(Host("local"), code)["out"] == task
+
+
+def test_nothing_is_typed_once_the_agent_has_left(gone: dict) -> None:
+    time.sleep(1.5)
+    p = gone["pane"]
+    with pytest.raises(rexio.RexError, match="no longer running"):
+        rexio.type_text(Host("local"), p["session_id"], p["block_id"],
+                        "should-not-appear", ["claude-code"])
+    screen = subprocess.run([REX, "capture", "-s", p["session_id"], "-b",
+                             p["block_id"], "--trim"], capture_output=True,
+                            text=True, check=False).stdout
+    assert "should-not-appear" not in screen

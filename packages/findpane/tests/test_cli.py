@@ -56,3 +56,29 @@ def test_a_snapshot_without_panes_is_an_error(tmp_path: Path) -> None:
         rexio.snapshot(Host("x", rex=fake_rex(tmp_path, '{"ran": true}')))
     assert rexio.snapshot(
         Host("x", rex=fake_rex(tmp_path, '{"ran": true, "panes": {}}'))) == []
+
+
+def test_lua_keeps_unicode_and_the_config_path(
+        tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    text = lua_text(["/Users/André/bin/findpane", "a]]b"], "cmd+j", False)
+    assert "/Users/André/bin/findpane" in text and "a]]b" in text
+    cfg = tmp_path / "my.toml"
+    cfg.write_text("")
+    assert main(["--config", str(cfg), "lua"]) == 0
+    assert str(cfg.resolve()) in capsys.readouterr().out
+
+
+def test_lua_strings_round_trip_through_rex() -> None:
+    import os
+    import shutil
+    import subprocess
+
+    from findpane.rexio import lua_string
+
+    if not shutil.which("rex") or not os.environ.get("REX_SERVER"):
+        pytest.skip("no Rex server here")
+    for s in ["André", "a]]b", "x]", "]=]", "\nlead", "q'\"\\"]:
+        code = f"print(rex.json.encode({{ v = {lua_string(s)} }}))"
+        out = subprocess.run(["rex", "do", "-e", code], capture_output=True,
+                             text=True, check=True).stdout
+        assert json.loads(out)["v"] == s

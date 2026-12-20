@@ -137,7 +137,8 @@ def cmd_focus(cfg: Config, args: argparse.Namespace) -> int:
     try:
         window = rexio.focus(host, card.session_id, card.block_id)
         if args.type:
-            rexio.type_text(host, card.session_id, card.block_id, args.type)
+            rexio.type_text(host, card.session_id, card.block_id, args.type,
+                            cfg.apps)
     except rexio.RexError as e:
         out = {"ran": True, "error": str(e)}
         print(json.dumps(out) if args.json else f"findpane: {e}")
@@ -153,18 +154,23 @@ def cmd_focus(cfg: Config, args: argparse.Namespace) -> int:
 def lua_text(command: list[str], key: str, type_task: bool) -> str:
     """The Rex config file that adds the Find Pane action."""
     text = lua_source("action")
-    words = ", ".join(json.dumps(w) for w in command)
+    words = ", ".join(rexio.lua_string(w) for w in command)
     text = text.replace('{ "@FINDPANE@" }', "{ " + words + " }")
     text = text.replace("@TYPE_TASK@", "true" if type_task else "false")
     # ssh hands its arguments to the remote shell, so they must be quoted.
     remote = Path(command[0]).name == "ssh"
     text = text.replace("@QUOTE@", "true" if remote else "false")
-    return text.replace("@KEY@", key)
+    return text.replace('"@KEY@"', rexio.lua_string(key))
 
 
 def cmd_lua(cfg: Config, args: argparse.Namespace) -> int:
-    command = args.command.split() if args.command else [
-        shutil.which("findpane") or sys.argv[0]]
+    if args.command:
+        command = args.command.split()
+    else:
+        command = [shutil.which("findpane") or sys.argv[0]]
+        if args.config:
+            # Rex must read the same config this command did.
+            command += ["--config", str(args.config.expanduser().resolve())]
     text = lua_text(command, args.key, args.type_task)
     if not args.install:
         print(text, end="")
