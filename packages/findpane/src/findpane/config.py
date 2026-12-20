@@ -113,8 +113,8 @@ def _take(table: dict, allowed: set[str], where: str) -> dict:
 
 
 def _number(table: dict, key: str, default: float, kind: type, least: float,
-            where: str = "") -> Any:
-    """``table[key]`` as a number of ``kind``, at least ``least``.
+            where: str = "", most: float = 10_000) -> Any:
+    """``table[key]`` as a number of ``kind``, from ``least`` to ``most``.
 
     Raises:
         ConfigError: If it isn't such a number.
@@ -126,8 +126,8 @@ def _number(table: dict, key: str, default: float, kind: type, least: float,
         raise ConfigError(f"{name}: must be a number, not {value!r}")
     if kind is int and value != int(value):
         raise ConfigError(f"{name}: must be a whole number")
-    if value < least:
-        raise ConfigError(f"{name}: must be at least {least}")
+    if not least <= value <= most:
+        raise ConfigError(f"{name}: must be from {least} to {most}")
     try:
         return kind(value)
     except OverflowError as e:
@@ -148,7 +148,7 @@ def load(path: Path | None = None) -> Config:
         return Config(hosts=[Host(name="local")])
     try:
         raw = tomllib.loads(path.read_text())
-    except (tomllib.TOMLDecodeError, OSError) as e:
+    except (ValueError, OSError) as e:  # TOMLDecodeError is a ValueError
         raise ConfigError(f"{path}: {e}") from e
     top_keys = {"hosts", "models", "ranker", "summarizer", "apps", "tail_lines",
                 "top", "min_score", "state_dir"}
@@ -210,7 +210,7 @@ def load(path: Path | None = None) -> Config:
         cfg.apps = apps
     cfg.tail_lines = _number(raw, "tail_lines", cfg.tail_lines, int, 1)
     cfg.top = _number(raw, "top", cfg.top, int, 1)
-    cfg.min_score = _number(raw, "min_score", cfg.min_score, float, 0)
+    cfg.min_score = _number(raw, "min_score", cfg.min_score, float, 0, most=1)
     if "state_dir" in raw:
         cfg.state_dir = Path(raw["state_dir"]).expanduser()
     return cfg

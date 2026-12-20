@@ -74,7 +74,7 @@ Every setting:
 | `models.NAME` | — | `base_url`, `model`, `api_key_env`, `timeout`, `extra_body`. |
 | `tail_lines` | 100 | Lines of screen read per card. |
 | `top` | 3 | Matches to show. |
-| `min_score` | 0.5 | Below this the list leads with "Start a new session". |
+| `min_score` | 0.5 | 0 to 1; below this the list leads with "Start a new session". |
 | `state_dir` | `~/.local/state/findpane` | Where the cards live. |
 
 Keep the cards fresh with a long-running refresh, for example in a Rex pane
