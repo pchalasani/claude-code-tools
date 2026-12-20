@@ -34,15 +34,23 @@ local function findpane(args)
   return nil, "findpane failed: " .. why:sub(1, 300)
 end
 
+-- A prompt with no answer: fine if the person backed out, an error otherwise.
+local function quiet(why, detail)
+  if why == "cancelled" or why == "timeout" then return end
+  error("findpane: the palette couldn't ask (" .. tostring(why) .. ") "
+    .. tostring(detail or ""), 0)
+end
+
 rex.action{
   name = "findpane",
   title = "Find Pane…",
   run = function(ctx)
-    local task = rex.ui.input{
+    local task, why, detail = rex.ui.input{
       title = "What do you need to do?",
       placeholder = "e.g. the release notes for the new parser",
     }
-    if not task or task:match("^%s*$") then return end
+    if not task then return quiet(why, detail) end
+    if task:match("^%s*$") then return end
 
     -- "--" so a task that starts with a dash isn't read as an option.
     local res, err = findpane({ "rank", "--json", "--", task })
@@ -70,8 +78,8 @@ rex.action{
       table.insert(items, 1, new)
     end
 
-    local choice = rex.ui.pick{ title = "Jump to", items = items }
-    if not choice then return end
+    local choice, pwhy, pdetail = rex.ui.pick{ title = "Jump to", items = items }
+    if not choice then return quiet(pwhy, pdetail) end
     if choice == "@new" then
       rex.client.queue("session.new")
       return

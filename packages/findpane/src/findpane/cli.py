@@ -148,14 +148,15 @@ def cmd_focus(cfg: Config, args: argparse.Namespace) -> int:
     try:
         window = rexio.focus(host, card.session_id, card.block_id)
         if args.type:
+            # Only the agent the card is about, not another one started since.
             rexio.type_text(host, card.session_id, card.block_id, args.type,
-                            cfg.apps)
+                            [card.app])
     except rexio.RexError as e:
         out = {"ran": True, "error": str(e)}
         print(json.dumps(out) if args.json else f"findpane: {e}")
         return 1
     out = {"ran": True, "error": None, "host": card.host,
-           "session_id": card.session_id, "window_id": window or card.window_id,
+           "session_id": card.session_id, "window_id": window,
            "block_id": card.block_id}
     print(json.dumps(out) if args.json else
           f"Focused {name(card)} in session {card.session} on {card.host}")

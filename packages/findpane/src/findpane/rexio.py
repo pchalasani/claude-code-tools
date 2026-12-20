@@ -104,12 +104,15 @@ def focus(host: Host, session_id: str, block_id: str) -> str:
             "rex.call('session.attach', { session_id = a.session_id })\n"
             "local _, err = rex.call('session.focus_block', a)\n"
             "if err then error(err, 0) end\n"
-            "local window = ''\n"
-            "local got = rex.call('session.list_blocks',"
-            " { session_id = a.session_id }) or {}\n"
+            "local window\n"
+            "local got, lerr = rex.call('session.list_blocks',"
+            " { session_id = a.session_id })\n"
+            "if not got then error('session.list_blocks: ' .. tostring(lerr), 0)"
+            " end\n"
             "for _, b in ipairs(got.blocks or {}) do\n"
-            "  if b.block_id == a.block_id then window = b.window_id or '' end\n"
+            "  if b.block_id == a.block_id then window = b.window_id end\n"
             "end\n"
+            "if not window then error('the pane is not in a tab', 0) end\n"
             "print(rex.json.encode({ ran = true, window_id = window }))\n")
     return str(run_lua(host, code).get("window_id") or "")
 

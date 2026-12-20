@@ -222,7 +222,10 @@ def refresh(cfg: Config, store: Store, servers: Servers,
                      summary=tail[-SUMMARY_CHARS:], refreshed_at=_now())
             if summarize and host.summarizer and tail:
                 try:
-                    text = summarize(host, c, tail).strip()
+                    # Drop text that can't be written out, such as lone
+                    # surrogates a model escaped into its JSON.
+                    text = summarize(host, c, tail).strip().encode(
+                        "utf-8", "replace").decode("utf-8")
                     if text:
                         c.summary, c.summarized = text, True
                 except Exception as e:  # noqa: BLE001 - keep the tail instead

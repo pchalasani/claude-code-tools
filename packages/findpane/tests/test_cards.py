@@ -235,3 +235,14 @@ def test_a_record_left_by_an_exited_agent_does_not_count() -> None:
     assert agent_pane(p, APPS) is None
     p["foreground_pid"] = 100
     assert agent_pane(p, APPS) is not None
+
+
+def test_a_summary_that_cannot_be_written_out_is_cleaned(tmp_path: Path) -> None:
+    cfg = config(tmp_path, "moby")
+    cfg.hosts[0].summarizer = "local"
+    srv = Servers({"moby": [pane()]}, {"block:1": "tail"})
+    refresh(cfg, Store(tmp_path / "c.json"), srv,
+            summarize=lambda h, c, t: "ok \ud800 text")
+    summary = Store(tmp_path / "c.json").load()["moby/block:1"].summary
+    summary.encode("utf-8")
+    assert summary.startswith("ok")
