@@ -1,0 +1,185 @@
+"""The findpane config file (TOML), with defaults for every setting.
+
+Without a file, findpane watches the local Rex server and ranks panes by the
+words they share with the task, so it works with no model at all.
+"""
+
+from __future__ import annotations
+
+import os
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+DEFAULT_APPS = ["claude-code", "codex", "pi"]
+RANKERS = ("words", "llm", "sysone")
+
+
+class ConfigError(ValueError):
+    """The config file can't be used; the message says why."""
+
+
+@dataclass
+class Model:
+    """An OpenAI-compatible chat endpoint.
+
+    Attributes:
+        name: The profile's name in the config file.
+        base_url: Address up to and including ``/v1``.
+        model: Model id; empty means the first one the server lists.
+        api_key_env: Environment variable holding the API key, if any.
+        timeout: Seconds to wait for an answer.
+        extra_body: More fields for every request, such as
+            ``{"reasoning_effort": "low"}`` to keep a reasoning model quick.
+    """
+
+    name: str
+    base_url: str
+    model: str = ""
+    api_key_env: str | None = None
+    timeout: float = 60.0
+    extra_body: dict = field(default_factory=dict)
+
+
+@dataclass
+class Host:
+    """A Rex server to watch.
+
+    Attributes:
+        name: Short name shown next to its panes.
+        ssh: SSH destination to run ``rex`` on; None for this machine.
+        rex: The rex executable on that machine.
+        summarizer: Model profile that writes this host's cards, or None to
+            keep the trimmed tail as the card (``summarizer = false`` in the
+            file).
+        private: Keep this host's screens away from every model: no summary,
+            and model rankers see only the pane's name, session and folder.
+    """
+
+    name: str
+    ssh: str | None = None
+    rex: str = "rex"
+    summarizer: str | None = None
+    private: bool = False
+
+
+@dataclass
+class Ranker:
+    """How panes are ranked against a task.
+
+    Attributes:
+        kind: ``words`` (shared words, no model), ``llm`` (a model profile)
+            or ``sysone`` (a decision model through the sysone package).
+        model: Model profile, for ``llm``.
+        backend: sysone backend name or URL, for ``sysone``.
+    """
+
+    kind: str = "words"
+    model: str | None = None
+    backend: str = "jev"
+
+
+@dataclass
+class Config:
+    """Everything findpane reads from its config file."""
+
+    hosts: list[Host]
+    models: dict[str, Model] = field(default_factory=dict)
+    ranker: Ranker = field(default_factory=Ranker)
+    summarizer: str | None = None
+    apps: list[str] = field(default_factory=lambda: list(DEFAULT_APPS))
+    tail_lines: int = 100
+    top: int = 3
+    min_score: float = 0.5
+    state_dir: Path = field(
+        default_factory=lambda: Path("~/.local/state/findpane").expanduser())
+
+
+def default_path() -> Path:
+    """The config file findpane reads: ``$FINDPANE_CONFIG`` or the XDG path."""
+    if env := os.environ.get("FINDPANE_CONFIG"):
+        return Path(env).expanduser()
+    base = os.environ.get("XDG_CONFIG_HOME") or "~/.config"
+    return Path(base).expanduser() / "findpane" / "config.toml"
+
+
+def _take(table: dict, allowed: set[str], where: str) -> dict:
+    extra = sorted(set(table) - allowed)
+    if extra:
+        raise ConfigError(f"{where}: unknown key(s): {', '.join(extra)}")
+    return table
+
+
+def load(path: Path | None = None) -> Config:
+    """Read the config file, or the defaults when it doesn't exist.
+
+    Args:
+        path: The file; ``default_path()`` when None.
+
+    Raises:
+        ConfigError: If the file is invalid or refers to an unknown model.
+    """
+    path = path or default_path()
+    if not path.exists():
+        return Config(hosts=[Host(name="local")])
+    try:
+        raw = tomllib.loads(path.read_text())
+    except (tomllib.TOMLDecodeError, OSError) as e:
+        raise ConfigError(f"{path}: {e}") from e
+    top_keys = {"hosts", "models", "ranker", "summarizer", "apps", "tail_lines",
+                "top", "min_score", "state_dir"}
+    _take(raw, top_keys, str(path))
+
+    models = {}
+    for name, m in (raw.get("models") or {}).items():
+        _take(m, {"base_url", "model", "api_key_env", "timeout", "extra_body"},
+              f"models.{name}")
+        if "base_url" not in m:
+            raise ConfigError(f"models.{name}: base_url is required")
+        models[name] = Model(name=name, base_url=m["base_url"].rstrip("/"),
+                             model=m.get("model", ""),
+                             api_key_env=m.get("api_key_env"),
+                             timeout=float(m.get("timeout", 60.0)),
+                             extra_body=dict(m.get("extra_body") or {}))
+
+    def model_ref(name: str | None, where: str) -> str | None:
+        if name is not None and name not in models:
+            raise ConfigError(f"{where}: no model profile named {name!r}")
+        return name
+
+    summarizer = model_ref(raw.get("summarizer"), "summarizer")
+    hosts, seen = [], set()
+    for h in raw.get("hosts") or [{"name": "local"}]:
+        _take(h, {"name", "ssh", "rex", "summarizer", "private"}, "hosts")
+        name = h.get("name")
+        if not name:
+            raise ConfigError("hosts: every host needs a name")
+        if name in seen:
+            raise ConfigError(f"hosts: {name!r} is listed twice")
+        seen.add(name)
+        private = bool(h.get("private", False))
+        own = h.get("summarizer", summarizer)
+        if private or own is False:
+            own = None
+        hosts.append(Host(name=name, ssh=h.get("ssh"), rex=h.get("rex", "rex"),
+                          summarizer=model_ref(own, f"hosts.{name}"),
+                          private=private))
+
+    r = _take(raw.get("ranker") or {}, {"kind", "model", "backend"}, "ranker")
+    ranker = Ranker(kind=r.get("kind", "words"), model=r.get("model"),
+                    backend=r.get("backend", "jev"))
+    if ranker.kind not in RANKERS:
+        raise ConfigError(f"ranker: kind must be one of {', '.join(RANKERS)}")
+    if ranker.kind == "llm" and not ranker.model:
+        raise ConfigError("ranker: kind 'llm' needs model = a model profile")
+    model_ref(ranker.model, "ranker")
+
+    cfg = Config(hosts=hosts, models=models, ranker=ranker, summarizer=summarizer)
+    if "apps" in raw:
+        cfg.apps = list(raw["apps"])
+    cfg.tail_lines = int(raw.get("tail_lines", cfg.tail_lines))
+    cfg.top = int(raw.get("top", cfg.top))
+    cfg.min_score = float(raw.get("min_score", cfg.min_score))
+    if "state_dir" in raw:
+        cfg.state_dir = Path(raw["state_dir"]).expanduser()
+    return cfg

@@ -1,0 +1,120 @@
+"""End to end against the local Rex server, in a throwaway session.
+
+The session runs a stand-in agent: a script that reports itself as Claude Code
+with OSC 7501, prints some work, then echoes what it is typed. The session is
+killed afterwards. Skipped when there is no Rex server here.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import time
+import uuid
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from findpane import rexio
+from findpane.cli import main
+from findpane.config import Host
+
+REX = shutil.which("rex") or "rex"
+pytestmark = pytest.mark.skipif(
+    not shutil.which("rex") or not os.environ.get("REX_SERVER"),
+    reason="no Rex server here")
+
+AGENT = r"""
+printf '\033]0;fp-test-pane\007'
+printf '\033]7501;state=idle:app=claude-code\033\\'
+echo "Refactoring the zebra-crossing parser in widgets.py"
+echo "Tests for the zebra tokenizer now pass"
+exec cat
+"""
+
+
+@pytest.fixture
+def session(tmp_path: Path) -> Iterator[dict]:
+    script = tmp_path / "agent.sh"
+    script.write_text(AGENT)
+    label = f"findpane-test-{uuid.uuid4().hex[:6]}"
+    out = subprocess.run([REX, "new", label, "--json", "--", "sh", str(script)],
+                         capture_output=True, text=True, check=True).stdout
+    sid = json.loads(out)["session_id"]
+    panes: list[dict] = []
+    try:
+        for _ in range(50):
+            panes = [p for p in rexio.snapshot(Host("local"))
+                     if p["session_id"] == sid]
+            if panes and panes[0]["records"]:
+                break
+            time.sleep(0.2)
+        yield {"session_id": sid, "label": label, "pane": panes[0]}
+    finally:
+        subprocess.run([REX, "kill", sid], capture_output=True, check=False)
+
+
+def run(capsys: pytest.CaptureFixture, *args: str) -> dict:
+    code = main(list(args))
+    out = capsys.readouterr().out.strip().splitlines()[-1]
+    data = json.loads(out)
+    assert data["ran"] is True
+    return {"code": code, **data}
+
+
+def test_snapshot_sees_the_agent_pane(session: dict) -> None:
+    p = session["pane"]
+    assert p["session"] == session["label"]
+    assert p["title"] == "fp-test-pane"
+    assert p["records"][0]["app"] == "claude-code"
+    assert p["records"][0]["state"] == "idle"
+
+
+def test_tails_reads_the_end_of_the_screen(session: dict) -> None:
+    p = session["pane"]
+    got = rexio.tails(Host("local"), [(p["session_id"], p["block_id"])], 5)
+    assert "zebra tokenizer" in got[p["block_id"]]
+
+
+def test_refresh_rank_focus_and_type(session: dict, tmp_path: Path,
+                                     capsys: pytest.CaptureFixture) -> None:
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(f'state_dir = "{tmp_path}"\n[[hosts]]\nname = "here"\n')
+    rep = run(capsys, "--config", str(cfg), "refresh", "--json")
+    assert rep["code"] == 0 and rep["hosts"]["here"]["ok"]
+
+    res = run(capsys, "--config", str(cfg), "rank", "--json",
+              "the zebra parser is failing on crossings")
+    top = res["matches"][0]
+    assert top["session_id"] == session["session_id"]
+    assert top["name"] == "fp-test-pane" and res["confident"]
+
+    f = run(capsys, "--config", str(cfg), "focus", "--json", top["id"],
+            "--type", "hello-from-findpane")
+    assert f["code"] == 0 and f["error"] is None
+    assert f["window_id"].startswith("window:")
+    time.sleep(0.5)
+    screen = subprocess.run([REX, "capture", "-s", session["session_id"],
+                             "-b", top["block_id"], "--trim"],
+                            capture_output=True, text=True, check=False).stdout
+    assert "hello-from-findpane" in screen
+
+
+def test_an_unreachable_host_is_reported(tmp_path: Path,
+                                         capsys: pytest.CaptureFixture) -> None:
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(f'state_dir = "{tmp_path}"\n[[hosts]]\nname = "gone"\n'
+                   'rex = "/nonexistent/rex"\n')
+    rep = run(capsys, "--config", str(cfg), "refresh", "--json")
+    assert rep["code"] == 1 and rep["hosts"]["gone"]["ok"] is False
+
+
+def test_lua_file_passes_rex_config_check(tmp_path: Path,
+                                          capsys: pytest.CaptureFixture) -> None:
+    path = tmp_path / "findpane.lua"
+    assert main(["lua", "--install", str(path), "--type-task"]) == 0
+    r = subprocess.run([REX, "config", "check", str(path)], capture_output=True,
+                       text=True, check=False)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "actions: 1" in r.stdout and "bindings: 1" in r.stdout

@@ -9,6 +9,7 @@ resolution-markers = [
 [manifest]
 members = [
     "claude-code-tools",
+    "findpane",
     "jev-prose",
     "visual-brief",
     "voxtype",
@@ -605,6 +606,21 @@ sdist = { url = "https://files.pythonhosted.org/packages/53/55/1e19b2b56a24a4b94
 wheels = [
     { url = "https://files.pythonhosted.org/packages/88/61/df1d9db18f188d0ae648956a1decadc0e3b77d0571474370fd01f28a82b1/filelock-3.31.1-py3-none-any.whl", hash = "sha256:9ea33146c780161bf67cb20c7cb26b651566820d65ad8dfdd79422602a2dcfc0", size = 97189, upload-time = "2026-07-20T03:14:31.307Z" },
 ]
+
+[[package]]
+name = "findpane"
+version = "0.1.0"
+source = { editable = "packages/findpane" }
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+]
+
+[package.metadata]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = ">=9.0.1" }]
 
 [[package]]
 name = "fire"

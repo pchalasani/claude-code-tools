@@ -1,0 +1,87 @@
+-- findpane for Rex: press a key, say what you need to do, and jump to the
+-- agent pane that is already working on it.
+--
+-- Written by `findpane lua --install`. Load it from ~/.config/rex/init.lua with
+--   require("findpane")
+-- then run `rex config reload`.
+
+-- The findpane command. To keep the cards on another machine, run it there:
+--   local FINDPANE = { "ssh", "moby", "findpane" }
+local FINDPANE = { "@FINDPANE@" }
+-- Paste the task into the chosen pane (without pressing Return).
+local TYPE_TASK = @TYPE_TASK@
+local KEY = "@KEY@"
+
+local function findpane(args)
+  local argv = {}
+  for _, a in ipairs(FINDPANE) do argv[#argv + 1] = a end
+  for _, a in ipairs(args) do argv[#argv + 1] = a end
+  local r, err = rex.exec(argv, { timeout = 90 })
+  if not r then return nil, err end
+  local ok, data = pcall(rex.json.decode, r.stdout or "")
+  if ok and type(data) == "table" and data.ran == true then
+    if data.error and not data.matches and not data.session_id then
+      return nil, data.error
+    end
+    return data
+  end
+  local why = (r.stderr ~= "" and r.stderr) or r.stdout or ""
+  return nil, "findpane failed: " .. why:sub(1, 300)
+end
+
+rex.action{
+  name = "findpane",
+  title = "Find Pane…",
+  run = function(ctx)
+    local task = rex.ui.input{
+      title = "What do you need to do?",
+      placeholder = "e.g. the release notes for the new parser",
+    }
+    if not task or task:match("^%s*$") then return end
+
+    local res, err = findpane({ "rank", "--json", task })
+    if not res then error(err, 0) end
+
+    local items = {}
+    for _, m in ipairs(res.matches or {}) do
+      items[#items + 1] = {
+        id = m.id,
+        title = m.name,
+        subtitle = m.blurb,
+        detail = string.format("%s · %d%%", m.host, math.floor(m.score * 100 + 0.5)),
+        icon = "terminal",
+      }
+    end
+    local new = {
+      id = "@new",
+      title = "Start a new session",
+      subtitle = res.confident and "" or "No pane looks like a good fit",
+      icon = "plus",
+    }
+    if res.confident then
+      items[#items + 1] = new
+    else
+      table.insert(items, 1, new)
+    end
+
+    local choice = rex.ui.pick{ title = "Jump to", items = items }
+    if not choice then return end
+    if choice == "@new" then
+      rex.client.queue("session.new")
+      return
+    end
+
+    local args = { "focus", "--json", choice }
+    if TYPE_TASK then
+      args[#args + 1] = "--type"
+      args[#args + 1] = task
+    end
+    local f, ferr = findpane(args)
+    if not f then error(ferr, 0) end
+    local where = { session_id = f.session_id }
+    if f.window_id and f.window_id ~= "" then where.window_id = f.window_id end
+    rex.client.queue("session.select", where)
+  end,
+}
+
+if KEY ~= "" then rex.bind(KEY, "findpane") end
