@@ -11,11 +11,19 @@ local FINDPANE = { "@FINDPANE@" }
 -- Paste the task into the chosen pane (without pressing Return).
 local TYPE_TASK = @TYPE_TASK@
 local KEY = "@KEY@"
+-- True when FINDPANE runs through ssh, whose remote shell reads the arguments.
+local QUOTE = @QUOTE@
+
+local function shell_quote(s)
+  return "'" .. s:gsub("'", "'\\''") .. "'"
+end
 
 local function findpane(args)
   local argv = {}
   for _, a in ipairs(FINDPANE) do argv[#argv + 1] = a end
-  for _, a in ipairs(args) do argv[#argv + 1] = a end
+  for _, a in ipairs(args) do
+    argv[#argv + 1] = QUOTE and shell_quote(a) or a
+  end
   local r, err = rex.exec(argv, { timeout = 90 })
   if not r then return nil, err end
   local ok, data = pcall(rex.json.decode, r.stdout or "")

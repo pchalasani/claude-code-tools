@@ -169,3 +169,51 @@ def test_a_failed_summary_falls_back_to_the_tail(tmp_path: Path) -> None:
     rep = refresh(cfg, Store(tmp_path / "c.json"), srv, summarize=broken)
     assert Store(tmp_path / "c.json").load()["moby/block:1"].summary == "raw tail"
     assert "model down" in rep["hosts"]["moby"]["error"]
+
+
+def test_a_pane_rex_could_not_read_keeps_its_card(tmp_path: Path) -> None:
+    cfg = config(tmp_path, "moby")
+    store = Store(tmp_path / "cards.json")
+    srv = Servers({"moby": [pane("block:1")]}, {"block:1": "work"})
+    refresh(cfg, store, srv)
+    broken = pane("block:1")
+    broken.update(records=[], failed="program_status: busy")
+    srv.panes["moby"] = [broken]
+    rep = refresh(cfg, store, srv)
+    assert "busy" in rep["hosts"]["moby"]["error"]
+    assert store.load()["moby/block:1"].summary == "work"
+
+
+def test_an_unread_screen_keeps_the_old_card_and_retries(tmp_path: Path) -> None:
+    cfg = config(tmp_path, "moby")
+    store = Store(tmp_path / "cards.json")
+    srv = Servers({"moby": [pane("block:1")]}, {"block:1": "first"})
+    refresh(cfg, store, srv)
+
+    later = pane("block:1", at="2026-12-20T12:00:00Z")
+    srv.panes["moby"] = [later]
+    srv.tails = lambda host, wanted, lines: {}  # type: ignore[method-assign]
+    rep = refresh(cfg, store, srv)
+    assert rep["hosts"]["moby"]["rebuilt"] == 0
+    assert "couldn't be read" in rep["hosts"]["moby"]["error"]
+    kept = store.load()["moby/block:1"]
+    assert kept.summary == "first" and kept.status_at == "2026-12-20T10:00:00Z"
+
+    srv.tails = lambda host, wanted, lines: {"block:1": "second"}  # type: ignore[method-assign]
+    refresh(cfg, store, srv)
+    assert store.load()["moby/block:1"].summary == "second"
+
+
+def test_a_moved_pane_follows_its_new_session(tmp_path: Path) -> None:
+    cfg = config(tmp_path, "moby")
+    store = Store(tmp_path / "cards.json")
+    srv = Servers({"moby": [pane("block:1")]}, {"block:1": "work"})
+    refresh(cfg, store, srv)
+    moved = pane("block:1")
+    moved.update(session_id="session:new", session="other", window_id="window:8")
+    srv.panes["moby"] = [moved]
+    rep = refresh(cfg, store, srv)
+    c = store.load()["moby/block:1"]
+    assert rep["hosts"]["moby"]["rebuilt"] == 0
+    assert (c.session_id, c.session, c.window_id) == (
+        "session:new", "other", "window:8")

@@ -107,7 +107,10 @@ def cmd_rank(cfg: Config, args: argparse.Namespace) -> int:
     task = " ".join(args.task).strip()
     if not task:
         raise SystemExit("findpane: say what you need to do")
-    cards = list(store_for(cfg).load().values())
+    # Cards of a host no longer in the config are left out: its privacy
+    # setting is gone with it.
+    hosts = {h.name for h in cfg.hosts}
+    cards = [c for c in store_for(cfg).load().values() if c.host in hosts]
     res, error = rank_cards(cfg, task, cards)
     if args.json:
         print(json.dumps(rank_json(res, error)))
@@ -153,6 +156,9 @@ def lua_text(command: list[str], key: str, type_task: bool) -> str:
     words = ", ".join(json.dumps(w) for w in command)
     text = text.replace('{ "@FINDPANE@" }', "{ " + words + " }")
     text = text.replace("@TYPE_TASK@", "true" if type_task else "false")
+    # ssh hands its arguments to the remote shell, so they must be quoted.
+    remote = Path(command[0]).name == "ssh"
+    text = text.replace("@QUOTE@", "true" if remote else "false")
     return text.replace("@KEY@", key)
 
 

@@ -68,7 +68,10 @@ def lua_value(value: object) -> str:
 
 
 def snapshot(host: Host) -> list[dict]:
-    """Every terminal pane on ``host`` with its title, folder and status."""
+    """Every terminal pane on ``host`` with its title, folder and status.
+
+    A pane whose status couldn't be read has ``failed`` set to the reason.
+    """
     data = run_lua(host, lua_source("snapshot"))
     panes = data.get("panes")
     # An empty Lua table encodes as {}: no panes.

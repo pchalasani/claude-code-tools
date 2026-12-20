@@ -118,3 +118,16 @@ def test_lua_file_passes_rex_config_check(tmp_path: Path,
                        text=True, check=False)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "actions: 1" in r.stdout and "bindings: 1" in r.stdout
+
+
+def test_lua_shell_quoting_survives_a_real_shell() -> None:
+    from findpane.cli import lua_text
+
+    text = lua_text(["ssh", "h", "findpane"], "", False)
+    start = text.index("local function shell_quote")
+    func = text[start:text.index("end\n", start) + 4]
+    task = "it's $(touch nope); `echo hi` \"q\" & done"
+    code = (func + f"local t = {rexio.lua_value(task)}\n"
+            "local r = rex.exec({ 'sh', '-c', 'printf %s ' .. shell_quote(t) })\n"
+            "print(rex.json.encode({ ran = true, out = r.stdout }))\n")
+    assert rexio.run_lua(Host("local"), code)["out"] == task

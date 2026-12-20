@@ -162,20 +162,35 @@ def refresh(cfg: Config, store: Store, servers: Servers,
         except Exception as e:  # noqa: BLE001 - one host must not stop the rest
             rep.update(ok=False, error=str(e))
             continue
-        live, todo = set(), []
+        live, todo, errors = set(), [], []
         for p in panes:
+            cid = f"{host.name}/{p['block_id']}"
+            if p.get("failed"):
+                # Rex couldn't say what runs there: keep what we knew.
+                if cid in cards:
+                    live.add(cid)
+                errors.append(f"{cid}: {p['failed']}")
+                continue
             info = agent_pane(p, cfg.apps)
             if info is None:
                 continue
-            cid = f"{host.name}/{p['block_id']}"
             live.add(cid)
             rep["agents"] += 1
-            if needs_refresh(p, info, cards.get(cid)):
+            old = cards.get(cid)
+            if old is not None:
+                # Panes keep their ids when moved, so follow them every time.
+                old.session_id = p["session_id"]
+                old.session = p.get("session") or ""
+                old.window_id = p.get("window_id") or ""
+                old.label = p.get("label") or ""
+                old.cwd, old.state = info["cwd"], info["state"]
+            if needs_refresh(p, info, old):
                 todo.append((cid, p, info))
         for cid in [c for c, v in cards.items() if v.host == host.name]:
             if cid not in live:
                 del cards[cid]
         if not todo:
+            rep["error"] = "; ".join(errors) or None
             continue
         try:
             got = servers.tails(host, [(p["session_id"], p["block_id"])
@@ -183,9 +198,12 @@ def refresh(cfg: Config, store: Store, servers: Servers,
         except Exception as e:  # noqa: BLE001
             rep.update(ok=False, error=str(e))
             continue
-        errors = []
         for cid, p, info in todo:
-            tail = clean_tail(got.get(p["block_id"], ""), cfg.tail_lines)
+            if not isinstance(got.get(p["block_id"]), str):
+                # No screen came back: keep the old card and try again later.
+                errors.append(f"{cid}: its screen couldn't be read")
+                continue
+            tail = clean_tail(got[p["block_id"]], cfg.tail_lines)
             c = Card(id=cid, host=host.name, session_id=p["session_id"],
                      session=p.get("session") or "", window_id=p.get("window_id")
                      or "", block_id=p["block_id"], label=p.get("label") or "",
