@@ -158,7 +158,7 @@ def test_nothing_is_typed_once_the_agent_has_left(gone: dict) -> None:
     p = gone["pane"]
     with pytest.raises(rexio.RexError, match="no longer running"):
         rexio.type_text(Host("local"), p["session_id"], p["block_id"],
-                        "should-not-appear", ["claude-code"])
+                        "should-not-appear", "claude-code")
     screen = subprocess.run([REX, "capture", "-s", p["session_id"], "-b",
                              p["block_id"], "--trim"], capture_output=True,
                             text=True, check=False).stdout

@@ -43,6 +43,7 @@ class Card:
     summary: str
     refreshed_at: str = ""
     summarized: bool = False
+    owner_pid: int = 0
 
     def text(self, limit: int | None = None) -> str:
         """The card as the rankers read it, its summary cut to ``limit``."""
@@ -80,18 +81,21 @@ def agent_pane(pane: dict, apps: list[str]) -> dict | None:
     longer the pane's foreground program doesn't count.
 
     Returns:
-        ``{"app", "state", "status_at", "cwd"}`` from the agent's record.
+        ``{"app", "state", "status_at", "cwd", "owner_pid"}`` from the
+        agent's record.
     """
     front = pane.get("foreground_pid")
     for rec in pane.get("records") or []:
         app = rec.get("effective_app") or rec.get("app")
         owner = (rec.get("owner") or {}).get("pid")
-        if front and owner and owner != front:
+        # With no foreground program at all, the agent has exited too.
+        if owner and owner != front:
             continue
         if app in apps:
             return {"app": app, "state": rec.get("state", ""),
                     "status_at": rec.get("updated_at", ""),
-                    "cwd": file_url_path(pane.get("pwd"))}
+                    "cwd": file_url_path(pane.get("pwd")),
+                    "owner_pid": int(owner or 0)}
     return None
 
 
@@ -100,6 +104,9 @@ def needs_refresh(pane: dict, info: dict, card: Card | None) -> bool:
     if card is None:
         return True
     if (pane.get("title") or "") != card.title:
+        return True
+    # Another agent (or another run of it) took the pane.
+    if (info["app"], info.get("owner_pid", 0)) != (card.app, card.owner_pid):
         return True
     # Mid-turn screens change constantly; wait for the turn to end.
     if info["state"] == "working":
@@ -219,6 +226,7 @@ def refresh(cfg: Config, store: Store, servers: Servers,
                      or "", block_id=p["block_id"], label=p.get("label") or "",
                      title=p.get("title") or "", cwd=info["cwd"], app=info["app"],
                      state=info["state"], status_at=info["status_at"],
+                     owner_pid=info["owner_pid"],
                      summary=tail[-SUMMARY_CHARS:], refreshed_at=_now())
             if summarize and host.summarizer and tail:
                 try:

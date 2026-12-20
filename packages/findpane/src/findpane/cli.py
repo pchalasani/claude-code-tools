@@ -150,7 +150,7 @@ def cmd_focus(cfg: Config, args: argparse.Namespace) -> int:
         if args.type:
             # Only the agent the card is about, not another one started since.
             rexio.type_text(host, card.session_id, card.block_id, args.type,
-                            [card.app])
+                            card.app, card.owner_pid)
     except rexio.RexError as e:
         out = {"ran": True, "error": str(e)}
         print(json.dumps(out) if args.json else f"findpane: {e}")

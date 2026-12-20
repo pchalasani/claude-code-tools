@@ -27,7 +27,8 @@ def pane(block: str = "block:1", app: str = "claude-code", state: str = "idle",
 def test_agent_pane_reads_the_agent_record() -> None:
     p = agent_pane(pane(), APPS)
     assert p == {"app": "claude-code", "state": "idle",
-                 "status_at": "2026-12-20T10:00:00Z", "cwd": "/Users/me/Git/app"}
+                 "status_at": "2026-12-20T10:00:00Z", "cwd": "/Users/me/Git/app",
+                 "owner_pid": 0}
 
 
 def test_plain_shells_and_other_programs_are_not_agents() -> None:
@@ -246,3 +247,29 @@ def test_a_summary_that_cannot_be_written_out_is_cleaned(tmp_path: Path) -> None
     summary = Store(tmp_path / "c.json").load()["moby/block:1"].summary
     summary.encode("utf-8")
     assert summary.startswith("ok")
+
+
+def test_another_agent_in_the_pane_rebuilds_its_card(tmp_path: Path) -> None:
+    def owned(app: str, pid: int, state: str = "idle") -> dict:
+        p = pane(app=app, state=state)
+        p["records"][0]["owner"] = {"pid": pid}
+        p["foreground_pid"] = pid
+        return p
+
+    cfg = config(tmp_path, "moby")
+    store = Store(tmp_path / "cards.json")
+    srv = Servers({"moby": [owned("claude-code", 10)]}, {"block:1": "claude"})
+    refresh(cfg, store, srv)
+    assert store.load()["moby/block:1"].owner_pid == 10
+    srv.panes["moby"] = [owned("codex", 20, state="working")]
+    srv.tail_text = {"block:1": "codex now"}
+    rep = refresh(cfg, store, srv)
+    c = store.load()["moby/block:1"]
+    assert rep["hosts"]["moby"]["rebuilt"] == 1
+    assert (c.app, c.owner_pid, c.summary) == ("codex", 20, "codex now")
+
+
+def test_a_record_with_nothing_in_front_does_not_count() -> None:
+    p = pane(state="done")
+    p["records"][0]["owner"] = {"pid": 100}
+    assert agent_pane(p, APPS) is None

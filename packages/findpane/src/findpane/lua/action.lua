@@ -78,7 +78,10 @@ rex.action{
       table.insert(items, 1, new)
     end
 
-    local choice, pwhy, pdetail = rex.ui.pick{ title = "Jump to", items = items }
+    -- Say so when the configured ranker failed and shared words stood in.
+    local title = res.error and ("Jump to (" .. res.error:sub(1, 80) .. ")")
+      or "Jump to"
+    local choice, pwhy, pdetail = rex.ui.pick{ title = title, items = items }
     if not choice then return quiet(pwhy, pdetail) end
     if choice == "@new" then
       rex.client.queue("session.new")

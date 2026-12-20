@@ -134,16 +134,16 @@ local function call(method, args)
   if r == nil then error(method .. ': ' .. tostring(err), 0) end
   return r
 end
--- Type only while the agent that reported the status is still in front:
--- after it exits, the pane may hold a shell or an editor instead.
+-- Type only while the agent the card is about is still in front: after it
+-- exits, the pane may hold a shell, an editor or another agent instead.
 local front = (call('process').foreground or {}).pid
 local here = false
 for _, rec in ipairs(call('program_status').records or {}) do
   local app = rec.effective_app or rec.app
-  for _, want in ipairs(a.apps) do
-    if app == want and front and (rec.owner or {}).pid == front then
-      here = true
-    end
+  local owner = (rec.owner or {}).pid
+  if app == a.app and front and owner == front
+      and (a.pid == 0 or a.pid == front) then
+    here = true
   end
 end
 if not here then error('the agent is no longer running in that pane', 0) end
@@ -153,19 +153,19 @@ print(rex.json.encode({ ran = true }))
 
 
 def type_text(host: Host, session_id: str, block_id: str, text: str,
-              apps: list[str]) -> None:
+              app: str, pid: int = 0) -> None:
     """Type ``text`` into a pane's prompt without pressing Return.
 
     Line breaks become spaces, so the text can't submit itself; other
-    spacing is kept. Nothing is
-    typed unless one of ``apps`` is the pane's foreground program.
+    spacing is kept. Nothing is typed unless ``app`` is the pane's
+    foreground program, and, when ``pid`` is given, that very process.
 
     Raises:
         RexError: If the agent isn't in front any more, or Rex fails.
     """
     flat = re.sub(r"[\r\n]+", " ", text)
     a = lua_value({"session_id": session_id, "block_id": block_id,
-                   "text": flat, "apps": apps})
+                   "text": flat, "app": app, "pid": int(pid)})
     run_lua(host, f"local a = {a}\n" + TYPE_LUA)
 
 
