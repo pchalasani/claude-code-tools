@@ -140,6 +140,10 @@ def cmd_focus(cfg: Config, args: argparse.Namespace) -> int:
         out = {"ran": True, "error": f"no card {args.card!r}; run findpane refresh"}
         print(json.dumps(out) if args.json else out["error"])
         return 1
+    if card.host not in {h.name for h in cfg.hosts}:
+        out = {"ran": True, "error": f"no host named {card.host!r} in the config"}
+        print(json.dumps(out) if args.json else out["error"])
+        return 1
     host = host_named(cfg, card.host)
     try:
         window = rexio.focus(host, card.session_id, card.block_id)

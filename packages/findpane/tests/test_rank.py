@@ -149,3 +149,9 @@ def test_unusable_or_failed_scores_are_errors() -> None:
     with pytest.raises(ValueError):
         sysone_scores({"answers": {"p1": {"noul": 0.0},
                                    "p2": {"error": "timeout"}}}, 2)
+
+
+def test_scores_keyed_like_the_listing_are_read() -> None:
+    assert parse_scores('{"scores": {"[2]": 0.9}}', 2) == [0.0, 0.9]
+    with pytest.raises(ValueError):
+        parse_scores('{"scores": {"7": 0.9}}', 2)

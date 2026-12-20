@@ -127,3 +127,7 @@ extra_body = { reasoning_effort = "low" }
 def test_apps_must_be_a_list_of_names(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="apps"):
         load(write(tmp_path, 'apps = "codex"\n'))
+
+
+def test_summarizer_false_at_the_top(tmp_path: Path) -> None:
+    assert load(write(tmp_path, "summarizer = false\n")).summarizer is None

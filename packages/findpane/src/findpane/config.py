@@ -147,7 +147,9 @@ def load(path: Path | None = None) -> Config:
             raise ConfigError(f"{where}: no model profile named {name!r}")
         return name
 
-    summarizer = model_ref(raw.get("summarizer"), "summarizer")
+    top_summarizer = raw.get("summarizer")
+    summarizer = model_ref(None if top_summarizer is False else top_summarizer,
+                           "summarizer")
     hosts, seen = [], set()
     for h in raw.get("hosts") or [{"name": "local"}]:
         _take(h, {"name", "ssh", "rex", "summarizer", "private"}, "hosts")

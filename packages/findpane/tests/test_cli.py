@@ -98,3 +98,13 @@ def test_blurb_takes_the_latest_line_of_a_raw_screen() -> None:
 def test_watch_needs_a_positive_interval(bad: str) -> None:
     with pytest.raises(SystemExit):
         main(["refresh", "--watch", bad])
+
+
+def test_focus_on_a_removed_host_answers_in_json(
+        tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    Store(tmp_path / "cards.json").save({"gone/block:1": card("gone", "x")})
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(f'state_dir = "{tmp_path}"\n')
+    assert main(["--config", str(cfg), "focus", "--json", "gone/block:1"]) == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["ran"] and "gone" in out["error"]

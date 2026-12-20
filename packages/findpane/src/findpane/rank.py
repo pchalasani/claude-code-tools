@@ -107,10 +107,17 @@ def parse_scores(text: str, n: int) -> list[float]:
         except json.JSONDecodeError:
             continue
         if isinstance(scores, dict):
-            got = [_score(scores[k]) for k in scores]
-            if scores and all(v is None for v in got):
+            out, usable = [0.0] * n, 0
+            for key, value in scores.items():
+                # Accept "3" and also "[3]" or "pane 3".
+                num = re.fullmatch(r"\D*(\d+)\D*", str(key))
+                v = _score(value)
+                if num and 1 <= int(num.group(1)) <= n and v is not None:
+                    out[int(num.group(1)) - 1] = v
+                    usable += 1
+            if scores and not usable:
                 raise ValueError(f"no usable scores in: {text[:200]!r}")
-            return [_score(scores.get(str(i), 0)) or 0.0 for i in range(1, n + 1)]
+            return out
     raise ValueError(f"no scores in the model's reply: {text[:200]!r}")
 
 
