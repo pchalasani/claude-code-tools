@@ -131,3 +131,10 @@ def test_apps_must_be_a_list_of_names(tmp_path: Path) -> None:
 
 def test_summarizer_false_at_the_top(tmp_path: Path) -> None:
     assert load(write(tmp_path, "summarizer = false\n")).summarizer is None
+
+
+@pytest.mark.parametrize("line", ['top = "three"', "top = 0", "tail_lines = 2.5",
+                                  "min_score = true", "top = -1"])
+def test_bad_numbers_are_config_errors(tmp_path: Path, line: str) -> None:
+    with pytest.raises(ConfigError):
+        load(write(tmp_path, line + "\n"))

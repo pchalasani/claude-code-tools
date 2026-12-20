@@ -16,8 +16,10 @@ screen. It needs no hooks in your agents and no changes to your sessions.
 1. **Cards.** `findpane refresh` asks each Rex server for its agent panes. A
    pane whose agent has finished a turn since the last look gets a new card,
    built from the end of its screen. A model can condense that into a few
-   lines (optional). Without one, the trimmed screen text is the card. Panes
-   that are mid-turn, or unchanged, cost nothing.
+   lines (optional). Without one, the trimmed screen text is the card. A
+   pane seen for the first time, or taken over by another agent, gets a card
+   at once; otherwise a mid-turn pane waits for its turn to end, and an
+   unchanged pane costs nothing.
 2. **Ranking.** `findpane rank TASK` scores every card against the task and
    keeps the best few. It also says whether the best one is a good fit.
 3. **Jumping.** The Rex action shows those matches in the command palette.
@@ -93,6 +95,8 @@ rex config reload
 
 If the cards live on another machine, have Rex run findpane there:
 `findpane lua --install --command "ssh studio /Users/me/.local/bin/findpane"`.
+The words of an ssh command reach the remote shell as they are, so keep paths
+in it free of spaces.
 Add `--type-task` to type the task into the chosen pane.
 
 ## Commands

@@ -10,6 +10,7 @@ import os
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 DEFAULT_APPS = ["claude-code", "codex", "pi"]
 RANKERS = ("words", "llm", "sysone")
@@ -110,6 +111,24 @@ def _take(table: dict, allowed: set[str], where: str) -> dict:
     return table
 
 
+def _number(table: dict, key: str, default: float, kind: type, least: float,
+            where: str = "") -> Any:
+    """``table[key]`` as a number of ``kind``, at least ``least``.
+
+    Raises:
+        ConfigError: If it isn't such a number.
+    """
+    value = table.get(key, default)
+    name = f"{where}.{key}" if where else key
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ConfigError(f"{name}: must be a number, not {value!r}")
+    if kind is int and value != int(value):
+        raise ConfigError(f"{name}: must be a whole number")
+    if value < least:
+        raise ConfigError(f"{name}: must be at least {least}")
+    return kind(value)
+
+
 def load(path: Path | None = None) -> Config:
     """Read the config file, or the defaults when it doesn't exist.
 
@@ -139,7 +158,8 @@ def load(path: Path | None = None) -> Config:
         models[name] = Model(name=name, base_url=m["base_url"].rstrip("/"),
                              model=m.get("model", ""),
                              api_key_env=m.get("api_key_env"),
-                             timeout=float(m.get("timeout", 60.0)),
+                             timeout=_number(m, "timeout", 60.0, float, 0.1,
+                                             f"models.{name}"),
                              extra_body=dict(m.get("extra_body") or {}))
 
     def model_ref(name: str | None, where: str) -> str | None:
@@ -183,9 +203,9 @@ def load(path: Path | None = None) -> Config:
                 and all(isinstance(a, str) for a in apps)):
             raise ConfigError('apps: a list of agent names, e.g. ["codex"]')
         cfg.apps = apps
-    cfg.tail_lines = int(raw.get("tail_lines", cfg.tail_lines))
-    cfg.top = int(raw.get("top", cfg.top))
-    cfg.min_score = float(raw.get("min_score", cfg.min_score))
+    cfg.tail_lines = _number(raw, "tail_lines", cfg.tail_lines, int, 1)
+    cfg.top = _number(raw, "top", cfg.top, int, 1)
+    cfg.min_score = _number(raw, "min_score", cfg.min_score, float, 0)
     if "state_dir" in raw:
         cfg.state_dir = Path(raw["state_dir"]).expanduser()
     return cfg

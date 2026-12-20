@@ -90,7 +90,7 @@ def cmd_refresh(cfg: Config, args: argparse.Namespace) -> int:
             # private = true takes effect without a restart.
             try:
                 cfg = load(args.config)
-            except ConfigError as e:
+            except (ConfigError, OSError) as e:
                 print(f"findpane: {e}; skipping this refresh", file=sys.stderr,
                       flush=True)
                 time.sleep(args.watch)
