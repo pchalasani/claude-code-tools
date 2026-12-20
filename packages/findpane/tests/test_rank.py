@@ -127,3 +127,8 @@ def test_private_hosts_send_no_screen_text_to_models() -> None:
     assert "lockfile" in body
     state, _ = sysone_questions("t", [secret], frozenset({"work"}))
     assert "Salary" not in state
+
+
+def test_sysone_reply_without_answers_is_an_error() -> None:
+    with pytest.raises(ValueError):
+        sysone_scores({"error": "backend down"}, 3)

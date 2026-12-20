@@ -31,3 +31,28 @@ def test_lua_quotes_arguments_only_for_ssh() -> None:
     assert "local QUOTE = false" in lua_text(["/usr/bin/findpane"], "", False)
     assert "@" not in lua_text(["findpane"], "cmd+j", True).replace(
         '"@new"', "")
+
+
+def test_a_task_that_looks_like_an_option(
+        tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(f'state_dir = "{tmp_path}"\n')
+    assert main(["--config", str(cfg), "rank", "--json", "--", "--help"]) == 0
+    assert json.loads(capsys.readouterr().out)["ran"] is True
+
+
+def fake_rex(tmp_path: Path, output: str) -> str:
+    exe = tmp_path / "rex"
+    exe.write_text(f"#!/bin/sh\nprintf '%s\\n' '{output}'\n")
+    exe.chmod(0o755)
+    return str(exe)
+
+
+def test_a_snapshot_without_panes_is_an_error(tmp_path: Path) -> None:
+    from findpane import rexio
+    from findpane.config import Host
+
+    with pytest.raises(rexio.RexError):
+        rexio.snapshot(Host("x", rex=fake_rex(tmp_path, '{"ran": true}')))
+    assert rexio.snapshot(
+        Host("x", rex=fake_rex(tmp_path, '{"ran": true, "panes": {}}'))) == []

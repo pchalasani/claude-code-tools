@@ -27,12 +27,9 @@ local function findpane(args)
   local r, err = rex.exec(argv, { timeout = 90 })
   if not r then return nil, err end
   local ok, data = pcall(rex.json.decode, r.stdout or "")
-  if ok and type(data) == "table" and data.ran == true then
-    if data.error and not data.matches and not data.session_id then
-      return nil, data.error
-    end
-    return data
-  end
+  if not (ok and type(data) == "table" and data.ran == true) then data = nil end
+  if r.ok and data then return data end
+  if data and data.error then return nil, data.error end
   local why = (r.stderr ~= "" and r.stderr) or r.stdout or ""
   return nil, "findpane failed: " .. why:sub(1, 300)
 end
@@ -47,7 +44,8 @@ rex.action{
     }
     if not task or task:match("^%s*$") then return end
 
-    local res, err = findpane({ "rank", "--json", task })
+    -- "--" so a task that starts with a dash isn't read as an option.
+    local res, err = findpane({ "rank", "--json", "--", task })
     if not res then error(err, 0) end
 
     local items = {}
@@ -81,8 +79,7 @@ rex.action{
 
     local args = { "focus", "--json", choice }
     if TYPE_TASK then
-      args[#args + 1] = "--type"
-      args[#args + 1] = task
+      args[#args + 1] = "--type=" .. task
     end
     local f, ferr = findpane(args)
     if not f then error(ferr, 0) end

@@ -74,8 +74,11 @@ def snapshot(host: Host) -> list[dict]:
     """
     data = run_lua(host, lua_source("snapshot"))
     panes = data.get("panes")
-    # An empty Lua table encodes as {}: no panes.
-    return panes if isinstance(panes, list) else []
+    if panes == {}:
+        return []  # an empty Lua table encodes as {}
+    if not isinstance(panes, list):
+        raise RexError(f"{host.name}: the snapshot had no list of panes")
+    return panes
 
 
 def tails(host: Host, wanted: list[tuple[str, str]], lines: int) -> dict[str, str]:

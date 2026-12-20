@@ -162,7 +162,7 @@ def refresh(cfg: Config, store: Store, servers: Servers,
         except Exception as e:  # noqa: BLE001 - one host must not stop the rest
             rep.update(ok=False, error=str(e))
             continue
-        live, todo, errors = set(), [], []
+        live, todo, errors, unread = set(), [], [], False
         for p in panes:
             cid = f"{host.name}/{p['block_id']}"
             if p.get("failed"):
@@ -170,6 +170,7 @@ def refresh(cfg: Config, store: Store, servers: Servers,
                 if cid in cards:
                     live.add(cid)
                 errors.append(f"{cid}: {p['failed']}")
+                unread = True
                 continue
             info = agent_pane(p, cfg.apps)
             if info is None:
@@ -190,7 +191,7 @@ def refresh(cfg: Config, store: Store, servers: Servers,
             if cid not in live:
                 del cards[cid]
         if not todo:
-            rep["error"] = "; ".join(errors) or None
+            rep.update(ok=not unread, error="; ".join(errors) or None)
             continue
         try:
             got = servers.tails(host, [(p["session_id"], p["block_id"])
@@ -202,6 +203,7 @@ def refresh(cfg: Config, store: Store, servers: Servers,
             if not isinstance(got.get(p["block_id"]), str):
                 # No screen came back: keep the old card and try again later.
                 errors.append(f"{cid}: its screen couldn't be read")
+                unread = True
                 continue
             tail = clean_tail(got[p["block_id"]], cfg.tail_lines)
             c = Card(id=cid, host=host.name, session_id=p["session_id"],
@@ -217,7 +219,8 @@ def refresh(cfg: Config, store: Store, servers: Servers,
                     errors.append(f"{cid}: {e}")
             cards[cid] = c
             rep["rebuilt"] += 1
-        if errors:
-            rep["error"] = "; ".join(errors)
+        # A pane Rex couldn't read fails the host; a summary that fell back
+        # to the raw tail is only noted.
+        rep.update(ok=not unread, error="; ".join(errors) or None)
     store.save(cards)
     return report

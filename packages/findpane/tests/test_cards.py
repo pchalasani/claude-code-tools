@@ -218,3 +218,11 @@ def test_a_moved_pane_follows_its_new_session(tmp_path: Path) -> None:
     assert rep["hosts"]["moby"]["rebuilt"] == 0
     assert (c.session_id, c.session, c.window_id) == (
         "session:new", "other", "window:8")
+
+
+def test_unreadable_panes_fail_the_host(tmp_path: Path) -> None:
+    cfg = config(tmp_path, "moby")
+    broken = pane("block:1")
+    broken.update(records=[], failed="program_status: busy")
+    rep = refresh(cfg, Store(tmp_path / "c.json"), Servers({"moby": [broken]}, {}))
+    assert rep["hosts"]["moby"]["ok"] is False

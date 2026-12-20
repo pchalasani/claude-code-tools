@@ -130,8 +130,14 @@ def sysone_questions(task: str, cards: list[Card],
 
 
 def sysone_scores(reply: dict, n: int) -> list[float]:
-    """Scores for ``n`` cards from a decision model's answers."""
-    answers = reply.get("answers") or {}
+    """Scores for ``n`` cards from a decision model's answers.
+
+    Raises:
+        ValueError: If the reply holds no answers at all.
+    """
+    answers = reply.get("answers") if isinstance(reply, dict) else None
+    if not isinstance(answers, dict) or not answers:
+        raise ValueError(f"no answers from the decision model: {str(reply)[:200]}")
     return [float((answers.get(f"p{i}") or {}).get("noul") or 0.0)
             for i in range(1, n + 1)]
 
