@@ -83,9 +83,21 @@ def host_named(cfg: Config, host: str) -> rexio.Host:
 
 
 def cmd_refresh(cfg: Config, args: argparse.Namespace) -> int:
-    wanted = any(h.summarizer for h in cfg.hosts)
-    summarize = summarizer(cfg) if wanted else None
+    first = True
     while True:
+        if not first:
+            # Re-read the config each round, so a change such as
+            # private = true takes effect without a restart.
+            try:
+                cfg = load(args.config)
+            except ConfigError as e:
+                print(f"findpane: {e}; skipping this refresh", file=sys.stderr,
+                      flush=True)
+                time.sleep(args.watch)
+                continue
+        first = False
+        wanted = any(h.summarizer for h in cfg.hosts)
+        summarize = summarizer(cfg) if wanted else None
         rep = refresh(cfg, store_for(cfg), rexio.Live(), summarize=summarize)
         if args.json:
             print(json.dumps(rep), flush=True)

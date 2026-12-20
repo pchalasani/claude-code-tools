@@ -35,8 +35,8 @@ for _, s in ipairs(list_of(listed.sessions, "session.list")) do
     -- A detached block has no window, so it can't be focused.
     if b.creator_name == T and b.window_id and b.placement ~= "detached" then
       local status, serr = method(s.session_id, b.block_id, "program_status")
-      local title = method(s.session_id, b.block_id, "title") or {}
-      local pwd = method(s.session_id, b.block_id, "pwd") or {}
+      local title, terr = method(s.session_id, b.block_id, "title")
+      local pwd, derr = method(s.session_id, b.block_id, "pwd")
       local proc, perr = method(s.session_id, b.block_id, "process")
       table.insert(out, {
         session_id = s.session_id,
@@ -45,13 +45,15 @@ for _, s in ipairs(list_of(listed.sessions, "session.list")) do
         window_id = b.window_id,
         label = b.label,
         placement = b.placement,
-        title = title.title,
-        pwd = pwd.pwd,
+        title = (title or {}).title,
+        pwd = (pwd or {}).pwd,
         foreground_pid = ((proc or {}).foreground or {}).pid,
         records = (status or {}).records or {},
         -- Without the foreground program, a stale record can't be told apart.
         failed = (not status and ("program_status: " .. serr))
-          or (not proc and ("process: " .. perr)) or nil,
+          or (not proc and ("process: " .. perr))
+          or (not title and ("title: " .. terr))
+          or (not pwd and ("pwd: " .. derr)) or nil,
       })
     end
   end

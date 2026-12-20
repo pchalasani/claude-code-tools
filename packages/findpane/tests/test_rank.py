@@ -155,3 +155,8 @@ def test_scores_keyed_like_the_listing_are_read() -> None:
     assert parse_scores('{"scores": {"[2]": 0.9}}', 2) == [0.0, 0.9]
     with pytest.raises(ValueError):
         parse_scores('{"scores": {"7": 0.9}}', 2)
+
+
+def test_a_top_level_decision_error_is_an_error() -> None:
+    with pytest.raises(ValueError):
+        sysone_scores({"error": "timeout", "answers": {"p1": {"noul": 0.7}}}, 2)

@@ -139,6 +139,8 @@ def sysone_scores(reply: dict, n: int) -> list[float]:
         ValueError: If the reply holds no answers at all.
     """
     answers = reply.get("answers") if isinstance(reply, dict) else None
+    if isinstance(reply, dict) and reply.get("error"):
+        raise ValueError(f"decision model failed: {str(reply['error'])[:200]}")
     out, usable = [], 0
     for i in range(1, n + 1):
         got = (answers or {}).get(f"p{i}") if isinstance(answers, dict) else None
