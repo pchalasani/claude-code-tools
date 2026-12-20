@@ -42,6 +42,7 @@ class Card:
     status_at: str
     summary: str
     refreshed_at: str = ""
+    summarized: bool = False
 
     def text(self, limit: int | None = None) -> str:
         """The card as the rankers read it, its summary cut to ``limit``."""
@@ -214,7 +215,9 @@ def refresh(cfg: Config, store: Store, servers: Servers,
                      summary=tail[-SUMMARY_CHARS:], refreshed_at=_now())
             if summarize and host.summarizer and tail:
                 try:
-                    c.summary = summarize(host, c, tail).strip() or c.summary
+                    text = summarize(host, c, tail).strip()
+                    if text:
+                        c.summary, c.summarized = text, True
                 except Exception as e:  # noqa: BLE001 - keep the tail instead
                     errors.append(f"{cid}: {e}")
             cards[cid] = c

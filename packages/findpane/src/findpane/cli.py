@@ -25,8 +25,14 @@ def store_for(cfg: Config) -> Store:
 
 
 def blurb(card: Card) -> str:
-    """The card's most recent meaningful line, shortened for one row."""
+    """One line about the card, shortened for one row.
+
+    A model's summary leads with its point; a raw screen ends with the
+    latest output, so its last line of real words is used.
+    """
     lines = [ln for ln in card.summary.splitlines() if ln.strip()]
+    if not card.summarized:
+        lines = [ln for ln in lines if len(ln.split()) >= 3][::-1] or lines[::-1]
     text = lines[0] if lines else card.cwd
     return text if len(text) <= BLURB else text[: BLURB - 1] + "…"
 

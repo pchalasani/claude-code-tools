@@ -132,3 +132,11 @@ def test_private_hosts_send_no_screen_text_to_models() -> None:
 def test_sysone_reply_without_answers_is_an_error() -> None:
     with pytest.raises(ValueError):
         sysone_scores({"error": "backend down"}, 3)
+
+
+def test_sysone_answers_must_hold_finite_numbers() -> None:
+    with pytest.raises(ValueError):
+        sysone_scores({"answers": {"p1": {"error": "timeout"}}}, 2)
+    assert sysone_scores({"answers": {"p1": {"noul": "1e999"},
+                                      "p2": {"noul": 0.4}}}, 2) == [0.0, 0.4]
+    assert parse_scores('{"scores": {"1": "nan", "2": 1e999}}', 2) == [0.0, 0.0]

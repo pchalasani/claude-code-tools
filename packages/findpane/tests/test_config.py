@@ -122,3 +122,8 @@ extra_body = { reasoning_effort = "low" }
 """))
     assert cfg.models["m"].extra_body == {"reasoning_effort": "low"}
     assert cfg.models["m"].base_url == "http://x/v1"
+
+
+def test_apps_must_be_a_list_of_names(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="apps"):
+        load(write(tmp_path, 'apps = "codex"\n'))

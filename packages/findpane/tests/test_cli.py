@@ -82,3 +82,13 @@ def test_lua_strings_round_trip_through_rex() -> None:
         out = subprocess.run(["rex", "do", "-e", code], capture_output=True,
                              text=True, check=True).stdout
         assert json.loads(out)["v"] == s
+
+
+def test_blurb_takes_the_latest_line_of_a_raw_screen() -> None:
+    from findpane.cli import blurb
+
+    raw = card("h", "old command here\n> \nlatest real output line\n⏵⏵ on")
+    assert blurb(raw) == "latest real output line"
+    summed = card("h", "The point of it\nmore detail here")
+    summed.summarized = True
+    assert blurb(summed) == "The point of it"

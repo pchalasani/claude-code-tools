@@ -176,7 +176,11 @@ def load(path: Path | None = None) -> Config:
 
     cfg = Config(hosts=hosts, models=models, ranker=ranker, summarizer=summarizer)
     if "apps" in raw:
-        cfg.apps = list(raw["apps"])
+        apps = raw["apps"]
+        if not (isinstance(apps, list) and apps
+                and all(isinstance(a, str) for a in apps)):
+            raise ConfigError('apps: a list of agent names, e.g. ["codex"]')
+        cfg.apps = apps
     cfg.tail_lines = int(raw.get("tail_lines", cfg.tail_lines))
     cfg.top = int(raw.get("top", cfg.top))
     cfg.min_score = float(raw.get("min_score", cfg.min_score))

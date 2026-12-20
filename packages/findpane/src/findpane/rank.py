@@ -107,14 +107,7 @@ def parse_scores(text: str, n: int) -> list[float]:
         except json.JSONDecodeError:
             continue
         if isinstance(scores, dict):
-            out = []
-            for i in range(1, n + 1):
-                try:
-                    v = float(scores.get(str(i), 0))
-                except (TypeError, ValueError):
-                    v = 0.0
-                out.append(min(1.0, max(0.0, v)))
-            return out
+            return [_score(scores.get(str(i), 0)) or 0.0 for i in range(1, n + 1)]
     raise ValueError(f"no scores in the model's reply: {text[:200]!r}")
 
 
@@ -136,10 +129,24 @@ def sysone_scores(reply: dict, n: int) -> list[float]:
         ValueError: If the reply holds no answers at all.
     """
     answers = reply.get("answers") if isinstance(reply, dict) else None
-    if not isinstance(answers, dict) or not answers:
+    out, usable = [], 0
+    for i in range(1, n + 1):
+        got = (answers or {}).get(f"p{i}") if isinstance(answers, dict) else None
+        v = _score(got.get("noul") if isinstance(got, dict) else None)
+        usable += v is not None
+        out.append(v or 0.0)
+    if not usable:
         raise ValueError(f"no answers from the decision model: {str(reply)[:200]}")
-    return [float((answers.get(f"p{i}") or {}).get("noul") or 0.0)
-            for i in range(1, n + 1)]
+    return out
+
+
+def _score(value: object) -> float | None:
+    """A score from 0 to 1, or None when ``value`` isn't a finite number."""
+    try:
+        v = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    return min(1.0, max(0.0, v)) if math.isfinite(v) else None
 
 
 def scores_for(cfg: Config, task: str, cards: list[Card]) -> list[float]:
