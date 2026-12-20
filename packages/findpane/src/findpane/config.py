@@ -122,13 +122,16 @@ def _number(table: dict, key: str, default: float, kind: type, least: float,
     value = table.get(key, default)
     name = f"{where}.{key}" if where else key
     if (isinstance(value, bool) or not isinstance(value, (int, float))
-            or not math.isfinite(value)):
+            or (isinstance(value, float) and not math.isfinite(value))):
         raise ConfigError(f"{name}: must be a number, not {value!r}")
     if kind is int and value != int(value):
         raise ConfigError(f"{name}: must be a whole number")
     if value < least:
         raise ConfigError(f"{name}: must be at least {least}")
-    return kind(value)
+    try:
+        return kind(value)
+    except OverflowError as e:
+        raise ConfigError(f"{name}: {e}") from e
 
 
 def load(path: Path | None = None) -> Config:

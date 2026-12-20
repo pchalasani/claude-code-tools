@@ -136,6 +136,7 @@ def test_summarizer_false_at_the_top(tmp_path: Path) -> None:
 @pytest.mark.parametrize("line", ['top = "three"', "top = 0", "tail_lines = 2.5",
                                   "min_score = true", "top = -1", "top = nan",
                                   "tail_lines = inf", "min_score = nan",
+                                  "min_score = " + "9" * 400,
                                   '[models.m]\nbase_url = "x"\ntimeout = inf'])
 def test_bad_numbers_are_config_errors(tmp_path: Path, line: str) -> None:
     with pytest.raises(ConfigError):
