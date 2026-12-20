@@ -199,7 +199,8 @@ def test_an_unread_screen_keeps_the_old_card_and_retries(tmp_path: Path) -> None
     kept = store.load()["moby/block:1"]
     assert kept.summary == "first" and kept.status_at == "2026-12-20T10:00:00Z"
 
-    srv.tails = lambda host, wanted, lines: {"block:1": "second"}  # type: ignore[method-assign]
+    srv.tails = (  # type: ignore[method-assign]
+        lambda host, wanted, lines: {"block:1": "second"})
     refresh(cfg, store, srv)
     assert store.load()["moby/block:1"].summary == "second"
 
