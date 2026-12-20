@@ -6,6 +6,7 @@ words they share with the task, so it works with no model at all.
 
 from __future__ import annotations
 
+import math
 import os
 import tomllib
 from dataclasses import dataclass, field
@@ -120,7 +121,8 @@ def _number(table: dict, key: str, default: float, kind: type, least: float,
     """
     value = table.get(key, default)
     name = f"{where}.{key}" if where else key
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if (isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(value)):
         raise ConfigError(f"{name}: must be a number, not {value!r}")
     if kind is int and value != int(value):
         raise ConfigError(f"{name}: must be a whole number")
