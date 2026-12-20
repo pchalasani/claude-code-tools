@@ -107,6 +107,9 @@ def parse_scores(text: str, n: int) -> list[float]:
         except json.JSONDecodeError:
             continue
         if isinstance(scores, dict):
+            got = [_score(scores[k]) for k in scores]
+            if scores and all(v is None for v in got):
+                raise ValueError(f"no usable scores in: {text[:200]!r}")
             return [_score(scores.get(str(i), 0)) or 0.0 for i in range(1, n + 1)]
     raise ValueError(f"no scores in the model's reply: {text[:200]!r}")
 
@@ -132,6 +135,8 @@ def sysone_scores(reply: dict, n: int) -> list[float]:
     out, usable = [], 0
     for i in range(1, n + 1):
         got = (answers or {}).get(f"p{i}") if isinstance(answers, dict) else None
+        if isinstance(got, dict) and got.get("error"):
+            raise ValueError(f"decision model failed on pane {i}: {got['error']}")
         v = _score(got.get("noul") if isinstance(got, dict) else None)
         usable += v is not None
         out.append(v or 0.0)

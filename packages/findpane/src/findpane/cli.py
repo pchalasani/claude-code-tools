@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import shutil
 import sys
 import time
@@ -189,6 +190,17 @@ def cmd_lua(cfg: Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def seconds(text: str) -> float:
+    """A positive, finite number of seconds, for ``--watch``."""
+    try:
+        v = float(text)
+    except ValueError:
+        v = float("nan")
+    if not (math.isfinite(v) and v > 0):
+        raise argparse.ArgumentTypeError(f"not a positive number: {text}")
+    return v
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="findpane",
@@ -199,7 +211,7 @@ def parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     r = sub.add_parser("refresh", help="update the cards from every host")
-    r.add_argument("--watch", type=float, metavar="SECONDS",
+    r.add_argument("--watch", type=seconds, metavar="SECONDS",
                    help="keep refreshing, this often")
     r.add_argument("--json", action="store_true")
 

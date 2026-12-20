@@ -7,6 +7,7 @@ a pane (what clicking the pane would do).
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import subprocess
 from importlib.resources import files
@@ -152,13 +153,14 @@ def type_text(host: Host, session_id: str, block_id: str, text: str,
               apps: list[str]) -> None:
     """Type ``text`` into a pane's prompt without pressing Return.
 
-    Line breaks become spaces, so the text can't submit itself. Nothing is
+    Line breaks become spaces, so the text can't submit itself; other
+    spacing is kept. Nothing is
     typed unless one of ``apps`` is the pane's foreground program.
 
     Raises:
         RexError: If the agent isn't in front any more, or Rex fails.
     """
-    flat = " ".join(text.split())
+    flat = re.sub(r"[\r\n]+", " ", text)
     a = lua_value({"session_id": session_id, "block_id": block_id,
                    "text": flat, "apps": apps})
     run_lua(host, f"local a = {a}\n" + TYPE_LUA)

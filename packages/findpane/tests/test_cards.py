@@ -226,3 +226,12 @@ def test_unreadable_panes_fail_the_host(tmp_path: Path) -> None:
     broken.update(records=[], failed="program_status: busy")
     rep = refresh(cfg, Store(tmp_path / "c.json"), Servers({"moby": [broken]}, {}))
     assert rep["hosts"]["moby"]["ok"] is False
+
+
+def test_a_record_left_by_an_exited_agent_does_not_count() -> None:
+    p = pane(state="done")
+    p["records"][0]["owner"] = {"pid": 100}
+    p["foreground_pid"] = 200
+    assert agent_pane(p, APPS) is None
+    p["foreground_pid"] = 100
+    assert agent_pane(p, APPS) is not None

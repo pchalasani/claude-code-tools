@@ -74,13 +74,20 @@ def file_url_path(url: str | None) -> str:
 
 
 def agent_pane(pane: dict, apps: list[str]) -> dict | None:
-    """The agent a pane reports, or None when no listed agent reports there.
+    """The agent a pane reports, or None when no listed agent runs there.
+
+    A ``done`` record outlives its program, so a record whose owner is no
+    longer the pane's foreground program doesn't count.
 
     Returns:
         ``{"app", "state", "status_at", "cwd"}`` from the agent's record.
     """
+    front = pane.get("foreground_pid")
     for rec in pane.get("records") or []:
         app = rec.get("effective_app") or rec.get("app")
+        owner = (rec.get("owner") or {}).get("pid")
+        if front and owner and owner != front:
+            continue
         if app in apps:
             return {"app": app, "state": rec.get("state", ""),
                     "status_at": rec.get("updated_at", ""),

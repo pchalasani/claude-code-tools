@@ -92,3 +92,9 @@ def test_blurb_takes_the_latest_line_of_a_raw_screen() -> None:
     summed = card("h", "The point of it\nmore detail here")
     summed.summarized = True
     assert blurb(summed) == "The point of it"
+
+
+@pytest.mark.parametrize("bad", ["-1", "0", "nan", "inf", "soon"])
+def test_watch_needs_a_positive_interval(bad: str) -> None:
+    with pytest.raises(SystemExit):
+        main(["refresh", "--watch", bad])

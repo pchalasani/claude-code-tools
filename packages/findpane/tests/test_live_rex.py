@@ -111,14 +111,14 @@ def test_refresh_rank_focus_and_type(session: dict, tmp_path: Path,
     assert top["name"] == "fp-test-pane" and res["confident"]
 
     f = run(capsys, "--config", str(cfg), "focus", "--json", top["id"],
-            "--type", "hello-from-findpane")
+            "--type", "hello  from\nfindpane")
     assert f["code"] == 0 and f["error"] is None
     assert f["window_id"].startswith("window:")
     time.sleep(0.5)
     screen = subprocess.run([REX, "capture", "-s", session["session_id"],
                              "-b", top["block_id"], "--trim"],
                             capture_output=True, text=True, check=False).stdout
-    assert "hello-from-findpane" in screen
+    assert "hello  from findpane" in screen
 
 
 def test_an_unreachable_host_is_reported(tmp_path: Path,

@@ -37,6 +37,7 @@ for _, s in ipairs(list_of(listed.sessions, "session.list")) do
       local status, serr = method(s.session_id, b.block_id, "program_status")
       local title = method(s.session_id, b.block_id, "title") or {}
       local pwd = method(s.session_id, b.block_id, "pwd") or {}
+      local proc = method(s.session_id, b.block_id, "process") or {}
       table.insert(out, {
         session_id = s.session_id,
         session = s.label,
@@ -46,6 +47,7 @@ for _, s in ipairs(list_of(listed.sessions, "session.list")) do
         placement = b.placement,
         title = title.title,
         pwd = pwd.pwd,
+        foreground_pid = (proc.foreground or {}).pid,
         records = (status or {}).records or {},
         failed = (not status) and ("program_status: " .. serr) or nil,
       })

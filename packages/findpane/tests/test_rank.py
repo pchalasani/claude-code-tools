@@ -139,4 +139,13 @@ def test_sysone_answers_must_hold_finite_numbers() -> None:
         sysone_scores({"answers": {"p1": {"error": "timeout"}}}, 2)
     assert sysone_scores({"answers": {"p1": {"noul": "1e999"},
                                       "p2": {"noul": 0.4}}}, 2) == [0.0, 0.4]
-    assert parse_scores('{"scores": {"1": "nan", "2": 1e999}}', 2) == [0.0, 0.0]
+    assert parse_scores('{"scores": {"1": "nan", "2": 0.3}}', 2) == [0.0, 0.3]
+
+
+def test_unusable_or_failed_scores_are_errors() -> None:
+    with pytest.raises(ValueError):
+        parse_scores('{"scores": {"1": "N/A"}}', 1)
+    assert parse_scores('{"scores": {}}', 2) == [0.0, 0.0]
+    with pytest.raises(ValueError):
+        sysone_scores({"answers": {"p1": {"noul": 0.0},
+                                   "p2": {"error": "timeout"}}}, 2)
