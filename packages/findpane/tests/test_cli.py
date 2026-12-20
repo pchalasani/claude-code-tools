@@ -108,3 +108,9 @@ def test_focus_on_a_removed_host_answers_in_json(
     assert main(["--config", str(cfg), "focus", "--json", "gone/block:1"]) == 1
     out = json.loads(capsys.readouterr().out)
     assert out["ran"] and "gone" in out["error"]
+
+
+def test_lua_command_honours_shell_quoting(capsys: pytest.CaptureFixture) -> None:
+    assert main(["lua", "--command", '"/Users/me/My Tools/findpane" --x']) == 0
+    out = capsys.readouterr().out
+    assert "/Users/me/My Tools/findpane]" in out and '"/Users' not in out

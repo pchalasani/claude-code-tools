@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import shlex
 import shutil
 import sys
 import time
@@ -49,6 +50,7 @@ def match_json(card: Card, score: float) -> dict:
             "session_id": card.session_id, "window_id": card.window_id,
             "block_id": card.block_id, "name": name(card), "app": card.app,
             "cwd": card.cwd, "state": card.state, "score": round(score, 3),
+            "owner_pid": card.owner_pid,
             "blurb": blurb(card)}
 
 
@@ -149,8 +151,9 @@ def cmd_focus(cfg: Config, args: argparse.Namespace) -> int:
         window = rexio.focus(host, card.session_id, card.block_id)
         if args.type:
             # Only the agent the card is about, not another one started since.
+            # --pid pins the agent the person saw, should the card change.
             rexio.type_text(host, card.session_id, card.block_id, args.type,
-                            card.app, card.owner_pid)
+                            card.app, args.pid or card.owner_pid)
     except rexio.RexError as e:
         out = {"ran": True, "error": str(e)}
         print(json.dumps(out) if args.json else f"findpane: {e}")
@@ -177,7 +180,9 @@ def lua_text(command: list[str], key: str, type_task: bool) -> str:
 
 def cmd_lua(cfg: Config, args: argparse.Namespace) -> int:
     if args.command:
-        command = args.command.split()
+        command = shlex.split(args.command)
+        if not command:
+            raise SystemExit("findpane: --command is empty")
     else:
         command = [shutil.which("findpane") or sys.argv[0]]
         if args.config:
@@ -231,6 +236,8 @@ def parser() -> argparse.ArgumentParser:
     f.add_argument("card", help="card id, as rank prints it (host/block:...)")
     f.add_argument("--type", metavar="TEXT",
                    help="also paste TEXT into the pane, without Return")
+    f.add_argument("--pid", type=int, default=0,
+                   help="only type if this process is the pane's agent")
     f.add_argument("--json", action="store_true")
 
     lu = sub.add_parser("lua", help="print or install the Rex key binding")

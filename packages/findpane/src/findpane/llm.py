@@ -54,6 +54,9 @@ def chat(model: Model, messages: list[dict], max_tokens: int = 400) -> str:
         text = reply["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError) as e:
         raise LLMError(f"{model.name}: unexpected reply {str(reply)[:200]}") from e
+    if reply["choices"][0].get("finish_reason") == "length":
+        raise LLMError(f"{model.name}: the reply was cut off (out of tokens; a "
+                       "reasoning model may need extra_body)")
     # Some servers leave a reasoning model's thinking in the reply.
     text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.DOTALL).strip()
     if not text:

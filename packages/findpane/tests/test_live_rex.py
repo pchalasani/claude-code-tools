@@ -163,3 +163,10 @@ def test_nothing_is_typed_once_the_agent_has_left(gone: dict) -> None:
                              p["block_id"], "--trim"], capture_output=True,
                             text=True, check=False).stdout
     assert "should-not-appear" not in screen
+
+
+def test_typing_is_refused_for_another_process(session: dict) -> None:
+    p = session["pane"]
+    with pytest.raises(rexio.RexError, match="no longer running"):
+        rexio.type_text(Host("local"), p["session_id"], p["block_id"],
+                        "should-not-appear", "claude-code", pid=1)

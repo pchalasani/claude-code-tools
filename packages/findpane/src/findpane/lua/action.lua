@@ -90,6 +90,11 @@ rex.action{
 
     local args = { "focus", "--json", choice }
     if TYPE_TASK then
+      for _, m in ipairs(res.matches or {}) do
+        if m.id == choice and m.owner_pid and m.owner_pid ~= 0 then
+          args[#args + 1] = "--pid=" .. tostring(m.owner_pid)
+        end
+      end
       args[#args + 1] = "--type=" .. task
     end
     local f, ferr = findpane(args)
