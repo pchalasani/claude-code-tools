@@ -415,8 +415,9 @@ def restore(
 
     Raises:
         RuntimeError: If the server is not on this machine.
-        ValueError: If the prompt holds control characters, or ``!`` (which
-            a csh/tcsh pane expands even inside quotes).
+        ValueError: If the prompt holds control characters, ``!`` (which a
+            csh/tcsh pane expands even inside quotes), or is a single word
+            (which Claude Code may take for a subcommand, such as ``mcp``).
     """
     prompt = cfg.restore_prompt if prompt is None else prompt
     if CONTROL.search(prompt) or "!" in prompt:
@@ -425,6 +426,11 @@ def restore(
             "(a csh/tcsh pane expands it even inside quotes)"
         )
     prompt = prompt.strip()
+    if prompt and " " not in prompt:
+        raise ValueError(
+            "the restore prompt must be more than one word "
+            "(Claude Code may read one word, such as 'mcp', as a subcommand)"
+        )
     # A queued line is meant to run once its outer quotes are deleted, which
     # a quoted message inside it would break; a later plain restore sends it.
     typed = "" if queue else prompt
