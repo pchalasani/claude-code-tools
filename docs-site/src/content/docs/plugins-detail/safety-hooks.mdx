@@ -91,6 +91,7 @@ Each hook returns one of three results:
 | `bash_hook.py` | Main orchestrator for all bash command checks |
 | `git_commit_block_hook.py` | User permission prompt for `git commit` |
 | `git_add_block_hook.py` | Blocks bulk staging patterns (`git add -A`, `git add .`, wildcards) |
+| `git_checkout_safety_hook.py` | Blocks git checkout, reset, clean, restore discards |
 | `env_file_protection_hook.py` | Blocks all `.env` file operations (read/write/edit) |
 | `file_size_conditional_hook.py` | Prevents reading files over 500 lines |
 | `grep_block_hook.py` | Enforces ripgrep (`rg`) over `grep` |
@@ -120,6 +121,76 @@ files, a named directory -- is never gated and
 never prompts. The one exception is
 `--pathspec-from-file`, which stages an
 unreadable list of paths and so still asks.
+
+### Git Discard Protection
+
+The git checkout hook
+(`git_checkout_safety_hook.py`) also blocks
+commands that throw away uncommitted work:
+
+- `git reset --hard` and `git reset --merge`
+- every `git clean` that is not a dry run: `-f`,
+  `-fdx`, `--force`, and a bare `git clean` too,
+  because with `clean.requireForce=false` git
+  deletes without `-f`
+- `git restore` of the working tree: every form
+  except `--staged` without `--worktree`
+
+These stay allowed:
+
+- `git restore --staged <file>`, which only
+  unstages and leaves the edit on disk
+- `git clean -n` / `git clean --dry-run` (the
+  last of `--dry-run` and `--no-dry-run` wins)
+- `git reset`, `git reset --soft`, and
+  `git reset HEAD -- <file>`
+- `-h`, `--help` and `--help-all`
+
+The hook reads options the way git does. It takes
+the option list from `git <command> -h` when it
+runs, and it reads option values, so in
+`git clean -f -e -n` the `-n` is an exclude
+pattern and the command is still blocked. Git
+accepts any unambiguous prefix of a long option
+(`git reset --har` is `--hard`), so the hook blocks
+a long option that is not spelled out in full and
+names the full option in its message. It also
+blocks an option git does not list, and any of
+these commands when it cannot read git's option
+list.
+
+The block message tells the agent what the command
+would lose, then to inspect edits with `git diff`
+and `git diff --cached` and save any versions it
+needs. For `git clean` it says the untracked files
+cannot be recovered and suggests previewing the
+same selection with `--dry-run`.
+
+#### Recovering deleted files
+
+`git restore <file>` and `git checkout -- <file>`
+copy files from the index. They are allowed when
+every named file is missing or identical to its
+index copy, so bringing back a deleted file loses
+no edit. If any named file has an edit, the command
+is blocked. Recovery applies only when:
+
+- the git command is the only command on the line
+  (a trailing `;` is fine): no `cd`, no other
+  command joined with `&&`, `;` or a pipe, and no
+  comment or redirection
+- `git restore` has no options other than
+  `--worktree` and the quiet/progress flags (no
+  `--source`, `--staged` or `--patch`), and
+  `git checkout` has nothing (no branch, commit or
+  option) between `checkout` and `--`
+- each name is a plain tracked file: no pathspec
+  magic or wildcards, no `..`, no directory, no
+  intent-to-add, skip-worktree or conflicted entry
+  (so run recovery from the repository root, with
+  paths from there)
+- a file that still exists is a regular file whose
+  content and executable bit match the index
 
 ### Allowing Commits
 
@@ -152,8 +223,10 @@ sessions are unaffected.
 
 :::caution
 Dangerous operations like `git add -A`, `git add .`,
-and `git checkout --force` remain **always blocked**
-regardless of these settings.
+`git checkout --force`, `git reset --hard`,
+`git clean -f` and `git restore <file>` remain
+**always blocked** regardless of these settings
+(except the file recovery described above).
 :::
 
 ### Environment File Protection

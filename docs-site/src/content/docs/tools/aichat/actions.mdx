@@ -111,14 +111,23 @@ You can replace this with any question, such as:
 
 The **Export to text file** action converts the JSONL
 session into a human-readable `.txt` file. By default,
-exports go to:
+the action menu and `aichat export` both write to:
 
 ```
-<project>/exported-sessions/<date>-session-<id>.txt
+<project>/exported-sessions/<agent>/<session-file>.txt
 ```
 
-You can specify a custom destination path when
-prompted.
+where `<agent>` is `claude` or `codex`. You can
+specify a custom destination path when prompted.
+
+In a Codex export, an image in a user message or in
+tool output appears as an `[Image]` placeholder rather
+than as embedded image data. Other tool output is kept
+as the command printed it, including output that
+happens to be JSON. The one exception is a JSON object
+with an `output` key, which older Codex versions used
+to wrap tool output: the export shows only that key's
+value.
 
 ## Move action
 
@@ -144,6 +153,16 @@ line of the transcript, then:
 - **Codex:** rewrites the rollout in place. Codex
   organizes sessions by date rather than by project,
   so the file itself does not move.
+
+`move` refuses a
+[paginated Codex session](../#paginated-codex-sessions)
+(one whose history spans several rollout files). It
+exits with an error saying that move does not support
+Codex sessions whose history spans several rollout
+files, and names the session file. Each segment file
+records a byte offset into the file before it, so
+rewriting the base rollout would shift those offsets
+and corrupt the chain.
 
 A name you set with `/rename` survives either way: a
 Claude name is recorded inside the transcript, and a

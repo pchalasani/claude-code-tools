@@ -2,7 +2,8 @@
 title: "agent-tunnel — Share Your Expert Sessions"
 description: >
   Publish any local Claude Code session with >share and let teammates ask it
-  questions over Discord or Mattermost, answered against safe read-only forks.
+  questions over Discord or Mattermost, or let programs ask it over HTTP,
+  answered against safe read-only forks.
 ---
 
 import { Steps, Aside } from "@astrojs/starlight/components";
@@ -11,11 +12,14 @@ A local Claude Code session accumulates large, valuable context over time —
 effectively a custom expert agent. `agent-tunnel` lets you **publish a
 specific session** with `>share`, hand the resulting **handle** to teammates,
 and have them ask it questions over Discord or Mattermost — each answered
-against a private, read-only **fork** of that session.
+against a private, read-only **fork** of that session. Programs (a docs site's
+"Ask" button, a script) can ask the same sessions through an optional
+[HTTP front-end](#the-http-front-end-for-programs).
 
-In short, it lets colleagues talk to a Claude Code session running on your Mac
-— answered either by an interactive session driven through tmux or a headless
-`claude -p` run (details below).
+In short, it lets colleagues and programs talk to a Claude Code session running
+on your Mac — answered either by an interactive session driven through tmux or
+a headless `claude -p` run (details below). One `agent-tunnel serve` daemon runs
+Discord, Mattermost and HTTP front-ends, in any combination.
 
 <Aside type="note" title="You need two installs">
 
@@ -42,7 +46,9 @@ session from inside Claude Code. Full setup is below.
   that session; follow-ups stay in the thread.
 - Each thread is answered against `--resume <session> --fork-session`: the
   fork copies the context, your original session is untouched, and remote
-  turns are **hard-restricted to read-only tools** (`Read`/`Grep`/`Glob`).
+  turns are **hard-restricted to read-only tools** (`Read`/`Grep`/`Glob`) by
+  default. Restricted forks also get **no MCP servers** unless you name them
+  (see [MCP servers in restricted forks](#mcp-servers-in-restricted-forks)).
 - Follow-ups track your session (headless mode): if you keep working in the
   published session after a thread opened, the thread's next follow-up is
   answered from your **latest** session state, with a short recap of the
@@ -535,6 +541,31 @@ Both run on your logged-in `claude` (no API key needed). Do **not** put
 breaks subscription auth. Each **new** thread replays the published session's
 full context (~its token count per cold question), which is fine for Q&A.
 
+**A long-lived login for unattended forks.** Without other auth, a headless
+fork uses the keychain login. That login expires and the fork cannot renew it
+("this login reached its time limit"), so every unattended question then fails.
+To avoid this, create a long-lived token with `claude setup-token` and point
+`[claude] oauth_token_file` at it:
+
+```toml
+[claude]
+# A file holding only the token:
+oauth_token_file = "~/.config/agent-tunnel/claude-token"
+
+# Or a dotenv file (KEY=value lines), with oauth_token_key naming the line:
+# oauth_token_file = "~/path/to/secrets.env"
+# oauth_token_key = "CLAUDE_CODE_OAUTH_TOKEN"
+```
+
+The daemon sets `CLAUDE_CODE_OAUTH_TOKEN` from that file for headless forks,
+and `agent-tunnel resume` does the same. It never overrides a
+`CLAUDE_CODE_OAUTH_TOKEN` that is already set in the environment. The path
+must be absolute (`~` is expanded). In dotenv mode, `export KEY=value` and
+quoted values work, and the last valid line with that key wins. If the file
+is missing, unreadable, or holds no valid token, the fork uses whatever login
+it would have used anyway. The token is masked as `***` in error text the
+daemon relays to chat or its log. tmux forks do not read this setting.
+
 **Follow-ups after you keep working (headless only).** A thread's fork is a
 snapshot from when the thread opened. If the published session's transcript
 has grown since then, the next follow-up forks your **latest** session afresh
@@ -560,6 +591,66 @@ errors) — so tailing the `serve` output is a live activity feed and a
 who-asked-what trail. That's the primary way to watch a **headless** daemon
 (which has no `agent-tunnel watch`); pair it with the `agent-tunnel forks`
 table.
+
+## MCP servers in restricted forks
+
+Every remote fork below the **all** level (read, write and bash handles, on
+Discord, Mattermost and HTTP) launches with `--strict-mcp-config`. Claude then
+ignores the MCP servers in your user and project settings, so the fork gets
+only the servers you name explicitly. By default that is none.
+
+Two kinds of turn keep your normal MCP servers:
+
+- forks of an **all** handle (`>share --dangerously-skip-permissions`, with
+  `allow_skip_permissions` on), except over HTTP;
+- direct local turns from `agent-tunnel ask`.
+
+To give chat forks a server, write a standard MCP config file and pass it in
+the backend's extra arguments:
+
+```toml
+[claude]
+# Absolute path: agent-tunnel passes these through unchanged; no shell expands ~.
+headless_extra_args = ["--mcp-config", "/Users/you/.config/agent-tunnel/mcp.json"]
+tmux_extra_args = ["--mcp-config", "/Users/you/.config/agent-tunnel/mcp.json"]
+```
+
+The fork can then see that file's servers, but it still needs permission to
+call their tools. In the default `dontAsk` permission mode, a tool that is not
+on the allow list is refused. Add the server's tools to `[claude]
+allowed_tools` (for example `mcp__docs` for a server named `docs`). That list
+replaces the preset of the **read**, **write** and **bash** handles in chat
+forks, so include the preset tools you still want, such as `"Read", "Grep",
+"Glob"`. HTTP forks always use the read preset, and **all** forks use no
+tool lists at all.
+
+HTTP forks never get a named server: the daemon drops `--mcp-config`,
+`--settings` and the other permission flags from the extra arguments for
+those forks.
+
+Restricted tmux windows record the launch policy they started with. When it
+no longer matches (after an access change or a daemon restart), the next turn
+relaunches the window, so a warm window cannot keep wider tools. Full-access
+chat windows are not rechecked.
+
+## Other settings
+
+These keys appear in the sample from `agent-tunnel init` and are not covered
+above. All are optional.
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `[limits] max_concurrent` | `2` | Most turns answered at once, across all front-ends; further questions wait. |
+| `[limits] answer_timeout_s` | `600.0` | Seconds a turn may take before it fails with a timeout. |
+| `[limits] launch_timeout_s` | `90.0` | tmux only: seconds to wait for a fork window launched without a first prompt to settle. |
+| `[limits] max_inline_chars` | `5500` | Chat answers longer than this are posted as an `answer.md` attachment with a short preview. |
+| `[discord] respond_to_dms` | `false` | Answer direct messages to the bot. With it on, Discord runs even with no `channel_ids`. |
+| `[claude] permission_mode` | `"dontAsk"` | `--permission-mode` for restricted forks. HTTP forks always use `dontAsk`; **all** forks skip it. A looser mode such as `bypassPermissions` widens chat forks. |
+| `[claude] unset_api_key` | `true` | Remove `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` from the fork's environment, so forks bill your claude.ai login, not an API key. `false` keeps the daemon's auth. |
+| `[claude] binary` | `"claude"` | The Claude Code executable for forks, `resume` and `doctor`. |
+| `[claude] trust_config_path` | `""` | tmux only, and not in the sample `init` writes: the file `auto_trust` writes folder trust to. Empty means `.claude.json` in the session's config dir; without one, `$CLAUDE_CONFIG_DIR/.claude.json` if it exists, else `~/.claude.json`. |
+| `[tunnel] tmux_session` | `"agent-tunnel"` | tmux only: name of the private tmux server and session that hold fork windows. `watch` attaches to it. |
+| `[attachments] convert_command` | `""` | A custom Office-file converter that replaces auto-detection. `{input}` and `{outdir}` are substituted; the new file in `{outdir}` is used. |
 
 ## Security notes
 
