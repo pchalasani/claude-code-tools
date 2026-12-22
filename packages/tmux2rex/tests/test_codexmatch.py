@@ -298,3 +298,14 @@ def test_only_the_visible_screen_counts(tmp_path):
     pane["screen"] = now  # what the pane shows; the rest is scrollback
     agents.assign_daemon_threads([pane], procs, [a, b])
     assert pane["session_id"] == "b1"
+
+
+def test_a_narrow_pane_is_read_across_its_wrapped_rows(tmp_path):
+    a = _thread(tmp_path, "a1", "/repo", "", AUTOCON)
+    b = _thread(tmp_path, "b1", "/repo", "", ELASTIC)
+    import textwrap
+
+    rows = ["› " + x for x in textwrap.wrap(AUTOCON[0], 30)]
+    rows += [""] + ["• " + x for x in textwrap.wrap(AUTOCON[1].replace("**", ""), 30)]
+    assert all(len(r) <= 32 for r in rows)
+    assert codexmatch.best_by_text(rows, [a, b])[0] is a

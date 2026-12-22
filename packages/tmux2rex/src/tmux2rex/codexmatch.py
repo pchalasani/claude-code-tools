@@ -128,8 +128,28 @@ def _messages(line: str) -> list[str]:
 
 
 def screen_lines(lines: list[str]) -> set[str]:
-    """The pane lines long enough to tell threads apart, normalized."""
-    return {x for x in map(norm, lines) if len(x) >= MIN_LINE}
+    """Pieces of the screen long enough to tell threads apart, normalized.
+
+    A narrow pane wraps a message into short rows, so rows of one paragraph
+    (rows with no blank row between) are joined, from each row onward, until
+    the piece is ``MIN_LINE`` long; the TUI wraps at spaces, so a joined
+    piece reads as the message does.
+    """
+    pieces: set[str] = set()
+    para: list[str] = []
+    for row in [*map(norm, lines), ""]:
+        if row:
+            para.append(row)
+            continue
+        for i in range(len(para)):
+            piece, j = para[i], i
+            while len(piece) < MIN_LINE and j + 1 < len(para):
+                j += 1
+                piece += " " + para[j]
+            if len(piece) >= MIN_LINE:
+                pieces.add(piece)
+        para = []
+    return pieces
 
 
 def text_scores(lines: list[str], threads: list[dict]) -> dict[str, int]:
