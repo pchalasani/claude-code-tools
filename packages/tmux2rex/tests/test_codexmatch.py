@@ -162,12 +162,12 @@ class TestFailClosed:
         assert panes[0]["session_id"] == "a1"
         assert panes[1]["session_id"] is None and "another pane" in panes[1]["error"]
 
-    def test_a_title_rules_out_threads_with_other_names(self, tmp_path):
+    def test_a_stale_title_does_not_block_the_folder_guess(self, tmp_path):
         threads = [_thread(tmp_path, "b1", "/repo", "migration db", [])]
         procs = ProcessTable({}, {1: "codex"}, {})
-        pane = _pane(1, "migration api | repo")  # its thread is not open
+        pane = _pane(1, "migration api | repo")  # left by an earlier program
         agents.assign_daemon_threads([pane], procs, threads)
-        assert pane["session_id"] is None
+        assert pane["session_id"] == "b1"
 
     def test_screen_text_never_settles_for_a_weaker_thread(self, tmp_path):
         strong = AUTOCON + [
@@ -179,19 +179,19 @@ class TestFailClosed:
             _thread(tmp_path, "b1", "/repo", "", strong[:2] + ["Other work here."]),
         ]
         procs = ProcessTable({}, {1: "codex", 2: "codex"}, {})
-        # Pane 1 holds a1 by its title; pane 2's screen shows a1's messages
-        # best, so it must not fall back to b1, which shares only some.
+        # Pane 1 already holds a1 (its resume id); pane 2's screen shows a1's
+        # messages best, so it must not fall back to b1, which shares some.
+        cmds = {1: "codex resume a1", 2: "codex"}
+        procs = ProcessTable({}, cmds, {})
         first = _pane(1)
-        first["title"] = "x | repo"
-        threads[0]["name"] = "x"
         second = _pane(2, "", ["› " + strong[0], strong[2], strong[3]])
         agents.assign_daemon_threads([first, second], procs, threads)
         assert first["session_id"] == "a1"
         assert second["session_id"] is None
 
 
-class TestTitleAndScreenAgree:
-    def test_a_title_the_screen_contradicts_decides_nothing(self, tmp_path):
+class TestScreenFirst:
+    def test_the_screen_wins_over_a_title(self, tmp_path):
         threads = [
             _thread(tmp_path, "a1", "/repo", "migration api", []),
             _thread(tmp_path, "b1", "/repo", "", ELASTIC),  # name not indexed yet
@@ -200,8 +200,8 @@ class TestTitleAndScreenAgree:
         screen = ["› " + ELASTIC[0], *_wrap(ELASTIC[1])]
         pane = _pane(1, "migration... | repo", screen)
         agents.assign_daemon_threads([pane], procs, threads)
-        assert pane["session_id"] is None and "disagree" not in pane["error"]
-        assert "different threads" in pane["error"]
+        assert pane["session_id"] == "b1"
+        assert pane["match"].startswith("server: screen")
 
     def test_a_name_with_the_separator_in_it(self, tmp_path):
         a = _thread(tmp_path, "a1", "/repo", "api", [])

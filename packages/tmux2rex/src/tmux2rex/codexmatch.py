@@ -2,10 +2,11 @@
 
 A Codex TUI attached to a shared app-server holds no rollout of its own, and
 its hooks run in the server, so nothing on disk says which thread a pane
-shows. The pane itself does: Codex sets the terminal title to
-``<thread name> | <folder>``, and the screen shows the thread's messages.
-``by_title`` reads the first; ``text_scores`` matches the second against
-each candidate thread's messages in its rollout.
+shows. The pane itself does: its screen shows the thread's messages, which
+``text_scores`` matches against each candidate thread's messages in its
+rollout. Codex also sets the terminal title to ``<thread name> | <folder>``,
+which ``by_title`` reads, but a title can outlive the program that set it,
+so it only counts when the screen says nothing.
 """
 
 from __future__ import annotations
@@ -72,18 +73,6 @@ def by_title(title: str | None, threads: list[dict]) -> list[dict]:
         if t.get("name")
         and (t["name"].startswith(name) if cut else t["name"] == name)
     ]
-
-
-def title_allows(title: str | None, thread: dict) -> bool:
-    """False if the title names a thread and ``thread`` has another name.
-
-    A thread without a known name is not ruled out: the title may simply
-    show the name Codex has not written to its index yet.
-    """
-    found = title_name(title)
-    if found is None or not thread.get("name"):
-        return True
-    return bool(by_title(title, [thread]))
 
 
 def norm(text: str) -> str:

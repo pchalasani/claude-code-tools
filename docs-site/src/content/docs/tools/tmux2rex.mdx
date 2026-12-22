@@ -162,10 +162,12 @@ is unknown included). Delete the quotes to run one, or run
 first message; the later `rexsnap restore` sends it.
 
 Several Codex panes in one folder that share a background Codex server are
-told apart by the pane title, which Codex sets to `<thread name> | <folder>`,
-and failing that by matching the pane's screen text against each thread's
-messages. A pane whose thread still cannot be told gets a note at its
-prompt instead of a command.
+told apart by matching the bottom of each pane's screen against each
+thread's messages. Only when the screen says nothing does the pane title
+count (Codex sets it to `<thread name> | <folder>`, but a title can outlive
+the program that set it, so it counts only if the running Codex set it),
+then the pane's folder. A pane whose thread still cannot be told gets a note
+at its prompt instead of a command.
 
 `restore` types a command only into a pane whose shell is idle, never twice
 for one agent session, and never while that session still runs on this

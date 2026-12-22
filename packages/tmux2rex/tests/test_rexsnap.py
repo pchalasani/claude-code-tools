@@ -567,3 +567,18 @@ def test_a_snapshot_path_needs_no_state_folder(tmp_path):
     f.write_text("{}")
     # Resolved without asking any server or reading the state folder.
     assert resolve(Rex(server="unix:///nonexistent"), str(f)) == f
+
+
+@e2e
+def test_a_title_counts_only_from_the_program_that_set_it(sandbox):
+    from tmux2rex.rexsnap import block_title
+
+    sb = sandbox
+    a, b, marker = _setup(sb)
+    r = json.loads(sb.run("block", "call", "-s", "snap", "-b", b, "title").stdout)
+    owner = (r.get("owner") or {}).get("pid")
+    assert owner and r.get("title")
+    assert block_title(sb.rex, "snap", b, owner) == r["title"]
+    # Set by another process (an earlier program in the pane): not counted.
+    assert block_title(sb.rex, "snap", b, owner + 1) is None
+    assert block_title(sb.rex, "snap", b, None) is None

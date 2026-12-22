@@ -208,12 +208,13 @@ def assign_daemon_threads(
 
     From the TUI's command line: ``resume ID`` is that thread; ``fork ID``
     is the one open thread forked from ID. A bare ``resume`` (or none) is,
-    in this order: the thread named in the pane's title (``e["title"]``,
-    which Codex sets to ``<name> | <folder>``); the one whose messages the
-    screen clearly shows; the one unclaimed thread whose current cwd is the
-    pane's, else the one whose folder the TUI's status line shows. A pane
-    whose title or screen points at a thread another pane holds, and
-    anything else, stays an error.
+    in this order: the one whose messages the screen clearly shows; the
+    thread named in the pane's title (``e["title"]``, which Codex sets to
+    ``<name> | <folder>``, but which can outlive the program that set it);
+    the one unclaimed thread whose current cwd is the pane's, else the one
+    whose folder the TUI's status line shows. A pane whose screen or title
+    points at a thread another pane holds, and anything else, stays an
+    error.
 
     Args:
         entries: Scanned panes; Codex ones without a session are updated.
@@ -261,36 +262,25 @@ def assign_daemon_threads(
             e["error"] = f"resume {arg}: thread not open"
         else:
             later.append(e)
-    def fits(e: dict, t: dict) -> bool:
-        """Not ruled out by the title: a thread with another known name."""
-        return codexmatch.title_allows(e.get("title"), t)
 
-    # The title names the thread, and the screen shows its messages; both are
-    # read against every thread (claimed ones too, so a weaker match never
-    # stands in for a taken one) and must agree. Title matches claim first,
-    # then the clearest screen matches; a pane whose thread another pane
-    # holds, or whose title and screen disagree, stays an error. Only panes
-    # with neither signal go on to the folder guesses below.
+    # The screen comes first: a pane shows its own thread's messages, while
+    # a title can outlive the program that set it. Each pane's screen is read
+    # against every thread (claimed ones too, so a weaker match never stands
+    # in for a taken one); clearest matches claim first. Only a pane whose
+    # screen says nothing falls back to its title (full names before cut
+    # ones), then to the folder guesses below. A pane whose thread another
+    # pane holds stays an error.
     picks, guess = [], []
     for i, e in enumerate(later):
-        named = codexmatch.by_title(e.get("title"), threads)
         best = codexmatch.best_by_text(e.get("tail_plain") or [], threads)
-        seen = best[0] if best else None
-        if len(named) == 1 and seen not in (None, named[0]):
-            e["error"] = "its title and its screen point at different threads"
-        elif len(named) == 1:
-            # A full name claims first; a name cut short only with the pane's
-            # screen agreeing, else after every screen match, since another
-            # thread may share the start of its name.
-            cut = (codexmatch.title_name(e.get("title")) or ("", False))[1]
-            rank = (1 if best else 3) if cut else 0
-            how = "server: thread name in pane title"
-            picks.append((rank, -best[1] if best else 0, i, e, named[0], how))
-        elif seen and not fits(e, seen):
-            e["error"] = "its title and its screen point at different threads"
-        elif seen:
+        named = codexmatch.by_title(e.get("title"), threads)
+        if best:
             how = "server: screen shows this thread's messages"
-            picks.append((2, -best[1], i, e, seen, how))
+            picks.append((0, -best[1], i, e, best[0], how))
+        elif len(named) == 1:
+            cut = (codexmatch.title_name(e.get("title")) or ("", False))[1]
+            how = "server: thread name in pane title"
+            picks.append((2 if cut else 1, 0, i, e, named[0], how))
         else:
             guess.append(e)
     for *_, e, t, how in sorted(picks, key=lambda x: x[:3]):
@@ -299,7 +289,7 @@ def assign_daemon_threads(
         else:
             take(e, t, how)
     for e in guess:
-        free = [t for t in threads if t["session_id"] not in claimed and fits(e, t)]
+        free = [t for t in threads if t["session_id"] not in claimed]
         same = [t for t in free if t["cwd"] == e["pane_current_path"]]
         status = "\n".join(e.get("tail_plain", [])[-5:])
         shown = [

@@ -76,13 +76,20 @@ def block_process(rex: Rex, sess: str, block: str) -> dict | None:
         return None
 
 
-def block_title(rex: Rex, sess: str, block: str) -> str | None:
-    """A terminal block's title (rex block call title), or None."""
+def block_title(rex: Rex, sess: str, block: str, pid: int | None) -> str | None:
+    """A terminal block's title, if process ``pid`` set it; else None.
+
+    Rex keeps a title after the program that set it exits, so a title set
+    by an earlier program in the pane says nothing about this one.
+    """
     try:
         title = _json(rex, "block", "call", "-s", sess, "-b", block, "title")
     except (RuntimeError, ValueError):
         return None
-    return title.get("title") if isinstance(title, dict) else None
+    if not isinstance(title, dict) or not pid:
+        return None
+    owner = title.get("owner") or {}
+    return title.get("title") if owner.get("pid") == pid else None
 
 
 def shell_pid(proc: dict, procs: ProcessTable) -> int | None:
@@ -231,7 +238,7 @@ def save(rex: Rex, cfg: Config, out: Path | None = None) -> tuple[Path, dict]:
                             text = rex.capture(s["session_id"], b["block_id"])
                             e["tail_plain"] = tail(strip_ansi(text or ""), 200)
                             e["title"] = block_title(
-                                rex, s["session_id"], b["block_id"]
+                                rex, s["session_id"], b["block_id"], e["agent_pid"]
                             )
                     else:
                         e.update(agent=None, processes=[], resume=None)
