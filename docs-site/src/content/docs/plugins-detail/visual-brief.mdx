@@ -262,8 +262,10 @@ visual-brief answer THREAD_ID [--run RUN] --text "..."
   after hand-editing it, then prints the page path and any lint warnings.
 - `lint` checks one run for malformed conversations, invalid timestamps,
   cramped enumerations, overlong claims, and queued messages that still need
-  folding. It prints `lint: clean` or a warning count and exits 0. With
-  `--strict` it exits 2 when anything is reported.
+  folding. A queued message counts only once the page's content has been
+  written after it arrived, so run `fold` to bring in new ones. It prints
+  `lint: clean` or a warning count and exits 0. With `--strict` it exits 2
+  when anything is reported.
 - `watch --agent codex` reads `CODEX_THREAD_ID` and
   `CCTOOLS_CODEX_CALLBACK_ENDPOINT`, which `codex-dynamic` sets. For a manual
   local setup, pass `--thread-id` and `--endpoint` instead; the endpoint must
