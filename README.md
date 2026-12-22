@@ -212,7 +212,7 @@ npx skills add pchalasani/claude-code-tools -s voxtype-install
 </td>
 </tr>
 <tr>
-<td align="center">
+<td align="center" colspan="4">
 <a href="https://pchalasani.github.io/claude-code-tools/tools/rexpane/">
 <img src="assets/card-rexpane.svg"
      alt="rexpane: jump to the Rex agent pane on a task" width="200"/>
