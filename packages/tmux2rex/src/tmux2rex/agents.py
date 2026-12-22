@@ -272,7 +272,9 @@ def assign_daemon_threads(
     # pane holds stays an error.
     picks, guess = [], []
     for i, e in enumerate(later):
-        best = codexmatch.best_by_text(e.get("tail_plain") or [], threads)
+        best = codexmatch.best_by_text(
+            codexmatch.visible(e.get("tail_plain") or [], e.get("screen_rows")), threads
+        )
         named = codexmatch.by_title(e.get("title"), threads)
         if best:
             how = "server: screen shows this thread's messages"

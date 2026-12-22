@@ -283,3 +283,15 @@ def test_a_name_is_only_taken_from_its_own_index_record(tmp_path):
         + json.dumps({"id": "b1", "thread_name": "Investigate a1"}) + "\n"
     )
     assert agents.codex_name(home, "a1") == "real"
+
+
+def test_only_the_visible_screen_counts(tmp_path):
+    a = _thread(tmp_path, "a1", "/repo", "", AUTOCON)
+    b = _thread(tmp_path, "b1", "/repo", "", ELASTIC)
+    old = ["› " + AUTOCON[0], *_wrap(AUTOCON[1])] * 2  # an earlier Codex
+    now = ["› " + ELASTIC[0], *_wrap(ELASTIC[1])]
+    procs = ProcessTable({}, {1: "codex"}, {})
+    pane = _pane(1, "", old + now)
+    pane["screen_rows"] = len(now)
+    agents.assign_daemon_threads([pane], procs, [a, b])
+    assert pane["session_id"] == "b1"

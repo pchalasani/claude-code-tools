@@ -232,6 +232,7 @@ def scan(out_dir: Path, cfg: Config, sessions: set[str] | None = None) -> list[d
         e = {
             **p,
             "title": p.get("pane_title"),
+            "screen_rows": int(p["pane_height"]) if p.get("pane_height") else None,
             "key": key,
             **describe(int(p["pane_pid"]), procs, cfg),
             "scrollback_lines": len(plain.splitlines()),

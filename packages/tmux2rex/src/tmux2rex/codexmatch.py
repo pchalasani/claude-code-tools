@@ -127,6 +127,12 @@ def _messages(line: str) -> list[str]:
     ]
 
 
+def visible(lines: list[str], rows: int | None) -> list[str]:
+    """The lines the pane shows now: its last ``rows`` (``SCREEN_LINES``
+    when unknown). Scrollback above may be an earlier program's."""
+    return lines[-(rows or SCREEN_LINES) :]
+
+
 def screen_lines(lines: list[str]) -> set[str]:
     """The pane lines long enough to tell threads apart, normalized."""
     return {x for x in map(norm, lines) if len(x) >= MIN_LINE}

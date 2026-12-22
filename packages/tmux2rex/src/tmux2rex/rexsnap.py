@@ -76,6 +76,16 @@ def block_process(rex: Rex, sess: str, block: str) -> dict | None:
         return None
 
 
+def block_rows(rex: Rex, sess: str, block: str) -> int | None:
+    """How many lines a terminal block shows (rex block call size), or None."""
+    try:
+        size = _json(rex, "block", "call", "-s", sess, "-b", block, "size")
+    except (RuntimeError, ValueError):
+        return None
+    rows = size.get("rows") if isinstance(size, dict) else None
+    return rows if isinstance(rows, int) and rows > 0 else None
+
+
 def block_title(rex: Rex, sess: str, block: str, pid: int | None) -> str | None:
     """A terminal block's title, if process ``pid`` set it; else None.
 
@@ -239,6 +249,9 @@ def save(rex: Rex, cfg: Config, out: Path | None = None) -> tuple[Path, dict]:
                             e["tail_plain"] = tail(strip_ansi(text or ""), 200)
                             e["title"] = block_title(
                                 rex, s["session_id"], b["block_id"], e["agent_pid"]
+                            )
+                            e["screen_rows"] = block_rows(
+                                rex, s["session_id"], b["block_id"]
                             )
                     else:
                         e.update(agent=None, processes=[], resume=None)
