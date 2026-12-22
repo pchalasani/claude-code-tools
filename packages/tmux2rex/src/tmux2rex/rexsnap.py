@@ -261,7 +261,7 @@ def save(rex: Rex, cfg: Config, out: Path | None = None) -> tuple[Path, dict]:
                             # Threads of a shared Codex server are told apart
                             # by the title Codex sets (<name> | <folder>), the
                             # folder in its status line, and the screen text;
-                            # Pi sessions by the screen text and the title.
+                            # Pi sessions by the screen text.
                             text = rex.capture(s["session_id"], b["block_id"])
                             e["tail_plain"] = tail(strip_ansi(text or ""), 200)
                             e["screen"] = block_screen(
@@ -432,6 +432,8 @@ def with_prompt(block: dict, prompt: str) -> str:
         and block.get("agent") in ("claude", "codex", "pi")
         and block.get("resume") == cmd
     ):
+        if block["agent"] == "pi" and prompt.startswith("@"):
+            prompt = " " + prompt  # Pi reads @WORD as a file, even after --
         # Always quoted: zsh expands an unquoted word starting with `=`.
         return f"{cmd} -- {quote(prompt)}"
     return cmd

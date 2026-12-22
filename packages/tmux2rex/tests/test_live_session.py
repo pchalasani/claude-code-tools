@@ -176,13 +176,14 @@ class TestPi:
         assert (a["session_id"], b["session_id"]) == ("aaa", "bbb")
         assert b["name"] == "notes"
 
-    def test_the_title_decides_when_the_screen_says_nothing(self, tmp_path, proj):
+    def test_a_new_session_is_not_an_older_one_of_the_same_name(self, tmp_path, proj):
+        # `pi --name notes`, nothing said yet: Pi has not saved it.
         e = _pi(proj, [], "π - notes - proj")
         pimatch.assign_sessions([e], tmp_path)
-        assert e["session_id"] == "bbb"
+        assert not e["session_id"] and e["error"]
 
-    def test_an_unclear_screen_overrules_the_title(self, tmp_path, proj):
-        e = _pi(proj, _shown("aaa") + _shown("bbb"), "π - notes - proj")
+    def test_an_unclear_screen_is_not_guessed(self, tmp_path, proj):
+        e = _pi(proj, _shown("aaa") + _shown("bbb"))
         pimatch.assign_sessions([e], tmp_path)
         assert not e["session_id"] and "more than one" in e["error"]
 
@@ -213,3 +214,4 @@ class TestPi:
         assert with_prompt(block, "you were resumed") == (
             f"{cmd} -- 'you were resumed'"
         )
+        assert with_prompt(block, "@team resume") == f"{cmd} -- ' @team resume'"
