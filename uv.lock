@@ -10,6 +10,7 @@ resolution-markers = [
 members = [
     "claude-code-tools",
     "jev-prose",
+    "rexpane",
     "tmux2rex",
     "visual-brief",
     "voxtype",
@@ -453,7 +454,7 @@ wheels = [
 
 [[package]]
 name = "claude-code-tools"
-version = "1.32.7"
+version = "1.32.8"
 source = { editable = "." }
 dependencies = [
     { name = "claude-agent-sdk" },
@@ -2161,6 +2162,21 @@ sdist = { url = "https://files.pythonhosted.org/packages/42/f2/05f29bc3913aea15e
 wheels = [
     { url = "https://files.pythonhosted.org/packages/3b/5d/63d4ae3b9daea098d5d6f5da83984853c1bbacd5dc826764b249fe119d24/requests_oauthlib-2.0.0-py2.py3-none-any.whl", hash = "sha256:7dd8a5c40426b779b0868c404bdef9768deccf22749cde15852df527e6269b36", size = 24179, upload-time = "2024-03-22T20:32:28.055Z" },
 ]
+
+[[package]]
+name = "rexpane"
+version = "0.1.0"
+source = { editable = "packages/rexpane" }
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+]
+
+[package.metadata]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = ">=9.0.1" }]
 
 [[package]]
 name = "rich"

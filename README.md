@@ -213,6 +213,14 @@ npx skills add pchalasani/claude-code-tools -s voxtype-install
 </tr>
 <tr>
 <td align="center" colspan="4">
+<a href="https://pchalasani.github.io/claude-code-tools/tools/rexpane/">
+<img src="assets/card-rexpane.svg"
+     alt="rexpane: jump to the Rex agent pane on a task" width="200"/>
+</a>
+</td>
+</tr>
+<tr>
+<td align="center" colspan="4">
 <a href="https://pchalasani.github.io/claude-code-tools/guides/claude-to-codex/">
 <img src="assets/card-codex-dynamic-workflows.svg"
      alt="Codex Dynamic Workflows" width="416"/>

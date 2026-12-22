@@ -1,4 +1,4 @@
-.PHONY: release-preflight install install-gdocs node-ui-deps release patch minor major dev-install help clean publish all-patch all-minor all-major release-github lmsh lmsh-install lmsh-publish aichat-search aichat-search-install aichat-search-release aichat-search-patch aichat-search-minor aichat-search-major aichat-search-publish fix-session-metadata fix-session-metadata-apply delete-helper-sessions delete-helper-sessions-apply update-homebrew docs-dev docs-build docs-preview voxtype-version voxtype-test voxtype-install voxtype-build voxtype-release voxtype-publish voxtype-all voxtype-all-patch voxtype-all-minor voxtype-all-major tmux2rex-version tmux2rex-test tmux2rex-install tmux2rex-build tmux2rex-release tmux2rex-publish tmux2rex-all tmux2rex-all-patch tmux2rex-all-minor tmux2rex-all-major visual-brief-version visual-brief-frontend visual-brief-frontend-check visual-brief-test visual-brief-install visual-brief-build visual-brief-release visual-brief-publish visual-brief-all visual-brief-all-patch visual-brief-all-minor visual-brief-all-major
+.PHONY: release-preflight install install-gdocs node-ui-deps release patch minor major dev-install help clean publish all-patch all-minor all-major release-github lmsh lmsh-install lmsh-publish aichat-search aichat-search-install aichat-search-release aichat-search-patch aichat-search-minor aichat-search-major aichat-search-publish fix-session-metadata fix-session-metadata-apply delete-helper-sessions delete-helper-sessions-apply update-homebrew docs-dev docs-build docs-preview voxtype-version voxtype-test voxtype-install voxtype-build voxtype-release voxtype-publish voxtype-all voxtype-all-patch voxtype-all-minor voxtype-all-major tmux2rex-version tmux2rex-test tmux2rex-install tmux2rex-build tmux2rex-release tmux2rex-publish tmux2rex-all tmux2rex-all-patch tmux2rex-all-minor tmux2rex-all-major visual-brief-version visual-brief-frontend visual-brief-frontend-check visual-brief-test visual-brief-install visual-brief-build visual-brief-release visual-brief-publish visual-brief-all visual-brief-all-patch visual-brief-all-minor visual-brief-all-major rexpane-version rexpane-test rexpane-install rexpane-build
 
 GIT_PRIMARY_WORKTREE := $(realpath $(shell git rev-parse \
 	--path-format=absolute --git-common-dir)/..)
@@ -40,6 +40,9 @@ help:
 	@echo "  make voxtype-all-patch / -minor / -major - Bump that part, push, GitHub release, build (then: make voxtype-publish)"
 	@echo "  make voxtype-publish - Publish dist/voxtype-* to PyPI"
 	@echo "  make voxtype-all [BUMP=...] - voxtype-release + voxtype-publish in one shot"
+	@echo "  make rexpane-test   - Run the rexpane test suite"
+	@echo "  make rexpane-install - Install rexpane in editable mode"
+	@echo "  make rexpane-build  - Build rexpane wheel + sdist into dist/"
 	@echo "  make visual-brief-frontend - Build visual-brief browser/helper bundles (needs Node)"
 	@echo "  make visual-brief-test    - Run the visual-brief test suite"
 	@echo "  make visual-brief-install - Install visual-brief in editable mode"
@@ -715,3 +718,21 @@ visual-brief-all-minor:
 
 visual-brief-all-major:
 	@$(MAKE) visual-brief-release BUMP=major
+
+# ---------------------------------------------------------------------------
+# rexpane (packages/rexpane) — jump to the Rex agent pane that's on a task
+# ---------------------------------------------------------------------------
+REXPANE_DIR := packages/rexpane
+
+rexpane-version:
+	@grep '^version' $(REXPANE_DIR)/pyproject.toml | head -1 | cut -d'"' -f2
+
+rexpane-test:
+	uv run --package rexpane pytest $(REXPANE_DIR)/tests -q
+
+rexpane-install:
+	uv tool install --force -e $(REXPANE_DIR)
+
+rexpane-build:
+	rm -f dist/rexpane-*
+	uv build --package rexpane
