@@ -242,6 +242,19 @@ IMAGE_TYPES = ("input_image", "image")
 IMAGE_PLACEHOLDER = "[Image]"
 
 
+def _is_image_block(block: object) -> bool:
+    """Recognize image content while keeping filename-only records visible."""
+    if not isinstance(block, dict) or block.get("type") not in IMAGE_TYPES:
+        return False
+    source = block.get("source")
+    return (
+        "image_url" in block
+        or "data" in block
+        or isinstance(source, dict) and "data" in source
+        or isinstance(source, str) and source.startswith("data:image/")
+    )
+
+
 def _render_tool_output(output: object) -> str:
     """Render Codex content arrays without dumping embedded images.
 
@@ -255,6 +268,8 @@ def _render_tool_output(output: object) -> str:
             return output
         if isinstance(envelope, dict):
             output = envelope.get("output", output)
+            if isinstance(output, list) and not any(map(_is_image_block, output)):
+                return str(output) if output else ""
     elif isinstance(output, dict):
         output = output.get("output", output)
 
@@ -267,10 +282,7 @@ def _render_tool_output(output: object) -> str:
             parts.append(str(block))
             continue
         kind = block.get("type")
-        # A filename-only record can sit alongside an embedded image.
-        if kind in IMAGE_TYPES and (
-            "image_url" in block or "source" in block or "data" in block
-        ):
+        if _is_image_block(block):
             parts.append(IMAGE_PLACEHOLDER)
         elif kind in ("input_text", "output_text", "text") and isinstance(
             block.get("text"), str

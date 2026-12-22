@@ -76,10 +76,14 @@ def test_preserve_literal_tool_output(tmp_path: Path, kind: str, output: str) ->
 
 def test_command_image_metadata(tmp_path: Path) -> None:
     """Keep filenames in JSON output that contains no image content."""
-    records = [{"type": "image", "path": "plot.png"}]
+    records = [{"type": "image", "source": "plot.png"}]
     text, _ = export(tmp_path, type="function_call_output",
                      output=json.dumps({"output": records}))
-    assert text == f"  ⎿  {records[0]}\n\n"
+    assert text == f"  ⎿  {records}\n\n"
     text, _ = export(tmp_path, type="function_call_output",
                      output=json.dumps({"output": [*records, IMAGE]}))
     assert text == f"  ⎿  {records[0]}\n     [Image]\n\n"
+    records_with_ids = [{"type": "text", "text": "sample", "id": 42}]
+    text, _ = export(tmp_path, type="function_call_output",
+                     output=json.dumps({"output": records_with_ids}))
+    assert text == f"  ⎿  {records_with_ids}\n\n"
