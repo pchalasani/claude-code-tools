@@ -37,9 +37,9 @@ def transcript_name(path: Path) -> tuple[str | None, bool]:
                 if not isinstance(rec, dict):
                     continue
                 if rec.get("type") == "custom-title":
-                    custom = rec.get("customTitle") or None
+                    custom = str(rec.get("customTitle") or "") or None
                 elif rec.get("type") == "ai-title":
-                    made_up = rec.get("aiTitle") or None
+                    made_up = str(rec.get("aiTitle") or "") or None
     except OSError:
         return None, False
     return custom or made_up, bool(custom)
