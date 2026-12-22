@@ -42,6 +42,22 @@ local function quiet(why, detail)
     .. tostring(detail or ""), 0)
 end
 
+-- The name of the app that ran the action, if the session is on another
+-- machine; nil if it is on this one. Rex's session.select only finds sessions
+-- of this machine, so the session's own host has to switch the app.
+local function app_for(ctx, session_id)
+  local here, err = rex.call("session.list", {})
+  if not here then error("rexpane: " .. tostring(err), 0) end
+  for _, s in ipairs(here.sessions or {}) do
+    if s.session_id == session_id then return nil end
+  end
+  local got = ctx.client_id
+    and rex.call("client.inspect", { client_id = ctx.client_id })
+  local label = got and got.client and (got.client.info or {}).label
+  if not label then error("rexpane: can't tell which Rex app this is", 0) end
+  return label
+end
+
 rex.action{
   name = "rexpane",
   title = "Find Pane…",
@@ -90,7 +106,12 @@ rex.action{
       return
     end
 
+    local app
+    for _, m in ipairs(res.matches or {}) do
+      if m.id == choice then app = app_for(ctx, m.session_id) end
+    end
     local args = { "focus", "--json", choice }
+    if app then args[#args + 1] = "--app=" .. app end
     if TYPE_TASK then
       for _, m in ipairs(res.matches or {}) do
         if m.id == choice and m.owner_pid and m.owner_pid ~= 0 then
@@ -101,6 +122,7 @@ rex.action{
     end
     local f, ferr = rexpane(args)
     if not f then error(ferr, 0) end
+    if app then return end
     local where = { session_id = f.session_id }
     if f.window_id and f.window_id ~= "" then where.window_id = f.window_id end
     rex.client.queue("session.select", where)

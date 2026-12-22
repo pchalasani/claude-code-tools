@@ -121,6 +121,48 @@ def test_refresh_rank_focus_and_type(session: dict, tmp_path: Path,
     assert "hello  from rexpane" in screen
 
 
+def test_focus_says_when_the_app_is_not_connected(
+        session: dict, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(f'state_dir = "{tmp_path}"\n[[hosts]]\nname = "here"\n')
+    run(capsys, "--config", str(cfg), "refresh", "--json")
+    card = f"here/{session['pane']['block_id']}"
+    f = run(capsys, "--config", str(cfg), "focus", "--json", card,
+            "--app=Nobody’s Mac")
+    assert f["code"] == 1
+    assert "the Rex app Nobody’s Mac is not connected" in f["error"]
+
+
+APP_FOR = """
+local function check(client, session)
+  local ok, got = pcall(app_for, { client_id = client }, session)
+  return { ok = ok, got = got }
+end
+local me = rex.call("client.list", {}).clients
+local app
+for _, c in ipairs(me) do
+  if (c.info or {}).kind == "app" and c.info.label then app = c end
+end
+print(rex.json.encode({ ran = true, label = app and app.info.label,
+  here = check(app and app.client_id, HERE),
+  away = check(app and app.client_id, "session:elsewhere"),
+  unknown = check(nil, "session:elsewhere") }))
+"""
+
+
+def test_only_a_session_on_another_machine_needs_the_app_name(
+        session: dict) -> None:
+    text = rexio.lua_source("action")
+    start = text.index("local function app_for")
+    func = text[start:text.index("\nend\n", start) + 5]
+    here = rexio.lua_string(session["session_id"])
+    got = rexio.run_lua(Host("local"), func + f"local HERE = {here}\n" + APP_FOR)
+    assert got["here"] == {"ok": True}
+    assert not got["unknown"]["ok"]
+    if got.get("label"):  # a Rex app is connected here
+        assert got["away"] == {"ok": True, "got": got["label"]}
+
+
 def test_an_unreachable_host_is_reported(tmp_path: Path,
                                          capsys: pytest.CaptureFixture) -> None:
     cfg = tmp_path / "config.toml"

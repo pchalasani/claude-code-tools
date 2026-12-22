@@ -99,6 +99,9 @@ The words of an ssh command reach the remote shell as they are, so keep paths
 in it free of spaces.
 Add `--type-task` to type the task into the chosen pane.
 
+To jump to a pane on another machine, the app must be connected to that machine
+(`rex hosts`) and have Settings → General → Client Info → Remote Control on.
+
 ## Commands
 
 | Command | What it does |
@@ -106,7 +109,7 @@ Add `--type-task` to type the task into the chosen pane.
 | `rexpane refresh [--watch SECONDS]` | Update the cards from every host. |
 | `rexpane cards` | List the cards. |
 | `rexpane rank TASK` | The best panes for a task. |
-| `rexpane focus CARD [--type TEXT]` | Focus a card's pane (and type into it). |
+| `rexpane focus CARD [--type TEXT] [--app LABEL]` | Focus a card's pane (and type into it, and switch that Rex app to it). |
 | `rexpane lua [--install]` | Print or install the Rex action and key. |
 
 `refresh`, `rank` and `focus` take `--json`. Every JSON answer carries
