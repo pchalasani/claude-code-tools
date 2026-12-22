@@ -448,6 +448,21 @@ class TestUncommittedChangesProbeTargetsTheRightRepo(unittest.TestCase):
         self.assertTrue(blocked, "the target repo has uncommitted changes")
         self.assertIn("dirty-file.txt", reason)
 
+    def test_warning_suggests_nothing_the_hooks_block(self):
+        blocked, reason = check_git_checkout_command(
+            f"git -C {self.repo} checkout main")
+        self.assertTrue(blocked)
+        # Discarding is blocked (git restore, git checkout -- FILE), so
+        # the warning must not offer it as an option.
+        for line in reason.splitlines():
+            if line[:2] in ("1.", "2.", "3.", "4."):
+                self.assertNotIn("git restore", line)
+                self.assertNotIn("checkout --", line)
+                for command in ("git stash", "git commit", "git switch"):
+                    if command in line:
+                        self.assertFalse(
+                            check_git_checkout_command(command)[0], command)
+
     def test_env_chdir_warns_for_dirty_target_from_clean_caller(self):
         blocked, reason = check_git_checkout_command(
             f"env -C {self.repo} git checkout main"

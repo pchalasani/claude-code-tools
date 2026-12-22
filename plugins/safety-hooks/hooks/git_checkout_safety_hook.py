@@ -925,8 +925,10 @@ def _check_single_git_checkout_command(
             warning += "\nOptions:\n"
             warning += "1. Stash changes: git stash\n"
             warning += "2. Commit changes: git commit -am 'your message'\n"
-            warning += "3. Discard changes: git restore <files>\n"
-            warning += "4. Use 'git switch' instead for safer branch switching\n"
+            warning += "3. Use 'git switch' instead for safer branch switching\n"
+            # Discarding is blocked here and by the git discard guard, so
+            # it is the user's call, not an option to offer the agent.
+            warning += "To discard the changes instead, ask the user to do it.\n"
 
             # Special warning for checkout .
             if "checkout ." in command or "checkout -- ." in command:
