@@ -251,7 +251,7 @@ def _render_tool_output(output: object) -> str:
     if isinstance(output, str):
         try:
             envelope = json.loads(output)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             return output
         if isinstance(envelope, dict):
             output = envelope.get("output", output)
@@ -420,7 +420,7 @@ def export_session_to_markdown(
                     output_file.write(f"⏺ {tool_name}()\n\n")
                 stats["tool_calls"] += 1
 
-            # Process FUNCTION_CALL_OUTPUT type
+            # Render standard and custom tool results.
             elif payload_type in ("function_call_output", "custom_tool_call_output"):
                 text = _render_tool_output(payload.get("output")) or "(No content)"
                 indented = indent_continuation(text, indent="     ")

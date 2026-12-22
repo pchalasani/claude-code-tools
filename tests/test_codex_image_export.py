@@ -63,3 +63,12 @@ def test_legacy_and_unknown_results(
 ) -> None:
     text, _ = export(tmp_path, type="function_call_output", output=output)
     assert text == f"  ⎿  {expected}\n\n"
+
+
+@pytest.mark.parametrize("kind", ["function_call_output", "custom_tool_call_output"])
+@pytest.mark.parametrize("output", ["1" * 5000, "[" * 20000 + "]" * 20000],
+                         ids=["large-integer", "deep-array"])
+def test_preserve_literal_tool_output(tmp_path: Path, kind: str, output: str) -> None:
+    """Preserve command output that exceeds JSON decoder limits."""
+    text, _ = export(tmp_path, type=kind, output=output)
+    assert text == f"  ⎿  {output}\n\n"
