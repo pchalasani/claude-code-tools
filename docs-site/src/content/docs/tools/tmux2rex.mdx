@@ -83,7 +83,8 @@ quotes of its own (a folder with spaces, say) shows them escaped, so use
   reported, never guessed. Subagent threads are never resumed.
 - **Pi** sessions: `pi --session <id>`, found by matching the pane's screen
   against the messages of the sessions saved for its folder. A session too
-  short to recognize is reported, not guessed. Only the default `~/.pi/agent` folder is read, and Pi hides
+  short to recognize is reported, not guessed. Pi also hides which session
+  it runs, so none is resumed while another Pi is running in its folder. Only the default `~/.pi/agent` folder is read, and Pi hides
   its arguments, so options it was started with are not carried over.
 - Permission flags carry over: `--dangerously-skip-permissions`,
   `--permission-mode`, `--yolo`, `-s`, `-a`, `--full-auto`.

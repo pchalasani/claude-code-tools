@@ -18,11 +18,17 @@ from pathlib import Path
 from tmux2rex import codexmatch
 
 HOME = Path.home() / ".pi" / "agent"
-_RULE = re.compile(r"^\s*─{3}")
+# A border of the input box, plain or with a label such as "↑ 3 more" in it.
+_RULE = re.compile(r"^\s*─{3}(.*─{3})?─*\s*$")
+_UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
 def session_info(path: Path) -> dict | None:
-    """Id, folder and name of a Pi session file; None if it is not one."""
+    """Id, folder and name of a Pi session file; None if it is not one.
+
+    Also None for an id the user made up (``--session-id review``): it is
+    not unique across folders and could be any word of a command line.
+    """
     head: dict = {}
     name = None
     try:
@@ -37,7 +43,9 @@ def session_info(path: Path) -> dict | None:
                 if not isinstance(rec, dict):
                     continue
                 if not head:
-                    if rec.get("type") != "session" or not rec.get("id"):
+                    if rec.get("type") != "session" or not _UUID.fullmatch(
+                        str(rec.get("id"))
+                    ):
                         return None
                     head = rec
                 elif rec.get("type") == "session_info":

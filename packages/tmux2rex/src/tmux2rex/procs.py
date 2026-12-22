@@ -212,6 +212,34 @@ def _plausible(argv: list[str], exe: str | None = None) -> list[str] | None:
     return argv
 
 
+def working_dirs(pids: list[int]) -> dict[int, str]:
+    """The current folder of each process that can be read."""
+    if not pids:
+        return {}
+    if Path("/proc/self/cwd").exists():
+        out = {}
+        for pid in pids:
+            try:
+                out[pid] = os.readlink(f"/proc/{pid}/cwd")
+            except OSError:
+                pass
+        return out
+    # lsof exits 1 when any process is gone; what it printed still counts.
+    r = subprocess.run(
+        ["lsof", "-a", "-p", ",".join(map(str, pids)), "-d", "cwd", "-Fpn"],
+        capture_output=True,
+        text=True,
+    )
+    found: dict[int, str] = {}
+    pid = 0
+    for line in r.stdout.splitlines():
+        if line.startswith("p"):
+            pid = int(line[1:])
+        elif line.startswith("n"):
+            found[pid] = line[1:]
+    return found
+
+
 def on_terminal(pid: int) -> bool | None:
     """True if stdin, stdout and stderr are all a terminal; None if unknown.
 

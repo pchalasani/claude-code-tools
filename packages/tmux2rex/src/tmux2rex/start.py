@@ -29,7 +29,7 @@ from tmux2rex.build import (
     record_name,
 )
 from tmux2rex.config import Config
-from tmux2rex.procs import ProcessTable
+from tmux2rex.procs import ProcessTable, working_dirs
 
 
 def _claude_record_pids(cfg: Config, procs: ProcessTable) -> dict[str, list[int]]:
@@ -125,6 +125,21 @@ def still_running(
     if e.get("processes"):
         return next((p for p, c in procs.cmd.items() if c == e["processes"][0]), None)
     return None
+
+
+def pi_in_folder(e: dict, procs: ProcessTable) -> int | None:
+    """Pid of a Pi process in the folder of this pane's Pi session, if any.
+
+    Pi hides which session it runs, so any Pi there may be this one, opened
+    by hand. ``procs`` must be from before this run started anything, or a
+    session it resumed in the same folder would count.
+    """
+    if e.get("agent") != "pi" or not e.get("session_id"):
+        return None
+    pids = [p for p, line in procs.cmd.items() if classify(line) == "pi"]
+    real = os.path.realpath(e["agent_cwd"])
+    dirs = working_dirs(pids)
+    return next((p for p, d in dirs.items() if os.path.realpath(d) == real), None)
 
 
 def _norm(text: str) -> str:
@@ -266,7 +281,7 @@ def start(
                 }
             )
             continue
-        pid = still_running(e, procs, claude_pids, cfg)
+        pid = still_running(e, procs, claude_pids, cfg) or pi_in_folder(e, procs)
         if pid:
             skipped.append(
                 {

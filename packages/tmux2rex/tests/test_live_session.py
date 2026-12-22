@@ -3,13 +3,16 @@
 import json
 import os
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from tmux2rex import agents, claudetitle, pimatch
 from tmux2rex.config import Config
+from tmux2rex.procs import ProcessTable
 from tmux2rex.rexsnap import with_prompt
+from tmux2rex.start import pi_in_folder
 
 CWD = "/w/leantut"
 START = 1_700_000_000
@@ -117,13 +120,15 @@ class TestClaudeTitle:
         assert other["session_id"] == "new"
 
 
+AAA = "01a29fef-e30d-7246-9445-f9737a90775a"
+BBB = "01a29ff1-fead-7740-a609-c2f2dfe1277f"
 TALK = {
-    "aaa": [
+    AAA: [
         "Please explain how the parser recovers from a missing brace",
         "The parser skips ahead to the next statement boundary it knows",
         "It then reports one error for the block and carries on from there",
     ],
-    "bbb": [
+    BBB: [
         "Write the release notes for the new spreadsheet importer",
         "The importer now reads merged cells and keeps their formatting",
         "Dates written as text are converted when every row agrees on them",
@@ -165,8 +170,8 @@ class TestPi:
     def proj(self, tmp_path):
         cwd = tmp_path / "proj"
         cwd.mkdir()
-        _pi_session(tmp_path, cwd, "aaa")
-        _pi_session(tmp_path, cwd, "bbb", name="notes")
+        _pi_session(tmp_path, cwd, AAA)
+        _pi_session(tmp_path, cwd, BBB, name="notes")
         return cwd
 
     @pytest.mark.parametrize(
@@ -183,9 +188,9 @@ class TestPi:
         assert agents.classify(line) == kind
 
     def test_each_pane_gets_the_session_on_its_screen(self, tmp_path, proj):
-        a, b = _pi(proj, _shown("aaa")), _pi(proj, _shown("bbb"))
+        a, b = _pi(proj, _shown(AAA)), _pi(proj, _shown(BBB))
         pimatch.assign_sessions([b, a], tmp_path)
-        assert (a["session_id"], b["session_id"]) == ("aaa", "bbb")
+        assert (a["session_id"], b["session_id"]) == (AAA, BBB)
         assert b["name"] == "notes"
 
     def test_a_new_session_is_not_an_older_one_of_the_same_name(self, tmp_path, proj):
@@ -195,7 +200,7 @@ class TestPi:
         assert not e["session_id"] and e["error"]
 
     def test_an_unclear_screen_is_not_guessed(self, tmp_path, proj):
-        e = _pi(proj, _shown("aaa") + _shown("bbb"))
+        e = _pi(proj, _shown(AAA) + _shown(BBB))
         pimatch.assign_sessions([e], tmp_path)
         assert not e["session_id"] and "more than one" in e["error"]
 
@@ -206,15 +211,47 @@ class TestPi:
 
     def test_a_draft_in_the_input_box_does_not_count(self, tmp_path, proj):
         rule = "─" * 40
-        e = _pi(proj, ["Welcome to Pi", rule, *_shown("aaa"), rule, "~/proj"])
+        e = _pi(proj, ["Welcome to Pi", rule, *_shown(AAA), rule, "~/proj"])
         pimatch.assign_sessions([e], tmp_path)
         assert not e["session_id"]
-        e = _pi(proj, [*_shown("bbb"), rule, *_shown("aaa"), rule, "~/proj"])
+        e = _pi(proj, [*_shown(BBB), rule, *_shown(AAA), rule, "~/proj"])
         pimatch.assign_sessions([e], tmp_path)
-        assert e["session_id"] == "bbb"
+        assert e["session_id"] == BBB
+
+    def test_a_draft_may_hold_a_heading_line(self, tmp_path, proj):
+        rule = "─" * 40
+        draft = [*_shown(AAA), "─── Notes", "more"]
+        e = _pi(proj, ["Welcome", "─── ↑ 3 more " + rule, *draft, rule, "~/proj"])
+        pimatch.assign_sessions([e], tmp_path)
+        assert not e["session_id"]
+
+    def test_a_made_up_id_is_left_to_the_user(self, tmp_path, proj, monkeypatch):
+        said = [
+            "Look over the whole billing change before it is merged",
+            "The billing change rounds totals twice in one place",
+            "It should round once, after the discount is applied",
+        ]
+        monkeypatch.setitem(TALK, "review", said)
+        _pi_session(tmp_path, proj, "review")
+        e = _pi(proj, _shown("review"))
+        pimatch.assign_sessions([e], tmp_path)
+        assert not e["session_id"] and e["error"]
+
+    def test_a_live_pi_in_the_folder_holds_the_restore_back(self, proj, tmp_path):
+        # A process whose command reads `pi`, as the real one's does.
+        proc = subprocess.Popen(["pi", "30"], executable="/bin/sleep", cwd=proj)
+        try:
+            e = {**_pi(proj, []), "session_id": AAA, "agent_cwd": str(proj)}
+            assert pi_in_folder(e, ProcessTable.read()) == proc.pid
+            elsewhere = {**e, "agent_cwd": str(tmp_path)}
+            assert pi_in_folder(elsewhere, ProcessTable.read()) is None
+            assert pi_in_folder({**e, "agent": "claude"}, ProcessTable.read()) is None
+        finally:
+            proc.kill()
+            proc.wait()
 
     def test_two_panes_on_one_session_are_left_alone(self, tmp_path, proj):
-        a, b = _pi(proj, _shown("aaa")), _pi(proj, _shown("aaa"))
+        a, b = _pi(proj, _shown(AAA)), _pi(proj, _shown(AAA))
         pimatch.assign_sessions([a, b], tmp_path)
         assert not a["session_id"] and not b["session_id"]
 
@@ -222,15 +259,15 @@ class TestPi:
         nested, flat = tmp_path / "a" / "b", tmp_path / "a-b"
         nested.mkdir(parents=True)
         flat.mkdir()
-        _pi_session(tmp_path, nested, "aaa")
-        e = _pi(flat, _shown("aaa"))
+        _pi_session(tmp_path, nested, AAA)
+        e = _pi(flat, _shown(AAA))
         pimatch.assign_sessions([e], tmp_path)
         assert not e["session_id"]
 
     def test_resume_command_and_first_message(self):
         home = str(Path.home() / ".pi" / "agent")
-        cmd = agents.resume_cmd("pi", "/w x", "aaa", home, [], Config())
-        assert cmd == "cd '/w x' && env -u PI_CODING_AGENT_DIR pi --session aaa"
+        cmd = agents.resume_cmd("pi", "/w x", AAA, home, [], Config())
+        assert cmd == "cd '/w x' && env -u PI_CODING_AGENT_DIR pi --session " + AAA
         block = {"agent": "pi", "resume": cmd, "command": cmd}
         assert with_prompt(block, "you were resumed") == (
             f"{cmd} -- 'you were resumed'"

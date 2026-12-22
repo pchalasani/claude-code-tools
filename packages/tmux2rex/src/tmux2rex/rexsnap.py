@@ -38,7 +38,12 @@ from tmux2rex.claudetitle import check_titles
 from tmux2rex.config import CONTROL, Config
 from tmux2rex.procs import ProcessTable, strip_ansi, tail
 from tmux2rex.scan import SHELLS, add_resume, describe
-from tmux2rex.start import _claude_record_pids, _session_refs, still_running
+from tmux2rex.start import (
+    _claude_record_pids,
+    _session_refs,
+    pi_in_folder,
+    still_running,
+)
 
 # REXSNAP_STATE_DIR moves it (tests run the CLI against a throwaway server).
 STATE_DIR = Path(
@@ -591,6 +596,8 @@ def _restore(
                 why = f"its pane is busy ({name})"
             elif pid := still_running(b, procs, claude_pids, cfg):
                 why = f"still running (pid {pid})"
+            elif pid := pi_in_folder(b, procs):
+                why = f"a Pi in its folder may be this session (pid {pid})"
             else:
                 why = None
             if why:
