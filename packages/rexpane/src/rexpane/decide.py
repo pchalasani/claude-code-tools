@@ -55,7 +55,7 @@ def api_key(name: str, env_file: Path | None) -> str:
     if not key or not key.strip():
         where = f" or in {env_file}" if env_file else ""
         raise DecisionError(f"set {name} in the environment{where}")
-    if any(c.isspace() or ord(c) < 32 for c in key.strip()):
+    if not all(33 <= ord(c) <= 126 for c in key.strip()):
         raise DecisionError(f"{name} has spaces or control characters in it")
     return key.strip()
 
@@ -77,7 +77,8 @@ def decide(text: str, questions: dict, key: str, timeout: float = 30.0,
         "Content-Type": "application/json", "x-goog-api-key": key})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            reply = json.load(r)
+            # No part of the reply, errors included, may carry the key on.
+            reply = json.loads(r.read().decode(errors="replace").replace(key, "***"))
     except urllib.error.HTTPError as e:
         detail = e.read().decode(errors="replace").replace(key, "***")[:300]
         raise DecisionError(f"Gemini Decisions: HTTP {e.code}: {detail}") from e
