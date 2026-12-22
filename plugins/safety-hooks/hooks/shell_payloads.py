@@ -165,11 +165,13 @@ def needs_conservative_shell_scan(command: str) -> bool:
 def unwrapped_git_commands(command: str) -> list[str]:
     """The git commands behind a wrapper: `time git x`, `bash -c 'git x'`.
 
-    A command behind `env` is left out: the git guards read `env` themselves,
-    with the directory and variables it sets.
+    A command behind `env` or an assignment is left out: the git guards read
+    those themselves, with the directory and variables they set.
     """
+    from command_utils import strip_heredoc_bodies  # It imports this module.
+
     found = []
-    for line in _split_command_lines(command):
+    for line in _split_command_lines(strip_heredoc_bodies(command)[0]):
         for part in _split_line_on_operators(line):
             try:
                 words = shlex.split(part)
@@ -178,8 +180,13 @@ def unwrapped_git_commands(command: str) -> list[str]:
             for launched in _launched_commands(list(words)):
                 payload = _evaluator_payload(launched)
                 if payload:
+                    payload = strip_heredoc_bodies(payload)[0]
                     found += [payload, *unwrapped_git_commands(payload)]
-                elif (launched != words and "env" not in words
+                    continue
+                wrapper = [word.rsplit('/', 1)[-1]
+                           for word in words[:-len(launched)]
+                           if not re.match(r'[A-Za-z_]\w*=', word)]
+                if (wrapper and "env" not in wrapper
                         and launched[0].rsplit('/', 1)[-1] == 'git'):
                     found.append(shlex.join(launched))
     return found

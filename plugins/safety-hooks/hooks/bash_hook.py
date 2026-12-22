@@ -25,7 +25,7 @@ from git_checkout_safety_hook import check_git_checkout_command
 from git_commit_block_hook import check_git_commit_command
 from rm_block_hook import check_rm_command
 from env_file_protection_hook import check_env_file_access
-from command_utils import expand_command_aliases, strip_heredoc_bodies
+from command_utils import expand_command_aliases
 from shell_payloads import unwrapped_git_commands
 
 
@@ -74,21 +74,19 @@ def main():
 
     git_checks = (check_git_add_command, check_git_checkout_command,
                   check_git_commit_command)
-    unwrapped = unwrapped_git_commands(strip_heredoc_bodies(command)[0])
+    unwrapped = unwrapped_git_commands(command)
     block_reasons = []
     ask_reasons = []
 
     for check_func in checks:
         # Only the commit check is session-scoped.
-        if check_func is check_git_commit_command:
-            result = check_func(command, session_id=session_id)
-        else:
-            result = check_func(command)
-        decision, reason = normalize_check_result(result)
+        scope = ({"session_id": session_id}
+                 if check_func is check_git_commit_command else {})
+        decision, reason = normalize_check_result(check_func(command, **scope))
         if check_func in git_checks and decision != "block":
             # After `:`, so that no file is read against a wrong directory.
             for inner in unwrapped:
-                second = normalize_check_result(check_func(f": ; {inner}"))
+                second = normalize_check_result(check_func(f": ; {inner}", **scope))
                 if second[0] == "block" or decision == "allow":
                     decision, reason = second
                 if decision == "block":
