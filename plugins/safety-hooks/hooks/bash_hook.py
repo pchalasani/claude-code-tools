@@ -25,7 +25,8 @@ from git_checkout_safety_hook import check_git_checkout_command
 from git_commit_block_hook import check_git_commit_command
 from rm_block_hook import check_rm_command
 from env_file_protection_hook import check_env_file_access
-from command_utils import expand_command_aliases
+from command_utils import expand_command_aliases, strip_heredoc_bodies
+from shell_payloads import unwrapped_git_commands
 
 
 def normalize_check_result(result):
@@ -71,6 +72,9 @@ def main():
         check_env_file_access,
     ]
 
+    git_checks = (check_git_add_command, check_git_checkout_command,
+                  check_git_commit_command)
+    unwrapped = unwrapped_git_commands(strip_heredoc_bodies(command)[0])
     block_reasons = []
     ask_reasons = []
 
@@ -81,6 +85,14 @@ def main():
         else:
             result = check_func(command)
         decision, reason = normalize_check_result(result)
+        if check_func in git_checks and decision != "block":
+            # After `:`, so that no file is read against a wrong directory.
+            for inner in unwrapped:
+                second = normalize_check_result(check_func(f": ; {inner}"))
+                if second[0] == "block" or decision == "allow":
+                    decision, reason = second
+                if decision == "block":
+                    break
         if decision == "block":
             block_reasons.append(reason)
         elif decision == "ask":

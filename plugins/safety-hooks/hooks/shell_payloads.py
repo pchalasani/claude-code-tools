@@ -160,3 +160,26 @@ def needs_conservative_shell_scan(command: str) -> bool:
                            for part in _split_line_on_operators(line)):
             return True  # Nested consumers inherit the outer pipeline's stdin.
     return False
+
+
+def unwrapped_git_commands(command: str) -> list[str]:
+    """The git commands behind a wrapper: `time git x`, `bash -c 'git x'`.
+
+    A command behind `env` is left out: the git guards read `env` themselves,
+    with the directory and variables it sets.
+    """
+    found = []
+    for line in _split_command_lines(command):
+        for part in _split_line_on_operators(line):
+            try:
+                words = shlex.split(part)
+            except ValueError:
+                continue
+            for launched in _launched_commands(list(words)):
+                payload = _evaluator_payload(launched)
+                if payload:
+                    found += [payload, *unwrapped_git_commands(payload)]
+                elif (launched != words and "env" not in words
+                        and launched[0].rsplit('/', 1)[-1] == 'git'):
+                    found.append(shlex.join(launched))
+    return found
