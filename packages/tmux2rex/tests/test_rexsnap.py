@@ -134,10 +134,10 @@ class TestPrompt:
 
     def test_resumed_agents_get_the_message_last(self):
         cmd = with_prompt(self._block(), "it's back; restart watches")
-        assert cmd == self.RESUME + " -- 'it'\"'\"'s back; restart watches'"
         assert shlex.split(cmd)[-2:] == ["--", "it's back; restart watches"]
         codex = "cd /w && env -u CODEX_HOME codex resume 019a"
-        assert with_prompt(self._block("codex", codex), "-h") == codex + " -- -h"
+        # Always quoted: zsh would expand a bare `=ls` to /bin/ls.
+        assert with_prompt(self._block("codex", codex), "=ls") == codex + " -- '=ls'"
 
     def test_other_commands_are_unchanged(self):
         assert with_prompt(self._block(), "") == self.RESUME
@@ -347,6 +347,9 @@ def test_restore_sends_the_first_message(sandbox):
     sb.start()
 
     msg = "Rex crashed; it's back. Restart your watches & monitors."
+    # Queued lines leave the message out, so deleting their quotes runs them.
+    queued = restore(sb.rex, snap, Config(restore_prompt=msg), queue=True)
+    assert queued["prompt"] == "" and queued["started"][0]["command"] == cmd
     res = restore(sb.rex, snap, Config(restore_prompt=msg))
     assert [x["block"] for x in res["started"]] == [a], res["skipped"]
     assert res["prompt"] == msg

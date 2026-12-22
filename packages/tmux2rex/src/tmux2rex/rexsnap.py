@@ -21,7 +21,6 @@ import fcntl
 import json
 import os
 import re
-import shlex
 import socket
 import subprocess
 import time
@@ -381,7 +380,8 @@ def with_prompt(block: dict, prompt: str) -> str:
         and block.get("agent") in ("claude", "codex")
         and block.get("resume") == cmd
     ):
-        return f"{cmd} -- {shlex.quote(prompt)}"
+        # Always quoted: zsh expands an unquoted word starting with `=`.
+        return f"{cmd} -- {quote(prompt)}"
     return cmd
 
 
@@ -404,14 +404,15 @@ def restore(
         dry_run: Report what would happen; change nothing.
         queue: Type each command in quotes at its pane's prompt and leave
             it there, not run (commands whose exact form is unknown too);
-            a later restore without ``queue`` runs the exact ones.
+            a later restore without ``queue`` runs the exact ones (and sends
+            the first message, which a queued line leaves out).
         prompt: First message for each resumed agent session; None uses
             ``cfg.restore_prompt``, empty sends none.
 
     Returns:
         ``{"ran": True, "started", "skipped", "rebuilt", "notes", "prompt"}``;
-        each started or skipped item's ``command`` is what is (or would be)
-        typed, prompt included.
+        ``prompt`` is the message sent ("" when queued); each started or
+        skipped item's ``command`` is what is (or would be) typed.
 
     Raises:
         RuntimeError: If the server is not on this machine.
@@ -425,6 +426,9 @@ def restore(
             + (" without '!' (csh/tcsh expand it)" if "!" in prompt else "")
         )
     prompt = prompt.strip()
+    # A queued line is meant to run once its outer quotes are deleted, which
+    # a quoted message inside it would break; a later plain restore sends it.
+    typed = "" if queue else prompt
     target = rex.server or os.environ.get("REX_SERVER")
     if target and not target.startswith("unix://"):
         raise RuntimeError(
@@ -440,14 +444,14 @@ def restore(
         lock.close()
         raise RuntimeError("another rexsnap restore is running") from None
     try:
-        return _restore(rex, snap, cfg, only or [], dry_run, queue, prompt)
+        return _restore(rex, snap, cfg, only or [], dry_run, queue, typed)
     finally:
         lock.close()
 
 
 def _restore(
     rex: Rex, snap: dict, cfg: Config, only: list[str], dry_run: bool,
-    queue: bool, prompt: str,
+    queue: bool, typed: str,
 ) -> dict:
     """``restore`` itself, run under its lock."""
     here, _ = server_info(rex)
@@ -479,7 +483,7 @@ def _restore(
             sid, mapping = again["session"], again["blocks"]
         elif saved["label"] in live.values():
             skipped += [
-                {"pane": b["key"], "command": with_prompt(b, prompt),
+                {"pane": b["key"], "command": with_prompt(b, typed),
                  "why": f"another session is named {saved['label']!r}"}
                 for b in todo
             ]
@@ -505,7 +509,7 @@ def _restore(
         else:
             found = settle(rex, sid, bids)
         for b in todo:
-            item = {"pane": b["key"], "command": with_prompt(b, prompt)}
+            item = {"pane": b["key"], "command": with_prompt(b, typed)}
             bid = mapping.get(b["block_id"])
             refs = {b["session_id"]} if b.get("session_id") else _session_refs(b)
             proc = found.get(bid) if bid else None
@@ -550,7 +554,7 @@ def _restore(
         "ran": True,
         "dry_run": dry_run,
         "queue": queue,
-        "prompt": prompt,
+        "prompt": typed,
         "started": started,
         "skipped": skipped,
         "rebuilt": rebuilt,
