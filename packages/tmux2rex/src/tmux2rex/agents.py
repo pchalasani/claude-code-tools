@@ -37,10 +37,18 @@ _CODEX_FLAGS = {
     "-s": 1,
     "--sandbox": 1,
 }
+_FLAGS: dict[str, dict[str, int]] = {"claude": _CLAUDE_FLAGS, "codex": _CODEX_FLAGS}
+# The variable that selects an agent's home, and its default home.
+_HOMES = {
+    "claude": ("CLAUDE_CONFIG_DIR", ".claude"),
+    "codex": ("CODEX_HOME", ".codex"),
+    "pi": ("PI_CODING_AGENT_DIR", ".pi/agent"),
+}
+_RESUME = {"claude": "--resume", "codex": "resume", "pi": "--session"}
 
 
 def classify(cmdline: str) -> str | None:
-    """``"claude"``, ``"codex"`` or None for a process command line."""
+    """``"claude"``, ``"codex"``, ``"pi"`` or None for a command line."""
     argv = cmdline.split()
     if not argv:
         return None
@@ -64,6 +72,11 @@ def classify(cmdline: str) -> str | None:
         ):
             return None
         return "codex"
+    # Pi renames its process to plain `pi` once it has started.
+    if base == "pi" or (
+        base == "node" and len(argv) > 1 and Path(argv[1]).name == "pi"
+    ):
+        return "pi"
     return None
 
 
@@ -327,7 +340,7 @@ def kept_flags(kind: str, argv: str | list[str]) -> list[str]:
     ``ps`` command line) is split like a shell would, so a flag mentioned
     inside a quoted prompt is not mistaken for a real one.
     """
-    table = _CLAUDE_FLAGS if kind == "claude" else _CODEX_FLAGS
+    table = _FLAGS.get(kind, {})
     if isinstance(argv, list):
         words = argv
     else:
@@ -370,29 +383,24 @@ def resume_cmd(
     """The command that resumes session ``sid`` of ``kind`` in ``cwd``.
 
     An ``[accounts]`` entry for the home supplies its command; another home
-    is selected with ``env VAR=home`` (CLAUDE_CONFIG_DIR / CODEX_HOME) and
-    the default one with ``env -u VAR``, so neither an exported variable
-    nor a shell function picks a different account.
+    is selected with ``env VAR=home`` (``_HOMES`` names VAR) and the default
+    one with ``env -u VAR``, so neither an exported variable nor a shell
+    function picks a different account.
     """
-    default = str(Path.home() / (".claude" if kind == "claude" else ".codex"))
+    var, folder = _HOMES[kind]
+    default = str(Path.home() / folder)
     flags = "".join(f" {shlex.quote(f)}" for f in kept_flags(kind, argv))
-    verb = (
-        f"--resume {shlex.quote(sid)}"
-        if kind == "claude"
-        else f"resume {shlex.quote(sid)}"
-    )
+    verb = f"{_RESUME[kind]} {shlex.quote(sid)}"
     if home and home in cfg.accounts:
         prog = cfg.accounts[home]
     elif home and home != default:
         # `env` works from any shell (tcsh included) and skips shell
         # functions that would force another home.
-        var = "CLAUDE_CONFIG_DIR" if kind == "claude" else "CODEX_HOME"
         prog = f"env {var}={shlex.quote(home)} {kind}"
     else:
         # The default home: drop any exported account variable, and run the
         # program itself (`env` skips shell functions and aliases), so it is
         # this home that resumes, not a wrapper's.
-        var = "CLAUDE_CONFIG_DIR" if kind == "claude" else "CODEX_HOME"
         prog = f"env -u {var} {kind}"
     return f"cd {shlex.quote(cwd)} && {prog}{flags} {verb}"
 

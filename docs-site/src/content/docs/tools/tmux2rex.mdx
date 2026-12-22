@@ -81,6 +81,11 @@ quotes of its own (a folder with spaces, say) shows them escaped, so use
   each TUI to its thread by its `resume`/`fork` argument, the pane's folder,
   or the folder shown in Codex's status line. Anything ambiguous is
   reported, never guessed. Subagent threads are never resumed.
+- **Pi** sessions: `pi --session <id>`, found by matching the pane's screen
+  against the messages of the sessions saved for its folder, then by the
+  session name in Pi's title. A session too short to recognize is reported,
+  not guessed. Only the default `~/.pi/agent` folder is read, and Pi hides
+  its arguments, so options it was started with are not carried over.
 - Permission flags carry over: `--dangerously-skip-permissions`,
   `--permission-mode`, `--yolo`, `-s`, `-a`, `--full-auto`.
 - **Exited sessions**: when an idle pane's scrollback ends with "Resume
@@ -132,7 +137,7 @@ which agent runs in each pane and resumes it in the same pane:
 ```bash
 rexsnap save                 # read-only; ~/.local/state/rexsnap/snap-<time>.json
 rexsnap restore --dry-run    # after the restart: what would resume where
-rexsnap restore              # resume each Claude Code / Codex session
+rexsnap restore              # resume each Claude Code / Codex / Pi session
 rexsnap list                 # the snapshots, numbered
 ```
 
@@ -147,7 +152,7 @@ snapshot to skip the menu, by its number in `rexsnap list`
 1221-1857`) or by its path. `--yes`, `--json`, or a run outside a terminal
 uses the default without asking.
 
-Each resumed Claude Code or Codex session gets a first message, so you do
+Each resumed Claude Code, Codex or Pi session gets a first message, so you do
 not have to visit every pane to tell it what happened. By default it says
 that Rex restored the pane after a crash or restart, and asks the agent to
 restart any background processes, monitors or GitHub watches it had
@@ -160,6 +165,13 @@ quotes at its pane's prompt without running it (commands whose exact form
 is unknown included). Delete the quotes to run one, or run
 `rexsnap restore` to start all the exact ones. Queued lines leave out the
 first message; the later `rexsnap restore` sends it.
+
+Claude Code's own record of which session a process is in can be out of date
+after you switch sessions inside it. So `rexsnap` compares it with the pane's
+title, where Claude shows the session's name. If the title names another
+session in the same project folder, that one is resumed, by its id. If the
+name fits no session there or more than one, the pane gets a note at its
+prompt instead of a command.
 
 Several Codex panes in one folder that share a background Codex server are
 told apart by matching the bottom of each pane's screen against each

@@ -13,7 +13,7 @@ import re
 import time
 from pathlib import Path
 
-from tmux2rex import agents
+from tmux2rex import agents, pimatch
 from tmux2rex.config import Config
 from tmux2rex.procs import (
     ProcessTable,
@@ -174,6 +174,7 @@ def describe(root: int, procs: ProcessTable, cfg: Config) -> dict:
                 name=rec.get("name"),
                 agent_home=rec["_home"],
                 agent_cwd=rec.get("cwd"),
+                agent_started=rec.get("startedAt"),
             )
     elif kind == "codex" and apid:
         rec = agents.codex_session(apid)
@@ -192,9 +193,11 @@ def describe(root: int, procs: ProcessTable, cfg: Config) -> dict:
 
 
 def add_resume(entries: list[dict], procs: ProcessTable, cfg: Config) -> None:
-    """Find Codex sessions held by background servers, then set each agent
-    entry's ``resume`` command (entries need ``pane_current_path``)."""
+    """Find Pi sessions and Codex sessions held by background servers, then
+    set each agent entry's ``resume`` command (entries need
+    ``pane_current_path``)."""
     agents.assign_daemon_threads(entries, procs)
+    pimatch.assign_sessions(entries)
     for e in entries:
         if e["agent"] and e["session_id"] and not e["resume"]:
             e["resume"] = agents.resume_cmd(
@@ -246,7 +249,7 @@ def scan(out_dir: Path, cfg: Config, sessions: set[str] | None = None) -> list[d
             "scrollback_lines": len(plain.splitlines()),
         }
         kind, fg = e["agent"], e["processes"]
-        if kind == "codex" and not e["session_id"]:
+        if kind in ("codex", "pi") and not e["session_id"]:
             e["screen"] = capture_screen(p["pane_id"])  # to place its thread
         idle = not kind and not fg
         e["prompt_only"] = idle and prompt_only(plain)
@@ -263,7 +266,7 @@ def scan(out_dir: Path, cfg: Config, sessions: set[str] | None = None) -> list[d
         entries.append(e)
     add_resume(entries, procs, cfg)
     for e in entries:
-        e.pop("screen", None)  # only for placing Codex threads
+        e.pop("screen", None)  # only for placing sessions
     (out_dir / "inventory.json").write_text(
         json.dumps(
             {

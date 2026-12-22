@@ -5,8 +5,8 @@ Superlogical terminal multiplexer, without losing your place:
 
 - the same sessions, windows (tabs), pane layout, proportions and folders;
 - each pane's recent scrollback replayed (100 lines by default);
-- every **Claude Code** and **Codex** session's resume command, and every
-  other program's command line, typed at its pane's prompt **in single
+- every **Claude Code**, **Codex** and **Pi** session's resume command, and
+  every other program's command line, typed at its pane's prompt **in single
   quotes**, not run. Enter only prints "command not found".
 
 tmux is only read, never changed, so going back costs nothing. You resume

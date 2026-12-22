@@ -85,6 +85,8 @@ or the command shown in the report (embedded quotes appear escaped).
   tmux2rex matches by the TUI's `resume ID` / `fork ID` argument, else the
   pane's folder, else the folder in Codex's status line. Ambiguity is
   reported, not guessed. Subagent threads are never resumed.
+- **Live Pi**: `pi --session <id>`, matched by the screen's messages, then
+  by the session name in Pi's title. Otherwise reported, never guessed.
 - Permission flags carry over (`--dangerously-skip-permissions`,
   `--permission-mode`, `--yolo`, `-s`, `-a`, `--full-auto`).
 - **Exited sessions**: an idle pane whose scrollback ends with Claude's

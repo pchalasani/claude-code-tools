@@ -34,6 +34,7 @@ from tmux2rex.build import (
     quote,
     wait_ready,
 )
+from tmux2rex.claudetitle import check_titles
 from tmux2rex.config import CONTROL, Config
 from tmux2rex.procs import ProcessTable, strip_ansi, tail
 from tmux2rex.scan import SHELLS, add_resume, describe
@@ -252,15 +253,17 @@ def save(rex: Rex, cfg: Config, out: Path | None = None) -> tuple[Path, dict]:
                     root = shell_pid(proc, procs) if proc else None
                     if e["terminal"] and root:
                         e.update(describe(root, procs, cfg))
-                        if e["agent"] == "codex" and not e["session_id"]:
-                            # Threads of a shared Codex server are told apart
-                            # by the title Codex sets (<name> | <folder>), the
-                            # folder in its status line, and the screen text.
-                            text = rex.capture(s["session_id"], b["block_id"])
-                            e["tail_plain"] = tail(strip_ansi(text or ""), 200)
+                        if e["agent"]:
                             e["title"] = block_title(
                                 rex, s["session_id"], b["block_id"], e["agent_pid"]
                             )
+                        if e["agent"] in ("codex", "pi") and not e["session_id"]:
+                            # Threads of a shared Codex server are told apart
+                            # by the title Codex sets (<name> | <folder>), the
+                            # folder in its status line, and the screen text;
+                            # Pi sessions by the screen text and the title.
+                            text = rex.capture(s["session_id"], b["block_id"])
+                            e["tail_plain"] = tail(strip_ansi(text or ""), 200)
                             e["screen"] = block_screen(
                                 rex, s["session_id"], b["block_id"]
                             )
@@ -276,7 +279,9 @@ def save(rex: Rex, cfg: Config, out: Path | None = None) -> tuple[Path, dict]:
                 "blocks": blocks,
             }
         )
-    add_resume([e for e in entries if e.get("agent")], procs, cfg)
+    running = [e for e in entries if e.get("agent")]
+    check_titles(running)
+    add_resume(running, procs, cfg)
     for e in entries:
         e.pop("tail_plain", None)  # screen text can hold secrets
         e.pop("screen", None)
@@ -415,16 +420,16 @@ def rebuild(rex: Rex, saved: dict) -> tuple[str, dict[str, str], list[str]]:
 
 def with_prompt(block: dict, prompt: str) -> str:
     """The block's saved command, with ``prompt`` as the agent's first message
-    when the command resumes a Claude Code or Codex session.
+    when the command resumes a Claude Code, Codex or Pi session.
 
-    Both take the message as the last argument, after ``--`` so a message
+    All take the message as the last argument, after ``--`` so a message
     starting with ``-`` is not read as an option (``claude --resume ID --
     MSG``, ``codex resume ID -- MSG``); anything else is returned unchanged.
     """
     cmd = block["command"]
     if (
         prompt
-        and block.get("agent") in ("claude", "codex")
+        and block.get("agent") in ("claude", "codex", "pi")
         and block.get("resume") == cmd
     ):
         # Always quoted: zsh expands an unquoted word starting with `=`.

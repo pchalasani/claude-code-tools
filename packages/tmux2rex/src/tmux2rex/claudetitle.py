@@ -1,0 +1,108 @@
+"""Catch a Claude Code session record that names the wrong session.
+
+Claude's ``sessions/<pid>.json`` can keep an old session id after a switch
+inside the process (seen after a branch). Claude also puts the session's name
+in the terminal title and keeps that current, so a title naming another
+session means the record is stale. The title only finds the session; the
+resume command still uses its id.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+# Shown while a session has no name, so it says nothing about which one it is.
+GENERIC = "Claude Code"
+_GLYPH = re.compile(r"^[^\w\s]+\s+")  # a status mark before the name
+
+
+def transcript_name(path: Path) -> str | None:
+    """The name a user gave a session: its transcript's last custom title."""
+    name = None
+    try:
+        with path.open("rb") as fh:
+            for raw in fh:
+                if b'"custom-title"' not in raw:
+                    continue
+                try:
+                    rec = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(rec, dict) and rec.get("type") == "custom-title":
+                    name = rec.get("customTitle") or None
+    except OSError:
+        return None
+    return name
+
+
+def _folder(home: Path, sid: str, cwd: str) -> Path:
+    """The project folder holding the session's transcript."""
+    found = next((home / "projects").glob(f"*/{sid}.jsonl"), None)
+    if found:
+        return found.parent
+    return home / "projects" / re.sub(r"[^A-Za-z0-9]", "-", cwd)
+
+
+def _changed_since(path: Path, start: float) -> bool:
+    try:
+        return path.stat().st_mtime >= start
+    except OSError:
+        return False
+
+
+def check_titles(entries: list[dict]) -> None:
+    """Correct Claude entries whose title names another session.
+
+    The session named by the title is looked for in the recorded session's
+    project folder, among transcripts written since the process started. One
+    match replaces the recorded id. When the recorded session has a name, the
+    title shows another, and there is no single match, the entry becomes an
+    error: resuming the recorded session could bring back the wrong one. An
+    unnamed session's title is a topic Claude made up, so no match there
+    means nothing.
+
+    Args:
+        entries: Pane entries; Claude ones with a ``title`` (set only when
+            the running Claude process set it) are updated in place.
+    """
+    pids = {e["session_id"]: e["agent_pid"] for e in entries if e.get("session_id")}
+    for e in entries:
+        title = (e.get("title") or "").strip()
+        if e.get("agent") != "claude" or not e.get("session_id") or not title:
+            continue
+        names = {title, _GLYPH.sub("", title)}
+        if GENERIC in names or e.get("name") in names:
+            continue
+        sid = e["session_id"]
+        folder = _folder(Path(e["agent_home"]), sid, e.get("agent_cwd") or "")
+        recorded = transcript_name(folder / f"{sid}.jsonl")
+        if recorded in names:
+            e["name"] = recorded  # right session; only the record's name is old
+            continue
+        start = (e.get("agent_started") or 0) / 1000
+        found = {
+            p.stem: name
+            for p in folder.glob("*.jsonl")
+            if p.stem != sid
+            and _changed_since(p, start)
+            and (name := transcript_name(p)) in names
+        }
+        if len(found) == 1:
+            new, name = next(iter(found.items()))
+            if pids.get(new) in (None, e["agent_pid"]):
+                e.update(session_id=new, name=name, match="session name in pane title")
+                continue
+            why = f"session {title!r} is in another pane"
+        elif found:
+            why = f"{len(found)} sessions are named {title!r}"
+        elif recorded:
+            why = f"no session here is named {title!r}"
+        else:
+            continue
+        e.update(
+            session_id=None,
+            error=f"the pane shows {title!r} but Claude's record says "
+            f"{recorded or sid!r}; {why}",
+        )

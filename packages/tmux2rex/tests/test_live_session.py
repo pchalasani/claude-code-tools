@@ -1,0 +1,215 @@
+"""Which session a Claude Code or Pi pane is really in."""
+
+import json
+import os
+import re
+from pathlib import Path
+
+import pytest
+
+from tmux2rex import agents, claudetitle, pimatch
+from tmux2rex.config import Config
+from tmux2rex.rexsnap import with_prompt
+
+CWD = "/w/leantut"
+START = 1_700_000_000
+
+
+def _transcript(home: Path, sid: str, *names: str, age: int = 60) -> Path:
+    """A Claude transcript renamed to each of ``names``, last written ``age``
+    seconds after the process started."""
+    d = home / "projects" / "-w-leantut"
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / f"{sid}.jsonl"
+    recs = [{"type": "user", "message": {"content": 'about "custom-title"'}}]
+    recs += [{"type": "custom-title", "customTitle": n} for n in names]
+    p.write_text("".join(json.dumps(r) + "\n" for r in recs))
+    os.utime(p, (START + age, START + age))
+    return p
+
+
+def _claude(home: Path, title: str | None, sid="old", name="lean", pid=1) -> dict:
+    return {
+        "agent": "claude",
+        "agent_pid": pid,
+        "agent_home": str(home),
+        "agent_cwd": CWD,
+        "agent_started": START * 1000,
+        "session_id": sid,
+        "name": name,
+        "title": title,
+    }
+
+
+class TestClaudeTitle:
+    def test_a_stale_record_gives_way_to_the_title(self, tmp_path):
+        # The real case: the record named "lean", the pane "lean (2)".
+        _transcript(tmp_path, "old", "lean")
+        _transcript(tmp_path, "new", "lean", "lean (2)")
+        e = _claude(tmp_path, "✳ lean (2)")
+        claudetitle.check_titles([e])
+        assert (e["session_id"], e["name"]) == ("new", "lean (2)")
+        assert "error" not in e
+
+    def test_a_stale_name_with_the_right_id_is_kept(self, tmp_path):
+        _transcript(tmp_path, "old", "lean", "renamed")
+        _transcript(tmp_path, "other", "renamed")
+        e = _claude(tmp_path, "renamed")
+        claudetitle.check_titles([e])
+        assert (e["session_id"], e["name"]) == ("old", "renamed")
+
+    @pytest.mark.parametrize("title", [None, "", "lean", "Claude Code"])
+    def test_titles_that_say_nothing_new(self, tmp_path, title):
+        _transcript(tmp_path, "old", "lean")
+        _transcript(tmp_path, "new", "Claude Code")
+        e = _claude(tmp_path, title)
+        before = dict(e)
+        claudetitle.check_titles([e])
+        assert e == before
+
+    def test_two_sessions_of_that_name_are_not_guessed(self, tmp_path):
+        _transcript(tmp_path, "old", "lean")
+        _transcript(tmp_path, "a", "x")
+        _transcript(tmp_path, "b", "x")
+        e = _claude(tmp_path, "x")
+        claudetitle.check_titles([e])
+        assert e["session_id"] is None and "2 sessions" in e["error"]
+
+    def test_only_sessions_written_since_the_start_count(self, tmp_path):
+        _transcript(tmp_path, "old", "lean")
+        _transcript(tmp_path, "a", "x")
+        _transcript(tmp_path, "b", "x", age=-60)
+        e = _claude(tmp_path, "x")
+        claudetitle.check_titles([e])
+        assert e["session_id"] == "a"
+
+    def test_a_named_session_shown_as_another_unknown_one(self, tmp_path):
+        _transcript(tmp_path, "old", "lean")
+        e = _claude(tmp_path, "elsewhere")
+        claudetitle.check_titles([e])
+        assert e["session_id"] is None and "no session here" in e["error"]
+
+    def test_an_unnamed_sessions_topic_title_is_no_mismatch(self, tmp_path):
+        _transcript(tmp_path, "old")
+        e = _claude(tmp_path, "✳ Fix the parser", name="leantut-1b")
+        claudetitle.check_titles([e])
+        assert e["session_id"] == "old" and "error" not in e
+
+    def test_a_session_open_in_another_pane_is_not_taken(self, tmp_path):
+        _transcript(tmp_path, "old", "lean")
+        _transcript(tmp_path, "new", "x")
+        e = _claude(tmp_path, "x")
+        other = _claude(tmp_path, "x", sid="new", name="x", pid=2)
+        claudetitle.check_titles([e, other])
+        assert e["session_id"] is None and "another pane" in e["error"]
+        assert other["session_id"] == "new"
+
+
+TALK = {
+    "aaa": [
+        "Please explain how the parser recovers from a missing brace",
+        "The parser skips ahead to the next statement boundary it knows",
+        "It then reports one error for the block and carries on from there",
+    ],
+    "bbb": [
+        "Write the release notes for the new spreadsheet importer",
+        "The importer now reads merged cells and keeps their formatting",
+        "Dates written as text are converted when every row agrees on them",
+    ],
+}
+
+
+def _pi_session(home: Path, cwd: Path, sid: str, name: str | None = None) -> None:
+    slug = "--" + re.sub(r"[/\\:]", "-", str(cwd.resolve()).lstrip("/")) + "--"
+    d = home / "sessions" / slug
+    d.mkdir(parents=True, exist_ok=True)
+    recs: list[dict] = [{"type": "session", "version": 3, "id": sid, "cwd": str(cwd)}]
+    for i, text in enumerate(TALK[sid]):
+        role = "assistant" if i else "user"
+        content = [{"type": "text", "text": text}]
+        recs.append({"type": "message", "message": {"role": role, "content": content}})
+    if name:
+        recs.append({"type": "session_info", "name": name})
+    (d / f"2026_{sid}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs))
+
+
+def _pi(cwd: Path, screen: list[str], title: str | None = None) -> dict:
+    return {
+        "agent": "pi",
+        "agent_pid": 1,
+        "session_id": None,
+        "pane_current_path": str(cwd),
+        "screen": screen,
+        "title": title,
+    }
+
+
+def _shown(sid: str) -> list[str]:
+    return [x for text in TALK[sid] for x in (" " + text, "")]
+
+
+class TestPi:
+    @pytest.fixture
+    def proj(self, tmp_path):
+        cwd = tmp_path / "proj"
+        cwd.mkdir()
+        _pi_session(tmp_path, cwd, "aaa")
+        _pi_session(tmp_path, cwd, "bbb", name="notes")
+        return cwd
+
+    @pytest.mark.parametrize(
+        "line,kind",
+        [
+            ("pi", "pi"),
+            ("pi          ", "pi"),
+            ("node /opt/homebrew/bin/pi --session x", "pi"),
+            ("pip install x", None),
+            ("node /x/pi.js", None),
+        ],
+    )
+    def test_classify(self, line, kind):
+        assert agents.classify(line) == kind
+
+    def test_each_pane_gets_the_session_on_its_screen(self, tmp_path, proj):
+        a, b = _pi(proj, _shown("aaa")), _pi(proj, _shown("bbb"))
+        pimatch.assign_sessions([b, a], tmp_path)
+        assert (a["session_id"], b["session_id"]) == ("aaa", "bbb")
+        assert b["name"] == "notes"
+
+    def test_the_title_decides_when_the_screen_says_nothing(self, tmp_path, proj):
+        e = _pi(proj, [], "π - notes - proj")
+        pimatch.assign_sessions([e], tmp_path)
+        assert e["session_id"] == "bbb"
+
+    def test_an_unclear_screen_overrules_the_title(self, tmp_path, proj):
+        e = _pi(proj, _shown("aaa") + _shown("bbb"), "π - notes - proj")
+        pimatch.assign_sessions([e], tmp_path)
+        assert not e["session_id"] and "more than one" in e["error"]
+
+    def test_nothing_is_guessed(self, tmp_path, proj):
+        e = _pi(proj, ["a new session with nothing said"], "π - proj")
+        pimatch.assign_sessions([e], tmp_path)
+        assert not e["session_id"] and "no saved Pi session" in e["error"]
+
+    def test_two_panes_on_one_session_are_left_alone(self, tmp_path, proj):
+        a, b = _pi(proj, _shown("aaa")), _pi(proj, _shown("aaa"))
+        pimatch.assign_sessions([a, b], tmp_path)
+        assert not a["session_id"] and not b["session_id"]
+
+    def test_a_folder_sharing_the_slug_is_not_the_same_folder(self, tmp_path):
+        nested, flat = tmp_path / "a" / "b", tmp_path / "a-b"
+        nested.mkdir(parents=True)
+        flat.mkdir()
+        _pi_session(tmp_path, nested, "aaa")
+        e = _pi(flat, _shown("aaa"))
+        pimatch.assign_sessions([e], tmp_path)
+        assert not e["session_id"]
+
+    def test_resume_command_and_first_message(self):
+        home = str(Path.home() / ".pi" / "agent")
+        cmd = agents.resume_cmd("pi", "/w x", "aaa", home, [], Config())
+        assert cmd == "cd '/w x' && env -u PI_CODING_AGENT_DIR pi --session aaa"
+        block = {"agent": "pi", "resume": cmd, "command": cmd}
+        assert with_prompt(block, "you were resumed") == (
+            f"{cmd} -- 'you were resumed'"
+        )
