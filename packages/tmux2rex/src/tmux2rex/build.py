@@ -149,10 +149,14 @@ class Rex:
             raise RuntimeError(f"{' '.join(cmd[:4])}…: {e.stderr.strip()}") from e
         return json.loads(out) if "--json" in args else {}
 
-    def capture(self, sess: str, block: str) -> str | None:
-        """A block's text, or None if it cannot be read."""
+    def capture(self, sess: str, block: str, unwrap: bool = False) -> str | None:
+        """A block's text (soft-wrapped lines joined with ``unwrap``), or
+        None if it cannot be read."""
         r = subprocess.run(
-            self.argv("capture", "-s", sess, "-b", block, "--trim"),
+            self.argv(
+                "capture", "-s", sess, "-b", block, "--trim",
+                *(["--unwrap"] if unwrap else []),
+            ),
             capture_output=True,
             text=True,
         )
@@ -254,27 +258,43 @@ def _split(
         _split(rex, sess, child, bid, panes, archive, shell, blocks)
 
 
+def _replayed(archive: Path, e: dict) -> int:
+    """How many lines of scrollback ``shell_start`` replays into a pane."""
+    tail = archive / "panes" / f"{e['key']}.tail.ansi"
+    try:
+        return len(strip_ansi(tail.read_text()).rstrip("\n").splitlines())
+    except OSError:
+        return 0
+
+
 def wait_ready(
-    rex: Rex, sess: str, block: str, prompt: str | None, timeout: float = 20.0
+    rex: Rex,
+    sess: str,
+    block: str,
+    prompt: str | None,
+    timeout: float = 20.0,
+    replayed: int = 0,
 ) -> bool:
     """Wait until a new block's shell is waiting for input.
 
     With ``prompt`` (a regex), its last three lines must match it.
     Otherwise the screen must stop changing for about a second after
-    something follows the replayed scrollback — the prompt, whatever it
-    looks like.
+    something follows the ``replayed`` lines of scrollback — the prompt,
+    whatever it looks like (the replay alone, shown while a slow shell
+    starts, is not a prompt).
     """
     pat = re.compile(prompt) if prompt else None
     end = time.time() + timeout
     last, stable = None, 0
     while time.time() < end:
-        text = rex.capture(sess, block)
+        text = rex.capture(sess, block, unwrap=True)
         if text is not None:
             if pat:
                 if pat.search("\n".join(strip_ansi(text).splitlines()[-3:])):
                     return True
             else:
-                stable = stable + 1 if text == last and text.strip() else 0
+                more = len(strip_ansi(text).rstrip("\n").splitlines()) > replayed
+                stable = stable + 1 if text == last and text.strip() and more else 0
                 if stable >= 3:
                     return True
                 last = text
@@ -347,7 +367,8 @@ def build_session(
             rex.printed.append(f"# then type at {pane_id}: {quote(cmd)}")
             report["typed"] += 1
             continue
-        if not wait_ready(rex, name, bid, prompt):
+        lines = _replayed(archive, panes[pane_id])
+        if not wait_ready(rex, name, bid, prompt, replayed=lines):
             report["prompt_timeouts"].append(panes[pane_id]["key"])
             continue
         rex("send", "-s", name, "-b", bid, quote(cmd))

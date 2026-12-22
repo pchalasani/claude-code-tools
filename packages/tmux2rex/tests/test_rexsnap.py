@@ -596,3 +596,22 @@ def test_block_screen_is_the_visible_rows_only(sandbox):
     screen = block_screen(sb.rex, "snap", b)
     assert len(screen) == rows["rows"]
     assert "500" in screen and "1" not in screen  # line 1 scrolled away
+
+
+@e2e
+def test_replayed_scrollback_alone_is_not_a_prompt(sandbox):
+    from tmux2rex.build import wait_ready
+
+    sb = sandbox
+    res = json.loads(
+        sb.run(
+            "new", "slow", "--shell=none", "--json", "--",
+            "/bin/sh", "-c", "printf 'old one\\nold two\\n'; sleep 30",
+        ).stdout
+    )
+    b = res["initial_windows"][0]["block_ids"][0]
+    assert _wait(lambda: "old two" in (sb.rex.capture("slow", b) or ""))
+    # A shell still starting up shows only the replay: not ready.
+    assert not wait_ready(sb.rex, "slow", b, None, timeout=3, replayed=2)
+    # Without a replay, a steady screen is the prompt.
+    assert wait_ready(sb.rex, "slow", b, None, timeout=5, replayed=0)

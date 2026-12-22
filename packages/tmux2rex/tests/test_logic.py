@@ -464,6 +464,21 @@ class TestReviewFixes:
         )
         assert _foreground({"pane_pid": "10"}, procs, [10, 11, 12]) == [12]
 
+    def test_the_agent_is_the_foreground_jobs(self):
+        from tmux2rex.config import Config
+        from tmux2rex.scan import describe
+
+        # Claude suspended (group 11), a watcher in front (group 12).
+        procs = ProcessTable(
+            {10: [11, 12]},
+            {10: "-zsh", 11: "claude", 12: "watch -n5 ls"},
+            {11: 10, 12: 10},
+            pgid={10: 10, 11: 11, 12: 12},
+            tpgid={10: 12, 11: 12, 12: 12},
+        )
+        e = describe(10, procs, Config())
+        assert e["agent"] is None and e["processes"] == ["watch -n5 ls"]
+
     def test_codex_cwd_and_status_disagree_fails_closed(self, tmp_path):
         home = tmp_path / ".codex"
         a = agents.rollout_info(

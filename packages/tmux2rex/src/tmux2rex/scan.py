@@ -125,8 +125,16 @@ def describe(root: int, procs: ProcessTable, cfg: Config) -> dict:
     """
     pids = [root] + procs.descendants(root)  # `exec claude` replaces the shell
     p = {"pane_pid": str(root)}
-    kind, apid, nested = _agent(p, procs, pids)
     fg_pids = _foreground(p, procs, pids)
+    # The agent is the foreground job's (or one under it, as with Codex's
+    # launcher). Only when the shell itself is in front does a suspended
+    # agent count, so it can still be resumed.
+    scope = (
+        list(dict.fromkeys(x for f in fg_pids for x in [f, *procs.descendants(f)]))
+        if fg_pids
+        else pids
+    )
+    kind, apid, nested = _agent(p, procs, scope)
     fg = [procs.cmd[x] for x in fg_pids]
     e = {
         "agent": kind,
