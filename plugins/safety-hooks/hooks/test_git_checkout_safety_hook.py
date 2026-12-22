@@ -470,7 +470,8 @@ class TestUncommittedChangesProbeTargetsTheRightRepo(unittest.TestCase):
             payload = json.dumps({"tool_name": "Bash", "cwd": self.repo,
                                   "tool_input": {"command": command}})
             out = subprocess.run([sys.executable, hook], input=payload,
-                                 capture_output=True, text=True, check=True)
+                                 capture_output=True, text=True, check=True,
+                                 cwd=self.repo)
             reply = json.loads(out.stdout)
             decision = reply.get("decision") or reply.get(
                 "hookSpecificOutput", {}).get("permissionDecision")
