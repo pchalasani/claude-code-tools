@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import shlex
 import shutil
@@ -282,7 +283,8 @@ def _setup(sb: Sandbox) -> tuple[str, str, str]:
             "--focus=false", "--json",
         ).stdout
     )["block_ids"][0]
-    marker = f"sleep {int(time.time()) % 1000 + 5001}"  # unique command line
+    # A command line no other test has, also when tests run side by side.
+    marker = f"sleep {random.randrange(10**6, 10**8)}"
     assert _wait(lambda: sb.foreground("snap", a) in ("sh", "zsh", "bash"))
     sb.run("send", "-s", "snap", "-b", a, marker + "\r")
     assert _wait(lambda: sb.foreground("snap", a) == "sleep")
