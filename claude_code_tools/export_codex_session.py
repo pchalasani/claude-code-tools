@@ -248,9 +248,9 @@ def _is_image_block(block: object) -> bool:
         return False
     source = block.get("source")
     return (
-        "image_url" in block
-        or "data" in block
-        or isinstance(source, dict) and "data" in source
+        bool(block.get("image_url"))
+        or bool(block.get("data"))
+        or isinstance(source, dict) and bool(source.get("data"))
         or isinstance(source, str) and source.startswith("data:image/")
     )
 
