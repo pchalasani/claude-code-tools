@@ -162,13 +162,15 @@ def test_a_top_level_decision_error_is_an_error() -> None:
         sysone_scores({"error": "timeout", "answers": {"p1": {"noul": 0.7}}}, 2)
 
 
-def test_a_stalled_ranker_gives_way_to_words_at_the_deadline():
+def test_a_stalled_ranker_gives_way_to_words_at_the_deadline(monkeypatch):
     import socket
     import time
 
     from rexpane.cli import rank_cards
 
     # A model endpoint that accepts the request and never answers.
+    for v in ("no_proxy", "NO_PROXY"):
+        monkeypatch.setenv(v, "127.0.0.1")  # reach it directly
     srv = socket.socket()
     srv.bind(("127.0.0.1", 0))
     srv.listen()
