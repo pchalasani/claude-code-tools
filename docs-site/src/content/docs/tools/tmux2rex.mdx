@@ -1,0 +1,248 @@
+---
+title: "tmux2rex — Move tmux sessions into Rex"
+description: >
+  Rebuild tmux sessions in Rex with the same layout and
+  folders, each pane's recent scrollback, and every
+  Claude Code / Codex session's resume command waiting
+  at its prompt. tmux is only read, never changed.
+---
+
+`tmux2rex` moves your tmux sessions into
+[Rex](https://www.superlogical.com/rex), the Superlogical terminal
+multiplexer, without losing your place. It recreates each session with the
+same windows, pane layout, proportions and folders, replays each pane's
+recent scrollback, and types each agent's resume command at its prompt
+**in single quotes, without running it**. You resume each agent when it
+suits you, at a quiet point, or let `tmux2rex start` do it once the tmux
+copies have exited.
+
+tmux is only read. Your tmux sessions keep running, so going back costs
+nothing.
+
+:::note[Standalone package]
+`tmux2rex` is its own package with no dependencies beyond the standard
+library. It needs Python 3.11+, tmux, `lsof`, and the `rex` CLI.
+:::
+
+## Install
+
+```bash
+uv tool install tmux2rex      # or: pipx install tmux2rex
+```
+
+The `rex` CLI comes with Rex. On macOS it lives inside the Rex server
+bundle. If `rex` is not on your PATH, link it:
+
+```bash
+ln -s "$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex" ~/.local/bin/rex
+```
+
+## Quick start
+
+```bash
+tmux2rex scan --sessions work        # read-only; writes ./tmux2rex-<time>/
+tmux2rex report ARCHIVE --open       # check every pane in a browser
+tmux2rex build ARCHIVE --plan        # print the rex commands it will run
+tmux2rex build ARCHIVE               # rebuild in Rex
+tmux2rex start ARCHIVE work          # later: run the queued commands
+```
+
+After `build`, a pane that ran Claude Code shows something like:
+
+```text
+❯ 'cd /Users/you/proj && env -u CLAUDE_CONFIG_DIR claude --dangerously-skip-permissions --resume 9955c015-…'
+```
+
+To resume it, run `tmux2rex start` (all, or `--only TEXT` for some), or
+type the command shown for that pane in the report. For a simple command
+like this one, deleting the two outer quotes also works; a command with
+quotes of its own (a folder with spaces, say) shows them escaped, so use
+`start` or the report for those.
+
+## Commands
+
+| Command | What it does |
+|---------|--------------|
+| `scan [--sessions a,b] [--out DIR]` | Reads tmux into an archive. Never sends anything to tmux. Exit code 1 if some agent cannot be resumed (they are listed). |
+| `report ARCHIVE [--open]` | Writes `ARCHIVE/report.html`: each pane, what runs there, the command that will wait at its prompt, and its saved tail. |
+| `build ARCHIVE [--sessions a,b] [--plan]` | Recreates the sessions in Rex. Refuses if Rex already has a session with the same name. `--plan` prints the `rex` commands instead. |
+| `start ARCHIVE SESSION [--only TEXT] [--dry-run]` | Runs the queued commands of a rebuilt session, each only in the pane `build` typed it into and only while that line is untouched. Skips any whose session or program is still running somewhere (the tmux copy). |
+
+`build` and `start` take `--server` (a Rex server, as for `rex -S`) and
+`--json`.
+
+## What gets queued
+
+- **Claude Code** sessions running in a pane: `claude --resume <id>`, found
+  from Claude's live-session records. Non-default config directories are
+  kept (`CLAUDE_CONFIG_DIR=…`).
+- **Codex** sessions: `codex resume <id>`. Newer Codex TUIs work through a
+  shared background server that holds the session files; tmux2rex matches
+  each TUI to its thread by its `resume`/`fork` argument, the pane's folder,
+  or the folder shown in Codex's status line. Anything ambiguous is
+  reported, never guessed. Subagent threads are never resumed.
+- Permission flags carry over: `--dangerously-skip-permissions`,
+  `--permission-mode`, `--yolo`, `-s`, `-a`, `--full-auto`.
+- **Exited sessions**: when an idle pane's scrollback ends with "Resume
+  this session with: claude --resume NAME" (or `codex resume ID`), that
+  resume is queued.
+- **Other programs** (servers, watchers, `ssh host`): their exact
+  arguments, read from the OS with quoting intact, run from the pane's
+  folder. If they cannot be read, the `ps` form is shown for you to check
+  and `start` leaves it alone. Environment variables set only for that
+  command are not captured.
+- Panes that only ever showed empty prompts get no replay, just the folder.
+
+## Configuration
+
+Optional, in `~/.config/tmux2rex/config.toml`:
+
+```toml
+tail_lines = 100                    # scrollback lines replayed per pane
+
+[accounts]                          # resume a home's sessions with a wrapper
+"~/.claude-work" = "claude-work"
+"~/.codex-work"  = "codex-work"
+
+[scrollback]                        # command used for exited-session hints
+claude = "claude-work"
+```
+
+Without an `[accounts]` entry, a non-default home resumes as
+`env CLAUDE_CONFIG_DIR=<home> claude …` and the default home as
+`env -u CLAUDE_CONFIG_DIR claude …` (likewise `CODEX_HOME` for Codex), so
+neither an exported account variable nor a wrapper function picks a
+different account, whatever the shell.
+
+## Building on another machine
+
+Scan where tmux runs and build where the sessions should live: copy the
+archive over (`scp -r`) and run `tmux2rex build` and `tmux2rex start`
+there. The panes' folders and the agents' session files must exist on that
+machine. `start` checks for running copies on its own machine only, so it
+refuses a remote `--server`.
+
+## After a Rex server restart or crash: rexsnap
+
+The package also installs `rexsnap`. Rex brings its sessions back after a
+server restart or crash (tabs, splits, names, folders), but every terminal
+comes back as a fresh shell, so running agents are gone. `rexsnap` records
+which agent runs in each pane and resumes it in the same pane:
+
+```bash
+rexsnap save                 # read-only; ~/.local/state/rexsnap/snap-<time>.json
+rexsnap restore --dry-run    # after the restart: what would resume where
+rexsnap restore              # resume each Claude Code / Codex session
+rexsnap list                 # the snapshots, numbered
+```
+
+Run in a terminal, `rexsnap restore` first shows the newest five snapshots
+and asks which to use. Saves in a row that record the same panes are one
+entry with a time range, and each entry shows its sessions, agents, the
+panes restore would start, and those left to you. The entry marked `*` is
+the default: the newest one from before the server last started. Then it
+shows what it would do in each pane and asks before typing anything. Name a
+snapshot to skip the menu, by its number in `rexsnap list`
+(`rexsnap restore 2`), by a piece of its file name (`rexsnap restore
+1221-1857`) or by its path. `--yes`, `--json`, or a run outside a terminal
+uses the default without asking.
+
+Each resumed Claude Code or Codex session gets a first message, so you do
+not have to visit every pane to tell it what happened. By default it says
+that Rex restored the pane after a crash or restart, and asks the agent to
+restart any background processes, monitors or GitHub watches it had
+running, say what it restarted, then wait. Set your own with
+`restore_prompt = "..."` near the top of `~/.config/tmux2rex/config.toml`,
+before any `[table]` (one line, no `!`; `""` sends none), or for one run with `--prompt "..."` or `--no-prompt`.
+
+To check each command in place first, `rexsnap restore --queue` types it in
+quotes at its pane's prompt without running it (commands whose exact form
+is unknown included). Delete the quotes to run one, or run
+`rexsnap restore` to start all the exact ones. Queued lines leave out the
+first message; the later `rexsnap restore` sends it.
+
+Several Codex panes in one folder that share a background Codex server are
+told apart by matching the bottom of each pane's screen against each
+thread's messages. Only when the screen says nothing does the pane title
+count (Codex sets it to `<thread name> | <folder>`, but a title can outlive
+the program that set it, so it counts only if the running Codex set it),
+then the pane's folder. A pane whose thread still cannot be told gets a note
+at its prompt instead of a command.
+
+`restore` types a command only into a pane whose shell is idle, never twice
+for one agent session, and never while that session still runs on this
+machine, so running it when nothing was lost does nothing. Programs are
+rerun only when their exact arguments are known. When a saved session is
+gone altogether (a Rex server too old to restore sessions, or one started
+with `--restore=false`), `restore` first rebuilds it from the saved layout.
+Floating panes are reported, not rebuilt. Run `rexsnap` on the machine whose
+Rex server holds the sessions.
+
+To cover crashes, run `rexsnap save` on a schedule (every 10 minutes is
+cheap: a save of 45 panes takes about two seconds). A scheduled save never
+starts a Rex server. `restore` picks the newest snapshot taken before the
+server last started, so saves made after a crash do not hide the agents,
+and pruning keeps that snapshot however many saves follow.
+
+## Trying herdr: rex2herdr
+
+The package also installs `rex2herdr`, which recreates this machine's Rex
+sessions in a running [herdr](https://herdr.dev) server: each Rex session
+becomes a herdr workspace, each tab a tab, each pane a pane with the same
+split sizes, folder and name. Like `tmux2rex build`, it launches nothing:
+each agent's resume command waits in quotes at its pane's prompt. To run one,
+put `eval ` in front of it and press Enter. Rex is only read.
+
+```bash
+rex2herdr --plan              # print the herdr commands; change nothing
+rex2herdr                     # rebuild every session in herdr
+rex2herdr --sessions a,b      # only these sessions
+```
+
+It takes a fresh `rexsnap` snapshot unless you pass `--snapshot FILE`, skips
+sessions whose name is already a herdr workspace, and targets another herdr
+session with `--herdr-session NAME`. Floating panes become splits. Start an
+agent in herdr only after quitting its Rex copy: two copies of one
+conversation conflict.
+
+### The Herdr desktop app: rex2hc
+
+`rex2hc` does the same for the Herdr desktop app, whose terminals run in
+herdr-core (`hc`). Run it on the Mac with the app. Each Rex session becomes a
+Herdr space on the same machine (this Mac, or one added with `hc machine
+add`), with its tabs, splits and split sizes, folders and pane names. Each
+agent's resume command is put on its pane's command line in quotes, never
+run.
+
+```bash
+rex2hc --plan                 # this Mac's Rex sessions: print the commands
+rex2hc                        # rebuild them as Herdr spaces here
+rex2hc --machine moby         # moby's sessions, as spaces on moby
+```
+
+For another machine the snapshot is taken there over SSH (with that
+machine's `rexsnap`), so the machine name must also be its SSH name.
+
+`herdr-balance` makes every pane in a Herdr desktop app tab the same size,
+like Rex's balance: every column of a row, and every row of a column, gets an
+equal share. It acts on the tab the window shows, or `--tab ID` from
+`herdr-app ls`.
+
+## Safety
+
+- tmux is never written to: no keys sent, nothing renamed or killed.
+- Nothing runs during `build`; commands wait in quotes.
+- `start` never runs a command whose session is still open elsewhere: two
+  copies of one agent session conflict.
+- The archive and report contain scrollback, which may include secrets.
+  Keep them local.
+
+## For coding agents
+
+The `tmux2rex` skill teaches an agent the whole procedure, including the
+common problems after a move (a stale Codex background server, macOS
+permissions for programs that now run under Rex):
+
+```bash
+npx skills add pchalasani/claude-code-tools -s tmux2rex
+```
