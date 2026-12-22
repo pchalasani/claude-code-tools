@@ -124,7 +124,10 @@ In a Codex export, an image in a user message or in
 tool output appears as an `[Image]` placeholder rather
 than as embedded image data. Other tool output is kept
 as the command printed it, including output that
-happens to be JSON.
+happens to be JSON. The one exception is a JSON object
+with an `output` key, which older Codex versions used
+to wrap tool output: the export shows only that key's
+value.
 
 ## Move action
 

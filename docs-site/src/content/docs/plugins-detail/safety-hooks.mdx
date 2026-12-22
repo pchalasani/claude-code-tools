@@ -175,8 +175,10 @@ index copy, so bringing back a deleted file loses
 no edit. If any named file has an edit, the command
 is blocked. Recovery applies only when:
 
-- the git command is the whole command line: no
-  `cd`, `&&`, `;`, pipe, comment or redirection
+- the git command is the only command on the line
+  (a trailing `;` is fine): no `cd`, no other
+  command joined with `&&`, `;` or a pipe, and no
+  comment or redirection
 - `git restore` has no options other than
   `--worktree` and the quiet/progress flags (no
   `--source`, `--staged` or `--patch`), and

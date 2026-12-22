@@ -135,9 +135,10 @@ batches makes the whole check fail with exit 2; questions are never silently
 dropped or retried. Command-line syntax errors come from argparse on standard
 error, also with exit 2, and produce no JSON report.
 
-A JSON report contains:
+When the check fails, the JSON report holds only `ran`, `ok`, `status`
+(`error`) and an `error` message. A check that ran contains:
 
-- `status`: `clean`, `findings`, or `error` (with an `error` message).
+- `status`: `clean` or `findings`.
 - `findings`: each flagged question with its `id`, `title`, `question`,
   `guidance`, and `probability`, highest probability first.
 - `judgments`: every selected question's `id`, `probability`, and `flagged`.

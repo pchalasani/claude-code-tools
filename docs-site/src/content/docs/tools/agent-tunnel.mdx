@@ -645,7 +645,7 @@ above. All are optional.
 | `[claude] permission_mode` | `"dontAsk"` | `--permission-mode` for restricted forks. HTTP forks always use `dontAsk`; **all** forks skip it. A looser mode such as `bypassPermissions` widens chat forks. |
 | `[claude] unset_api_key` | `true` | Remove `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` from the fork's environment, so forks bill your claude.ai login, not an API key. `false` keeps the daemon's auth. |
 | `[claude] binary` | `"claude"` | The Claude Code executable for forks, `resume` and `doctor`. |
-| `[claude] trust_config_path` | `""` | tmux only: the file `auto_trust` writes folder trust to. Empty means `~/.claude.json` in the session's config dir. |
+| `[claude] trust_config_path` | `""` | tmux only, and not in the sample `init` writes: the file `auto_trust` writes folder trust to. Empty means `.claude.json` in the session's config dir; without one, `$CLAUDE_CONFIG_DIR/.claude.json` if it exists, else `~/.claude.json`. |
 | `[tunnel] tmux_session` | `"agent-tunnel"` | tmux only: name of the private tmux server and session that hold fork windows. `watch` attaches to it. |
 | `[attachments] convert_command` | `""` | A custom Office-file converter that replaces auto-detection. `{input}` and `{outdir}` are substituted; the new file in `{outdir}` is used. |
 
