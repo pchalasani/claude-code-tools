@@ -95,7 +95,7 @@ def rank_cards(
     # once the words answer is printed.
     t = threading.Thread(target=run, daemon=True)
     t.start()
-    t.join(deadline)
+    t.join(None if deadline is None else min(deadline, threading.TIMEOUT_MAX))
     if t.is_alive():
         why = f"ranker took over {deadline:g}s, used words"
         return rank(words, task, cards), why
