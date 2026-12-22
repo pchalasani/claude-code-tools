@@ -582,3 +582,17 @@ def test_a_title_counts_only_from_the_program_that_set_it(sandbox):
     # Set by another process (an earlier program in the pane): not counted.
     assert block_title(sb.rex, "snap", b, owner + 1) is None
     assert block_title(sb.rex, "snap", b, None) is None
+
+
+@e2e
+def test_block_screen_is_the_visible_rows_only(sandbox):
+    from tmux2rex.rexsnap import block_screen
+
+    sb = sandbox
+    a, b, marker = _setup(sb)
+    sb.run("send", "-s", "snap", "-b", b, "seq 1 500\r")
+    assert _wait(lambda: "500" in sb.run("capture", "-s", "snap", "-b", b).stdout)
+    rows = json.loads(sb.run("block", "call", "-s", "snap", "-b", b, "size").stdout)
+    screen = block_screen(sb.rex, "snap", b)
+    assert len(screen) == rows["rows"]
+    assert "500" in screen and "1" not in screen  # line 1 scrolled away

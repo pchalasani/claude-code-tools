@@ -76,14 +76,25 @@ def block_process(rex: Rex, sess: str, block: str) -> dict | None:
         return None
 
 
-def block_rows(rex: Rex, sess: str, block: str) -> int | None:
-    """How many lines a terminal block shows (rex block call size), or None."""
+def block_screen(rex: Rex, sess: str, block: str) -> list[str]:
+    """The rows a terminal block shows now, as drawn: the last ``rows``
+    physical lines of its text, blank ones kept (none if unreadable)."""
     try:
         size = _json(rex, "block", "call", "-s", sess, "-b", block, "size")
+        text = _json(
+            rex, "block", "call", "-s", sess, "-b", block, "format",
+            json.dumps({"format": "text", "trim": True}),
+        )
     except (RuntimeError, ValueError):
-        return None
+        return []
     rows = size.get("rows") if isinstance(size, dict) else None
-    return rows if isinstance(rows, int) and rows > 0 else None
+    content = text.get("content") if isinstance(text, dict) else None
+    if not isinstance(rows, int) or rows <= 0 or not isinstance(content, str):
+        return []
+    lines = content.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()  # the text ends with a newline, not with an empty row
+    return lines[-rows:]
 
 
 def block_title(rex: Rex, sess: str, block: str, pid: int | None) -> str | None:
@@ -250,7 +261,7 @@ def save(rex: Rex, cfg: Config, out: Path | None = None) -> tuple[Path, dict]:
                             e["title"] = block_title(
                                 rex, s["session_id"], b["block_id"], e["agent_pid"]
                             )
-                            e["screen_rows"] = block_rows(
+                            e["screen"] = block_screen(
                                 rex, s["session_id"], b["block_id"]
                             )
                     else:
@@ -268,6 +279,7 @@ def save(rex: Rex, cfg: Config, out: Path | None = None) -> tuple[Path, dict]:
     add_resume([e for e in entries if e.get("agent")], procs, cfg)
     for e in entries:
         e.pop("tail_plain", None)  # screen text can hold secrets
+        e.pop("screen", None)
         e["command"] = pending_command(e) if e.get("terminal") else None
         e["exact"] = bool(e["command"]) and exact_command(e)
     if server_info(rex)[1] != inst:

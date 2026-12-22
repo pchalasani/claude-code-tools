@@ -104,6 +104,14 @@ def list_panes() -> list[dict[str, str]]:
     return [dict(zip(PANE_FIELDS, line.split(SEP))) for line in out.splitlines()]
 
 
+def capture_screen(pane_id: str) -> list[str]:
+    """The rows a pane shows now, as drawn (no scrollback, no joining)."""
+    try:
+        return run(["tmux", "capture-pane", "-p", "-t", pane_id]).split("\n")
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return []
+
+
 def capture(pane_id: str, colors: bool) -> str:
     """A pane's whole scrollback, soft-wrapped lines joined."""
     args = ["tmux", "capture-pane", "-p", "-J", "-S", "-", "-t", pane_id]

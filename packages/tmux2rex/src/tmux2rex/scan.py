@@ -18,6 +18,7 @@ from tmux2rex.config import Config
 from tmux2rex.procs import (
     ProcessTable,
     capture,
+    capture_screen,
     exact_argv,
     list_panes,
     on_terminal,
@@ -232,12 +233,13 @@ def scan(out_dir: Path, cfg: Config, sessions: set[str] | None = None) -> list[d
         e = {
             **p,
             "title": p.get("pane_title"),
-            "screen_rows": int(p["pane_height"]) if p.get("pane_height") else None,
             "key": key,
             **describe(int(p["pane_pid"]), procs, cfg),
             "scrollback_lines": len(plain.splitlines()),
         }
         kind, fg = e["agent"], e["processes"]
+        if kind == "codex" and not e["session_id"]:
+            e["screen"] = capture_screen(p["pane_id"])  # to place its thread
         idle = not kind and not fg
         e["prompt_only"] = idle and prompt_only(plain)
         replay = [] if e["prompt_only"] else tail(colored, cfg.tail_lines)
@@ -252,6 +254,8 @@ def scan(out_dir: Path, cfg: Config, sessions: set[str] | None = None) -> list[d
                 e.update(resume=hint, from_scrollback=True)
         entries.append(e)
     add_resume(entries, procs, cfg)
+    for e in entries:
+        e.pop("screen", None)  # only for placing Codex threads
     (out_dir / "inventory.json").write_text(
         json.dumps(
             {

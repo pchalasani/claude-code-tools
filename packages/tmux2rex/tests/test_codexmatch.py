@@ -229,8 +229,11 @@ def test_only_the_bottom_of_the_pane_counts(tmp_path):
     b = _thread(tmp_path, "b1", "/repo", "", ELASTIC)
     old = ["› " + AUTOCON[0], *_wrap(AUTOCON[1])] * 3  # what it showed before
     now = ["› " + ELASTIC[0], *_wrap(ELASTIC[1])]
-    screen = old + ["filler line"] * codexmatch.SCREEN_LINES + now
-    assert codexmatch.best_by_text(screen, [a, b])[0] is b
+    procs = ProcessTable({}, {1: "codex"}, {})
+    # No screen capture: only the bottom of the text counts.
+    pane = _pane(1, "", old + ["filler line"] * codexmatch.SCREEN_LINES + now)
+    agents.assign_daemon_threads([pane], procs, [a, b])
+    assert pane["session_id"] == "b1"
 
 
 def test_two_cut_titles_the_screen_decides(tmp_path):
@@ -292,6 +295,6 @@ def test_only_the_visible_screen_counts(tmp_path):
     now = ["› " + ELASTIC[0], *_wrap(ELASTIC[1])]
     procs = ProcessTable({}, {1: "codex"}, {})
     pane = _pane(1, "", old + now)
-    pane["screen_rows"] = len(now)
+    pane["screen"] = now  # what the pane shows; the rest is scrollback
     agents.assign_daemon_threads([pane], procs, [a, b])
     assert pane["session_id"] == "b1"

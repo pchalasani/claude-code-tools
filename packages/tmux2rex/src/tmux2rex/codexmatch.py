@@ -21,8 +21,8 @@ TITLE_SEP = " | "
 ELLIPSIS = ("...", "…")
 MIN_LINE = 24  # shorter screen lines are too common to tell threads apart
 MIN_SCORE = 3  # screen lines a thread must contain to be the pane's
-# Only the bottom of a pane counts: older scrollback may be another thread
-# the pane showed before.
+# Without a capture of the visible screen, only this many lines at the
+# bottom count: older scrollback may be another thread shown before.
 SCREEN_LINES = 60
 # Inline markup the TUI draws as styling: dropped with no space left behind,
 # so "**billing**." reads "billing." as on screen. Rules and table bars
@@ -127,12 +127,6 @@ def _messages(line: str) -> list[str]:
     ]
 
 
-def visible(lines: list[str], rows: int | None) -> list[str]:
-    """The lines the pane shows now: its last ``rows`` (``SCREEN_LINES``
-    when unknown). Scrollback above may be an earlier program's."""
-    return lines[-(rows or SCREEN_LINES) :]
-
-
 def screen_lines(lines: list[str]) -> set[str]:
     """The pane lines long enough to tell threads apart, normalized."""
     return {x for x in map(norm, lines) if len(x) >= MIN_LINE}
@@ -142,13 +136,13 @@ def text_scores(lines: list[str], threads: list[dict]) -> dict[str, int]:
     """How many of the pane's screen lines each thread's messages contain.
 
     Args:
-        lines: The pane's text; only its last ``SCREEN_LINES`` count.
+        lines: What the pane shows now.
         threads: Candidate threads, each with ``session_id`` and ``rollout``.
 
     Returns:
         Session id -> number of screen lines found in that thread.
     """
-    want = screen_lines(lines[-SCREEN_LINES:])
+    want = screen_lines(lines)
     scores = {}
     for t in threads:
         text = rollout_text(t["rollout"]) if want and t.get("rollout") else ""
