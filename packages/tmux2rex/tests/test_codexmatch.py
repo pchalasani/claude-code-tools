@@ -253,3 +253,15 @@ def test_messages_before_a_lot_of_tool_output_still_count(tmp_path):
         fh.writelines(json.dumps(out) + "\n" for _ in range(5))
     screen = ["› " + AUTOCON[0], *_wrap(AUTOCON[1])]
     assert codexmatch.text_scores(screen, [a]) == {"a1": 3}
+
+
+def test_a_clear_screen_beats_a_cut_title_it_does_not_back(tmp_path):
+    threads = [
+        _thread(tmp_path, "a1", "/repo", "migration api", AUTOCON),
+        _thread(tmp_path, "b1", "/repo", "", []),  # "migration db", not indexed
+    ]
+    procs = ProcessTable({}, {1: "codex", 2: "codex"}, {})
+    cut = _pane(1, "migration... | repo")
+    shows = _pane(2, "~[repo]", ["› " + AUTOCON[0], *_wrap(AUTOCON[1])])
+    agents.assign_daemon_threads([cut, shows], procs, threads)
+    assert shows["session_id"] == "a1" and cut["session_id"] is None

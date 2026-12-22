@@ -276,9 +276,11 @@ def assign_daemon_threads(
         if len(named) == 1 and seen not in (None, named[0]):
             e["error"] = "its title and its screen point at different threads"
         elif len(named) == 1:
-            # A full name in the title outranks one cut short, and a screen
-            # that agrees outranks one that says nothing.
-            rank = 1 if (codexmatch.title_name(e.get("title")) or ("", False))[1] else 0
+            # A full name claims first; a name cut short only with the pane's
+            # screen agreeing, else after every screen match, since another
+            # thread may share the start of its name.
+            cut = (codexmatch.title_name(e.get("title")) or ("", False))[1]
+            rank = (1 if best else 3) if cut else 0
             how = "server: thread name in pane title"
             picks.append((rank, -best[1] if best else 0, i, e, named[0], how))
         elif seen and not fits(e, seen):
