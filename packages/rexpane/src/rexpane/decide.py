@@ -36,6 +36,8 @@ def read_env_file(path: Path) -> dict[str, str]:
         value = value.strip()
         if value[:1] in ("'", '"') and value.find(value[0], 1) > 0:
             value = value[1:value.find(value[0], 1)]  # a comment may follow
+        elif value.startswith("#"):
+            value = ""  # NAME= # a comment: no value
         else:
             value = value.split(" #", 1)[0].strip()
         out[name.strip()] = value
@@ -53,6 +55,8 @@ def api_key(name: str, env_file: Path | None) -> str:
     if not key or not key.strip():
         where = f" or in {env_file}" if env_file else ""
         raise DecisionError(f"set {name} in the environment{where}")
+    if any(c.isspace() or ord(c) < 32 for c in key.strip()):
+        raise DecisionError(f"{name} has spaces or control characters in it")
     return key.strip()
 
 

@@ -50,7 +50,14 @@ def test_the_key_comes_from_the_environment_or_the_env_file(
         assert api_key("REXPANE_TEST_KEY", env) == "from-file", line
     monkeypatch.setenv("REXPANE_TEST_KEY", "from-env")
     assert api_key("REXPANE_TEST_KEY", env) == "from-env"
+    monkeypatch.setenv("REXPANE_TEST_KEY", "abc\ndef")
+    with pytest.raises(DecisionError, match="control") as e:
+        api_key("REXPANE_TEST_KEY", env)
+    assert "abc" not in str(e.value)
     monkeypatch.delenv("REXPANE_TEST_KEY")
+    env.write_text("REXPANE_TEST_KEY= # paste the key here\n")
+    with pytest.raises(DecisionError, match="REXPANE_TEST_KEY"):
+        api_key("REXPANE_TEST_KEY", env)
     with pytest.raises(DecisionError, match="REXPANE_TEST_KEY"):
         api_key("REXPANE_TEST_KEY", tmp_path / "missing.env")
 
