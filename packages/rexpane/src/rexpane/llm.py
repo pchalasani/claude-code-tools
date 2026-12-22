@@ -8,7 +8,7 @@ import re
 import urllib.error
 import urllib.request
 
-from findpane.config import Model
+from rexpane.config import Model
 
 
 class LLMError(RuntimeError):

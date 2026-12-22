@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from findpane.config import ConfigError, load
+from rexpane.config import ConfigError, load
 
 
 def write(tmp_path: Path, text: str) -> Path:
@@ -145,8 +145,8 @@ def test_bad_numbers_are_config_errors(tmp_path: Path, line: str) -> None:
 
 
 def test_an_unreadable_config_path_is_an_error(tmp_path: Path) -> None:
-    (tmp_path / "findpane").write_text("")
+    (tmp_path / "rexpane").write_text("")
     with pytest.raises(ConfigError):
-        load(tmp_path / "findpane" / "config.toml")
+        load(tmp_path / "rexpane" / "config.toml")
     with pytest.raises(ConfigError):
         load(tmp_path)  # a folder, not a file

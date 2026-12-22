@@ -1,4 +1,4 @@
-"""The findpane command."""
+"""The rexpane command."""
 
 from __future__ import annotations
 
@@ -11,12 +11,12 @@ import sys
 import time
 from pathlib import Path
 
-from findpane import __version__, rexio
-from findpane.cards import Card, Store, refresh
-from findpane.config import Config, ConfigError, load
-from findpane.rank import Result, rank
-from findpane.rexio import lua_source
-from findpane.summarize import summarizer
+from rexpane import __version__, rexio
+from rexpane.cards import Card, Store, refresh
+from rexpane.config import Config, ConfigError, load
+from rexpane.rank import Result, rank
+from rexpane.rexio import lua_source
+from rexpane.summarize import summarizer
 
 BLURB = 110
 
@@ -79,7 +79,7 @@ def host_named(cfg: Config, host: str) -> rexio.Host:
     for h in cfg.hosts:
         if h.name == host:
             return h
-    raise SystemExit(f"findpane: no host named {host!r} in the config")
+    raise SystemExit(f"rexpane: no host named {host!r} in the config")
 
 
 def cmd_refresh(cfg: Config, args: argparse.Namespace) -> int:
@@ -91,7 +91,7 @@ def cmd_refresh(cfg: Config, args: argparse.Namespace) -> int:
             try:
                 cfg = load(args.config)
             except (ConfigError, OSError) as e:
-                print(f"findpane: {e}; skipping this refresh", file=sys.stderr,
+                print(f"rexpane: {e}; skipping this refresh", file=sys.stderr,
                       flush=True)
                 time.sleep(args.watch)
                 continue
@@ -118,7 +118,7 @@ def cmd_cards(cfg: Config, args: argparse.Namespace) -> int:
         print(json.dumps({"ran": True, "cards": [vars(c) for c in cards]}))
         return 0
     if not cards:
-        print("No cards yet. Run: findpane refresh")
+        print("No cards yet. Run: rexpane refresh")
     for c in cards:
         print(f"{c.id}  [{c.app}, {c.state}]  {name(c)}\n    {blurb(c)}")
     return 0
@@ -127,7 +127,7 @@ def cmd_cards(cfg: Config, args: argparse.Namespace) -> int:
 def cmd_rank(cfg: Config, args: argparse.Namespace) -> int:
     task = " ".join(args.task).strip()
     if not task:
-        raise SystemExit("findpane: say what you need to do")
+        raise SystemExit("rexpane: say what you need to do")
     # Cards of a host no longer in the config are left out: its privacy
     # setting is gone with it.
     hosts = {h.name for h in cfg.hosts}
@@ -139,7 +139,7 @@ def cmd_rank(cfg: Config, args: argparse.Namespace) -> int:
     if error:
         print(f"({error})", file=sys.stderr)
     if not cards:
-        print("No agent panes known yet. Run: findpane refresh")
+        print("No agent panes known yet. Run: rexpane refresh")
     for i, m in enumerate(res.matches, 1):
         print(f"{i}. {name(m.card)}  [{m.card.host} · {m.card.session}]  "
               f"{m.score:.0%}\n   {blurb(m.card)}")
@@ -151,7 +151,7 @@ def cmd_rank(cfg: Config, args: argparse.Namespace) -> int:
 def cmd_focus(cfg: Config, args: argparse.Namespace) -> int:
     card = store_for(cfg).load().get(args.card)
     if card is None:
-        out = {"ran": True, "error": f"no card {args.card!r}; run findpane refresh"}
+        out = {"ran": True, "error": f"no card {args.card!r}; run rexpane refresh"}
         print(json.dumps(out) if args.json else out["error"])
         return 1
     if card.host not in {h.name for h in cfg.hosts}:
@@ -168,7 +168,7 @@ def cmd_focus(cfg: Config, args: argparse.Namespace) -> int:
                             card.app, args.pid or card.owner_pid)
     except rexio.RexError as e:
         out = {"ran": True, "error": str(e)}
-        print(json.dumps(out) if args.json else f"findpane: {e}")
+        print(json.dumps(out) if args.json else f"rexpane: {e}")
         return 1
     out = {"ran": True, "error": None, "host": card.host,
            "session_id": card.session_id, "window_id": window,
@@ -182,7 +182,7 @@ def lua_text(command: list[str], key: str, type_task: bool) -> str:
     """The Rex config file that adds the Find Pane action."""
     text = lua_source("action")
     words = ", ".join(rexio.lua_string(w) for w in command)
-    text = text.replace('{ "@FINDPANE@" }', "{ " + words + " }")
+    text = text.replace('{ "@REXPANE@" }', "{ " + words + " }")
     text = text.replace("@TYPE_TASK@", "true" if type_task else "false")
     # ssh hands its arguments to the remote shell, so they must be quoted.
     remote = Path(command[0]).name == "ssh"
@@ -194,9 +194,9 @@ def cmd_lua(cfg: Config, args: argparse.Namespace) -> int:
     if args.command:
         command = shlex.split(args.command)
         if not command:
-            raise SystemExit("findpane: --command is empty")
+            raise SystemExit("rexpane: --command is empty")
     else:
-        command = [shutil.which("findpane") or sys.argv[0]]
+        command = [shutil.which("rexpane") or sys.argv[0]]
         if args.config:
             # Rex must read the same config this command did.
             command += ["--config", str(args.config.expanduser().resolve())]
@@ -225,7 +225,7 @@ def seconds(text: str) -> float:
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="findpane",
+        prog="rexpane",
         description="Say what you need to do; jump to the Rex pane whose "
                     "agent is already on it.")
     p.add_argument("--version", action="version", version=__version__)
@@ -255,11 +255,11 @@ def parser() -> argparse.ArgumentParser:
     lu = sub.add_parser("lua", help="print or install the Rex key binding")
     lu.add_argument("--key", default="cmd+shift+j",
                     help="key for Find Pane; empty for none (palette only)")
-    lu.add_argument("--command", help="how Rex runs findpane, e.g. "
-                    "'ssh moby findpane' (default: this findpane)")
+    lu.add_argument("--command", help="how Rex runs rexpane, e.g. "
+                    "'ssh moby rexpane' (default: this rexpane)")
     lu.add_argument("--type-task", action="store_true",
                     help="paste the task into the chosen pane")
-    lu.add_argument("--install", nargs="?", const="~/.config/rex/findpane.lua",
+    lu.add_argument("--install", nargs="?", const="~/.config/rex/rexpane.lua",
                     metavar="PATH", help="write the file instead of printing it")
     return p
 
@@ -269,12 +269,12 @@ COMMANDS = {"refresh": cmd_refresh, "cards": cmd_cards, "rank": cmd_rank,
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run findpane."""
+    """Run rexpane."""
     args = parser().parse_args(argv)
     try:
         cfg = load(args.config)
     except ConfigError as e:
-        print(f"findpane: {e}", file=sys.stderr)
+        print(f"rexpane: {e}", file=sys.stderr)
         return 2
     try:
         return COMMANDS[args.cmd](cfg, args)

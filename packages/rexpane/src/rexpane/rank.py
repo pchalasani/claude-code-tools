@@ -16,9 +16,9 @@ import math
 import re
 from dataclasses import dataclass
 
-from findpane.cards import Card
-from findpane.config import Config
-from findpane.llm import chat
+from rexpane.cards import Card
+from rexpane.config import Config
+from rexpane.llm import chat
 
 STOP = frozenset("""a an and are as at be but by for from had has have how i if in
 into is it its me my no not of on or our so than that the their them then there these
@@ -177,7 +177,7 @@ def scores_for(cfg: Config, task: str, cards: list[Card]) -> list[float]:
             from sysone import decide
         except ImportError as e:
             raise RuntimeError("the sysone ranker needs the sysone package "
-                               "installed next to findpane") from e
+                               "installed next to rexpane") from e
         state, qs = sysone_questions(task, cards, private)
         return sysone_scores(decide(state, qs, backend=cfg.ranker.backend),
                              len(cards))

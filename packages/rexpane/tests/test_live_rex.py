@@ -16,9 +16,9 @@ from pathlib import Path
 
 import pytest
 
-from findpane import rexio
-from findpane.cli import main
-from findpane.config import Host
+from rexpane import rexio
+from rexpane.cli import main
+from rexpane.config import Host
 
 REX = shutil.which("rex") or "rex"
 pytestmark = pytest.mark.skipif(
@@ -48,7 +48,7 @@ cat
 def start(tmp_path: Path, agent: str) -> Iterator[dict]:
     script = tmp_path / "agent.sh"
     script.write_text(agent)
-    label = f"findpane-test-{uuid.uuid4().hex[:6]}"
+    label = f"rexpane-test-{uuid.uuid4().hex[:6]}"
     out = subprocess.run([REX, "new", label, "--json", "--", "sh", str(script)],
                          capture_output=True, text=True, check=True).stdout
     sid = json.loads(out)["session_id"]
@@ -111,14 +111,14 @@ def test_refresh_rank_focus_and_type(session: dict, tmp_path: Path,
     assert top["name"] == "fp-test-pane" and res["confident"]
 
     f = run(capsys, "--config", str(cfg), "focus", "--json", top["id"],
-            "--type", "hello  from\nfindpane")
+            "--type", "hello  from\nrexpane")
     assert f["code"] == 0 and f["error"] is None
     assert f["window_id"].startswith("window:")
     time.sleep(0.5)
     screen = subprocess.run([REX, "capture", "-s", session["session_id"],
                              "-b", top["block_id"], "--trim"],
                             capture_output=True, text=True, check=False).stdout
-    assert "hello  from findpane" in screen
+    assert "hello  from rexpane" in screen
 
 
 def test_an_unreachable_host_is_reported(tmp_path: Path,
@@ -132,7 +132,7 @@ def test_an_unreachable_host_is_reported(tmp_path: Path,
 
 def test_lua_file_passes_rex_config_check(tmp_path: Path,
                                           capsys: pytest.CaptureFixture) -> None:
-    path = tmp_path / "findpane.lua"
+    path = tmp_path / "rexpane.lua"
     assert main(["lua", "--install", str(path), "--type-task"]) == 0
     r = subprocess.run([REX, "config", "check", str(path)], capture_output=True,
                        text=True, check=False)
@@ -141,9 +141,9 @@ def test_lua_file_passes_rex_config_check(tmp_path: Path,
 
 
 def test_lua_shell_quoting_survives_a_real_shell() -> None:
-    from findpane.cli import lua_text
+    from rexpane.cli import lua_text
 
-    text = lua_text(["ssh", "h", "findpane"], "", False)
+    text = lua_text(["ssh", "h", "rexpane"], "", False)
     start = text.index("local function shell_quote")
     func = text[start:text.index("end\n", start) + 4]
     task = "it's $(touch nope); `echo hi` \"q\" & done"

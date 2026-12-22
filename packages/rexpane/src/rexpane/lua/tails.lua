@@ -1,5 +1,5 @@
 -- The last LINES lines of each requested pane, as one JSON line.
--- Prepended by findpane: local WANT = { {session_id=..., block_id=...}, ... }
+-- Prepended by rexpane: local WANT = { {session_id=..., block_id=...}, ... }
 -- and local LINES = <number>.
 local function last_lines(text, n)
   local pos, seen = #text, 0

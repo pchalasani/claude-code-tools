@@ -12,7 +12,7 @@ import shlex
 import subprocess
 from importlib.resources import files
 
-from findpane.config import Host
+from rexpane.config import Host
 
 
 class RexError(RuntimeError):
@@ -21,7 +21,7 @@ class RexError(RuntimeError):
 
 def lua_source(name: str) -> str:
     """The text of one of the package's Lua scripts."""
-    return (files("findpane") / "lua" / f"{name}.lua").read_text()
+    return (files("rexpane") / "lua" / f"{name}.lua").read_text()
 
 
 def argv_for(host: Host, code: str) -> list[str]:
@@ -170,7 +170,7 @@ def type_text(host: Host, session_id: str, block_id: str, text: str,
 
 
 class Live:
-    """The real Rex servers, as ``findpane.cards.refresh`` reads them."""
+    """The real Rex servers, as ``rexpane.cards.refresh`` reads them."""
 
     def snapshot(self, host: Host) -> list[dict]:
         """See ``snapshot``."""

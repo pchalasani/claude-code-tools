@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Protocol
 from urllib.parse import unquote, urlparse
 
-from findpane.config import Config, Host
+from rexpane.config import Config, Host
 
 SUMMARY_CHARS = 2000
 CHROME = re.compile(r"[─-╿\s>❯]*")
@@ -26,7 +26,7 @@ CHROME = re.compile(r"[─-╿\s>❯]*")
 
 @dataclass
 class Card:
-    """One agent pane, as findpane remembers it."""
+    """One agent pane, as rexpane remembers it."""
 
     id: str
     host: str
@@ -54,7 +54,7 @@ class Card:
 
 
 class Servers(Protocol):
-    """Where refresh reads panes from (``findpane.rexio`` in real use)."""
+    """Where refresh reads panes from (``rexpane.rexio`` in real use)."""
 
     def snapshot(self, host: Host) -> list[dict]: ...
 

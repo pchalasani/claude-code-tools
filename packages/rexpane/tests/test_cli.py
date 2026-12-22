@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from findpane.cards import Card, Store
-from findpane.cli import lua_text, main
+from rexpane.cards import Card, Store
+from rexpane.cli import lua_text, main
 
 
 def card(host: str, summary: str) -> Card:
@@ -27,9 +27,9 @@ def test_cards_of_unconfigured_hosts_are_not_ranked(
 
 
 def test_lua_quotes_arguments_only_for_ssh() -> None:
-    assert "local QUOTE = true" in lua_text(["ssh", "moby", "findpane"], "", False)
-    assert "local QUOTE = false" in lua_text(["/usr/bin/findpane"], "", False)
-    assert "@" not in lua_text(["findpane"], "cmd+j", True).replace(
+    assert "local QUOTE = true" in lua_text(["ssh", "moby", "rexpane"], "", False)
+    assert "local QUOTE = false" in lua_text(["/usr/bin/rexpane"], "", False)
+    assert "@" not in lua_text(["rexpane"], "cmd+j", True).replace(
         '"@new"', "")
 
 
@@ -49,8 +49,8 @@ def fake_rex(tmp_path: Path, output: str) -> str:
 
 
 def test_a_snapshot_without_panes_is_an_error(tmp_path: Path) -> None:
-    from findpane import rexio
-    from findpane.config import Host
+    from rexpane import rexio
+    from rexpane.config import Host
 
     with pytest.raises(rexio.RexError):
         rexio.snapshot(Host("x", rex=fake_rex(tmp_path, '{"ran": true}')))
@@ -60,8 +60,8 @@ def test_a_snapshot_without_panes_is_an_error(tmp_path: Path) -> None:
 
 def test_lua_keeps_unicode_and_the_config_path(
         tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
-    text = lua_text(["/Users/André/bin/findpane", "a]]b"], "cmd+j", False)
-    assert "/Users/André/bin/findpane" in text and "a]]b" in text
+    text = lua_text(["/Users/André/bin/rexpane", "a]]b"], "cmd+j", False)
+    assert "/Users/André/bin/rexpane" in text and "a]]b" in text
     cfg = tmp_path / "my.toml"
     cfg.write_text("")
     assert main(["--config", str(cfg), "lua"]) == 0
@@ -73,7 +73,7 @@ def test_lua_strings_round_trip_through_rex() -> None:
     import shutil
     import subprocess
 
-    from findpane.rexio import lua_string
+    from rexpane.rexio import lua_string
 
     if not shutil.which("rex") or not os.environ.get("REX_SERVER"):
         pytest.skip("no Rex server here")
@@ -85,7 +85,7 @@ def test_lua_strings_round_trip_through_rex() -> None:
 
 
 def test_blurb_takes_the_latest_line_of_a_raw_screen() -> None:
-    from findpane.cli import blurb
+    from rexpane.cli import blurb
 
     raw = card("h", "old command here\n> \nlatest real output line\n⏵⏵ on")
     assert blurb(raw) == "latest real output line"
@@ -111,6 +111,6 @@ def test_focus_on_a_removed_host_answers_in_json(
 
 
 def test_lua_command_honours_shell_quoting(capsys: pytest.CaptureFixture) -> None:
-    assert main(["lua", "--command", '"/Users/me/My Tools/findpane" --x']) == 0
+    assert main(["lua", "--command", '"/Users/me/My Tools/rexpane" --x']) == 0
     out = capsys.readouterr().out
-    assert "/Users/me/My Tools/findpane]" in out and '"/Users' not in out
+    assert "/Users/me/My Tools/rexpane]" in out and '"/Users' not in out

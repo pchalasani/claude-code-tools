@@ -1,26 +1,26 @@
-# findpane — say what you need, jump to the pane that's on it
+# rexpane — say what you need, jump to the pane that's on it
 
 With a dozen coding agents spread over a few machines, the hard part is
-remembering which pane is already working on what. `findpane` answers that.
+remembering which pane is already working on what. `rexpane` answers that.
 Press a key in [Rex](https://www.superlogical.com/rex), type the task, and
 pick from the two or three agent panes best placed to do it. Rex then jumps
 to that pane, on whichever machine it runs. When nothing fits, the list offers
 a new session instead.
 
 It works from what Rex already knows. Claude Code, Codex and Pi report their
-state to Rex, and findpane reads those reports and the end of each agent's
+state to Rex, and rexpane reads those reports and the end of each agent's
 screen. It needs no hooks in your agents and no changes to your sessions.
 
 ## How it works
 
-1. **Cards.** `findpane refresh` asks each Rex server for its agent panes. A
+1. **Cards.** `rexpane refresh` asks each Rex server for its agent panes. A
    pane whose agent has finished a turn since the last look gets a new card,
    built from the end of its screen. A model can condense that into a few
    lines (optional). Without one, the trimmed screen text is the card. A
    pane seen for the first time, or taken over by another agent, gets a card
    at once; otherwise a mid-turn pane waits for its turn to end, and an
    unchanged pane costs nothing.
-2. **Ranking.** `findpane rank TASK` scores every card against the task and
+2. **Ranking.** `rexpane rank TASK` scores every card against the task and
    keeps the best few. It also says whether the best one is a good fit.
 3. **Jumping.** The Rex action shows those matches in the command palette.
    Choosing one focuses the pane and switches the app to its session. It can
@@ -29,14 +29,14 @@ screen. It needs no hooks in your agents and no changes to your sessions.
 ## Install
 
 ```bash
-uv tool install findpane
+uv tool install rexpane
 ```
 
 ## Set up
 
-Run with no config file, findpane watches the Rex server on this machine and
+Run with no config file, rexpane watches the Rex server on this machine and
 ranks by shared words, so it works with no model at all. To watch more
-machines or use a model, write `~/.config/findpane/config.toml`:
+machines or use a model, write `~/.config/rexpane/config.toml`:
 
 ```toml
 summarizer = "local"          # model profile that writes cards (optional)
@@ -75,26 +75,26 @@ Every setting:
 | `tail_lines` | 100 | Lines of screen read per card. |
 | `top` | 3 | Matches to show. |
 | `min_score` | 0.5 | 0 to 1; below this the list leads with "Start a new session". |
-| `state_dir` | `~/.local/state/findpane` | Where the cards live. |
+| `state_dir` | `~/.local/state/rexpane` | Where the cards live. |
 
 Keep the cards fresh with a long-running refresh, for example in a Rex pane
 or a launchd job on an always-on machine:
 
 ```bash
-findpane refresh --watch 60
+rexpane refresh --watch 60
 ```
 
 Then add the key binding to Rex on the machine whose Rex app you use (for Rex
 for Mac, that is the Mac itself):
 
 ```bash
-findpane lua --install --key cmd+shift+j     # writes ~/.config/rex/findpane.lua
-echo 'require("findpane")' >> ~/.config/rex/init.lua
+rexpane lua --install --key cmd+shift+j     # writes ~/.config/rex/rexpane.lua
+echo 'require("rexpane")' >> ~/.config/rex/init.lua
 rex config reload
 ```
 
-If the cards live on another machine, have Rex run findpane there:
-`findpane lua --install --command "ssh studio /Users/me/.local/bin/findpane"`.
+If the cards live on another machine, have Rex run rexpane there:
+`rexpane lua --install --command "ssh studio /Users/me/.local/bin/rexpane"`.
 The words of an ssh command reach the remote shell as they are, so keep paths
 in it free of spaces.
 Add `--type-task` to type the task into the chosen pane.
@@ -103,11 +103,11 @@ Add `--type-task` to type the task into the chosen pane.
 
 | Command | What it does |
 | --- | --- |
-| `findpane refresh [--watch SECONDS]` | Update the cards from every host. |
-| `findpane cards` | List the cards. |
-| `findpane rank TASK` | The best panes for a task. |
-| `findpane focus CARD [--type TEXT]` | Focus a card's pane (and type into it). |
-| `findpane lua [--install]` | Print or install the Rex action and key. |
+| `rexpane refresh [--watch SECONDS]` | Update the cards from every host. |
+| `rexpane cards` | List the cards. |
+| `rexpane rank TASK` | The best panes for a task. |
+| `rexpane focus CARD [--type TEXT]` | Focus a card's pane (and type into it). |
+| `rexpane lua [--install]` | Print or install the Rex action and key. |
 
 `refresh`, `rank` and `focus` take `--json`. Every JSON answer carries
 `"ran": true`, and `refresh` reports each host's `ok` and `error` separately,
@@ -120,9 +120,9 @@ so a host that couldn't be reached never looks like a host with no agents.
 - `llm` sends one request with every card, shortened, to an OpenAI-compatible
   model. With a local 27B model and 50 panes it takes about 4 seconds.
 - `sysone` asks a System One decision model one yes/no question per pane, in
-  a single call. It needs the `sysone` client installed beside findpane.
+  a single call. It needs the `sysone` client installed beside rexpane.
 
-If the configured ranker fails, findpane falls back to `words` and says why.
+If the configured ranker fails, rexpane falls back to `words` and says why.
 
 ## Privacy
 

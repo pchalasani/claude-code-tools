@@ -1,6 +1,6 @@
-"""The findpane config file (TOML), with defaults for every setting.
+"""The rexpane config file (TOML), with defaults for every setting.
 
-Without a file, findpane watches the local Rex server and ranks panes by the
+Without a file, rexpane watches the local Rex server and ranks panes by the
 words they share with the task, so it works with no model at all.
 """
 
@@ -83,7 +83,7 @@ class Ranker:
 
 @dataclass
 class Config:
-    """Everything findpane reads from its config file."""
+    """Everything rexpane reads from its config file."""
 
     hosts: list[Host]
     models: dict[str, Model] = field(default_factory=dict)
@@ -94,15 +94,15 @@ class Config:
     top: int = 3
     min_score: float = 0.5
     state_dir: Path = field(
-        default_factory=lambda: Path("~/.local/state/findpane").expanduser())
+        default_factory=lambda: Path("~/.local/state/rexpane").expanduser())
 
 
 def default_path() -> Path:
-    """The config file findpane reads: ``$FINDPANE_CONFIG`` or the XDG path."""
-    if env := os.environ.get("FINDPANE_CONFIG"):
+    """The config file rexpane reads: ``$REXPANE_CONFIG`` or the XDG path."""
+    if env := os.environ.get("REXPANE_CONFIG"):
         return Path(env).expanduser()
     base = os.environ.get("XDG_CONFIG_HOME") or "~/.config"
-    return Path(base).expanduser() / "findpane" / "config.toml"
+    return Path(base).expanduser() / "rexpane" / "config.toml"
 
 
 def _take(table: dict, allowed: set[str], where: str) -> dict:

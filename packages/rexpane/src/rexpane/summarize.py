@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from findpane.cards import Card
-from findpane.config import Config, Host
-from findpane.llm import chat
+from rexpane.cards import Card
+from rexpane.config import Config, Host
+from rexpane.llm import chat
 
 PROMPT = """Below is the end of a coding agent's terminal ({app}), in the folder
 {cwd}, in a pane titled "{title}".

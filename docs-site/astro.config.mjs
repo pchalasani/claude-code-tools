@@ -111,7 +111,7 @@ export default defineConfig({
               label: "github-watch: wake on GitHub comment",
               slug: "tools/github-wake",
             },
-            { label: "findpane", slug: "tools/findpane" },
+            { label: "rexpane", slug: "tools/rexpane" },
             {
               label: "voxtype",
               collapsed: false,

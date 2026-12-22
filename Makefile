@@ -1,4 +1,4 @@
-.PHONY: release-preflight install install-gdocs node-ui-deps release patch minor major dev-install help clean publish all-patch all-minor all-major release-github lmsh lmsh-install lmsh-publish aichat-search aichat-search-install aichat-search-release aichat-search-patch aichat-search-minor aichat-search-major aichat-search-publish fix-session-metadata fix-session-metadata-apply delete-helper-sessions delete-helper-sessions-apply update-homebrew docs-dev docs-build docs-preview voxtype-version voxtype-test voxtype-install voxtype-build voxtype-release voxtype-publish voxtype-all voxtype-all-patch voxtype-all-minor voxtype-all-major visual-brief-version visual-brief-frontend visual-brief-frontend-check visual-brief-test visual-brief-install visual-brief-build visual-brief-release visual-brief-publish visual-brief-all visual-brief-all-patch visual-brief-all-minor visual-brief-all-major findpane-version findpane-test findpane-install findpane-build
+.PHONY: release-preflight install install-gdocs node-ui-deps release patch minor major dev-install help clean publish all-patch all-minor all-major release-github lmsh lmsh-install lmsh-publish aichat-search aichat-search-install aichat-search-release aichat-search-patch aichat-search-minor aichat-search-major aichat-search-publish fix-session-metadata fix-session-metadata-apply delete-helper-sessions delete-helper-sessions-apply update-homebrew docs-dev docs-build docs-preview voxtype-version voxtype-test voxtype-install voxtype-build voxtype-release voxtype-publish voxtype-all voxtype-all-patch voxtype-all-minor voxtype-all-major visual-brief-version visual-brief-frontend visual-brief-frontend-check visual-brief-test visual-brief-install visual-brief-build visual-brief-release visual-brief-publish visual-brief-all visual-brief-all-patch visual-brief-all-minor visual-brief-all-major rexpane-version rexpane-test rexpane-install rexpane-build
 
 GIT_PRIMARY_WORKTREE := $(realpath $(shell git rev-parse \
 	--path-format=absolute --git-common-dir)/..)
@@ -40,9 +40,9 @@ help:
 	@echo "  make voxtype-all-patch / -minor / -major - Bump that part, push, GitHub release, build (then: make voxtype-publish)"
 	@echo "  make voxtype-publish - Publish dist/voxtype-* to PyPI"
 	@echo "  make voxtype-all [BUMP=...] - voxtype-release + voxtype-publish in one shot"
-	@echo "  make findpane-test   - Run the findpane test suite"
-	@echo "  make findpane-install - Install findpane in editable mode"
-	@echo "  make findpane-build  - Build findpane wheel + sdist into dist/"
+	@echo "  make rexpane-test   - Run the rexpane test suite"
+	@echo "  make rexpane-install - Install rexpane in editable mode"
+	@echo "  make rexpane-build  - Build rexpane wheel + sdist into dist/"
 	@echo "  make visual-brief-frontend - Build visual-brief browser/helper bundles (needs Node)"
 	@echo "  make visual-brief-test    - Run the visual-brief test suite"
 	@echo "  make visual-brief-install - Install visual-brief in editable mode"
@@ -619,19 +619,19 @@ visual-brief-all-major:
 	@$(MAKE) visual-brief-release BUMP=major
 
 # ---------------------------------------------------------------------------
-# findpane (packages/findpane) — jump to the Rex agent pane that's on a task
+# rexpane (packages/rexpane) — jump to the Rex agent pane that's on a task
 # ---------------------------------------------------------------------------
-FINDPANE_DIR := packages/findpane
+REXPANE_DIR := packages/rexpane
 
-findpane-version:
-	@grep '^version' $(FINDPANE_DIR)/pyproject.toml | head -1 | cut -d'"' -f2
+rexpane-version:
+	@grep '^version' $(REXPANE_DIR)/pyproject.toml | head -1 | cut -d'"' -f2
 
-findpane-test:
-	uv run --package findpane pytest $(FINDPANE_DIR)/tests -q
+rexpane-test:
+	uv run --package rexpane pytest $(REXPANE_DIR)/tests -q
 
-findpane-install:
-	uv tool install --force -e $(FINDPANE_DIR)
+rexpane-install:
+	uv tool install --force -e $(REXPANE_DIR)
 
-findpane-build:
-	rm -f dist/findpane-*
-	uv build --package findpane
+rexpane-build:
+	rm -f dist/rexpane-*
+	uv build --package rexpane

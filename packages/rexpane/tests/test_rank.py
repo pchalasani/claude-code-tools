@@ -6,9 +6,9 @@ import urllib.request
 
 import pytest
 
-from findpane.cards import Card
-from findpane.config import Config, Host, Model, Ranker
-from findpane.rank import (
+from rexpane.cards import Card
+from rexpane.config import Config, Host, Model, Ranker
+from rexpane.rank import (
     llm_prompt,
     parse_scores,
     rank,
@@ -91,7 +91,7 @@ def test_sysone_scores_reads_the_answers() -> None:
 
 
 def fractal_model() -> Model | None:
-    url = os.environ.get("FINDPANE_TEST_LLM", "http://fractal:8080/v1")
+    url = os.environ.get("REXPANE_TEST_LLM", "http://fractal:8080/v1")
     try:
         with urllib.request.urlopen(f"{url}/models", timeout=3) as r:
             json.load(r)

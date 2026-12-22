@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from findpane.cards import (
+from rexpane.cards import (
     Card,
     Store,
     agent_pane,
@@ -10,7 +10,7 @@ from findpane.cards import (
     needs_refresh,
     refresh,
 )
-from findpane.config import Config, Host
+from rexpane.config import Config, Host
 
 APPS = ["claude-code", "codex", "pi"]
 
