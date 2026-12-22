@@ -9,6 +9,7 @@ Tests cover:
     - Branch creation and --help staying exempt
     - The uncommitted-changes probe reading the repository the command targets
 """
+import json
 import os
 import shutil
 import subprocess
@@ -452,16 +453,21 @@ class TestUncommittedChangesProbeTargetsTheRightRepo(unittest.TestCase):
         blocked, reason = check_git_checkout_command(
             f"git -C {self.repo} checkout main")
         self.assertTrue(blocked)
-        # Discarding is blocked (git restore, git checkout -- FILE), so
-        # the warning must not offer it as an option.
-        for line in reason.splitlines():
-            if line[:2] in ("1.", "2.", "3.", "4."):
-                self.assertNotIn("git restore", line)
-                self.assertNotIn("checkout --", line)
-                for command in ("git stash", "git commit", "git switch"):
-                    if command in line:
-                        self.assertFalse(
-                            check_git_checkout_command(command)[0], command)
+        # Discarding is blocked (git restore, git checkout -- FILE), so the
+        # warning must not offer it; every command it does offer must get
+        # past the whole Bash hook (a prompt for approval is fine).
+        self.assertNotIn("git restore", reason)
+        self.assertNotIn("checkout --", reason)
+        hook = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "bash_hook.py")
+        for command in ("git stash", "git commit -am 'your message'",
+                        "git switch"):
+            self.assertIn(command, reason)
+            payload = json.dumps({"tool_name": "Bash", "cwd": self.repo,
+                                  "tool_input": {"command": command}})
+            out = subprocess.run([sys.executable, hook], input=payload,
+                                 capture_output=True, text=True, check=True)
+            self.assertNotIn('"deny"', out.stdout, command)
 
     def test_env_chdir_warns_for_dirty_target_from_clean_caller(self):
         blocked, reason = check_git_checkout_command(
