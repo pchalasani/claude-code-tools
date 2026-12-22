@@ -19,6 +19,7 @@ Requires [`fzf`](https://github.com/junegunn/fzf) for the picker
 amux              # interactive picker: pick an agent, jump to its pane
 amux list         # table of every live agent
 amux list --json  # machine-readable
+amux list --cached --no-color  # reuse a fresh cache, plain-text table
 amux scan         # refresh the cache
 ```
 
@@ -144,6 +145,20 @@ The picker opens on cached rows and refreshes in the background, so it feels
 instant regardless of how many panes you have. `--max-age` controls how long
 a cached scan stays usable (default 30s); `amux scan` refreshes it explicitly,
 which is useful from cron or a tmux hook.
+
+`amux list` scans every pane by default and rewrites the cache. Add `--cached`
+to print the cached rows instead when the cache is no older than `--max-age`.
+If the cache is missing, stale, or empty, `--cached` falls back to a fresh scan.
+Filters, `--dormant`, and `--sort` apply to cached rows the same way:
+
+```bash
+amux list --cached                 # cache if under 30s old, else scan
+amux list --cached --max-age 300   # accept a cache up to five minutes old
+```
+
+The table is coloured by state only when standard output is a terminal, so
+piped output is already plain. `--no-color` turns colour off on a terminal too.
+It affects only the table; `--json` output never contains colour codes.
 
 ## tmux keybinding
 

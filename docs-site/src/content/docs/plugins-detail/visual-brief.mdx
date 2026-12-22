@@ -232,3 +232,48 @@ The agent folds those messages into the briefing and answers them there, keeping
 the context beside the update that prompted it. This remains a local,
 session-oriented briefing flow rather than a replacement for issue tracking or
 project management.
+
+## CLI Reference
+
+`publish`, `lint`, `watch`, `fold`, `answer`, and `add-update` accept
+`--run RUN`, which is optional when exactly one run exists. Payload commands
+read `--file F`, or standard input when given a bare `-`. Errors print to
+standard error and exit 2.
+
+```bash
+visual-brief new --label "Review parser changes" [--run-id ID] [--port 8765]
+visual-brief serve [--port 8765]
+visual-brief list
+visual-brief publish [--run RUN] --file report.json
+visual-brief render RUN
+visual-brief lint [--run RUN] [--strict]
+visual-brief watch --agent claude|codex [--run RUN]
+visual-brief fold [--run RUN]
+visual-brief answer THREAD_ID [--run RUN] --text "..."
+```
+
+- `new` creates a run and prints its two local URLs. Without `--run-id` it
+  generates an ID from the label plus a random suffix. An explicit `--run-id`
+  must be 2 to 40 lowercase letters, digits, or hyphens, starting and ending
+  with a letter or digit; an existing ID is an error.
+- `list` prints one line per run: its ID, label, repository and branch when
+  known, and the count of unanswered questions.
+- `render RUN` re-renders the run's page from its stored content, for example
+  after hand-editing it, then prints the page path and any lint warnings.
+- `lint` checks one run for malformed conversations, invalid timestamps,
+  cramped enumerations, overlong claims, and queued messages that still need
+  folding. A queued message counts only once the page's content has been
+  written after it arrived, so run `fold` to bring in new ones. It prints
+  `lint: clean` or a warning count and exits 0. With `--strict` it exits 2
+  when anything is reported.
+- `watch --agent codex` reads `CODEX_THREAD_ID` and
+  `CCTOOLS_CODEX_CALLBACK_ENDPOINT`, which `codex-dynamic` sets. For a manual
+  local setup, pass `--thread-id` and `--endpoint` instead; the endpoint must
+  be a local `unix://` app-server address.
+- `fold` copies queued page messages into the run without paraphrasing.
+- `answer` appends one agent turn to an existing thread. Give the reply as
+  `--text "..."` for a short answer, or as `--file F` or `-` for a longer one.
+
+Runs live under `$VISUAL_BRIEF_HOME`, which defaults to
+`~/.claude/visual-brief/runs/`. `add-update` remains for compatibility imports
+only; normal reports use `publish`.

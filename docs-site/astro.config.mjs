@@ -100,6 +100,7 @@ export default defineConfig({
             },
             { label: "amux", slug: "tools/amux" },
             { label: "lmsh", slug: "tools/lmsh" },
+            { label: "jev-prose", slug: "tools/jev-prose" },
             { label: "fix-session", slug: "tools/fix-session" },
             { label: "Status Line", slug: "tools/statusline" },
             { label: "vault", slug: "tools/vault" },
@@ -108,7 +109,7 @@ export default defineConfig({
             { label: "agent-tunnel", slug: "tools/agent-tunnel" },
             { label: "msg", slug: "tools/msg" },
             {
-              label: "github-watch: wake on GitHub comment",
+              label: "github-wake: wake on GitHub comment",
               slug: "tools/github-wake",
             },
             { label: "rexpane", slug: "tools/rexpane" },
