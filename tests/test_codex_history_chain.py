@@ -252,6 +252,24 @@ def test_paginated_fork_uses_newest_meta(chain: dict) -> None:
     assert _texts(lines)[-1] == "FORK question"
 
 
+@pytest.mark.parametrize("ending", [b"", b"\n", b"\r\n"])
+def test_view_keeps_first_inherited_message_after_fork_meta(chain: dict, ending: bytes) -> None:
+    """A metadata-only fork may have no newline before the inherited records."""
+    import subprocess
+    import sys
+
+    fork = _rollout(chain["home"], "2026/11/20", "10-00-00", FORK)
+    meta = _meta("/fork/cwd", (SEG2, chain["seg2"].stat().st_size), sid=FORK)
+    _write(fork, meta.rstrip(b"\n") + ending)
+
+    output = subprocess.check_output(
+        [sys.executable, "-m", "claude_code_tools.codex_history_chain", str(fork)],
+        timeout=30,
+    )
+    records = [json.loads(line) for line in output.splitlines()]
+    assert records == [json.loads(line) for line in iter_codex_history_lines(fork)]
+
+
 def test_port_includes_every_segment(chain: dict) -> None:
     """Porting the base file carries the final segment's messages."""
     claude_home = chain["tmp"] / ".claude"
