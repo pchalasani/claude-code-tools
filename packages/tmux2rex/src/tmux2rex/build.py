@@ -277,7 +277,8 @@ def wait_ready(
 ) -> bool:
     """Wait until a new block's shell is waiting for input.
 
-    With ``prompt`` (a regex), its last three lines must match it.
+    With ``prompt`` (a regex), its last three lines after the replay must
+    match it.
     Otherwise the screen must stop changing for about a second after
     something follows the ``replayed`` lines of scrollback — the prompt,
     whatever it looks like (the replay alone, shown while a slow shell
@@ -289,12 +290,12 @@ def wait_ready(
     while time.time() < end:
         text = rex.capture(sess, block, unwrap=True)
         if text is not None:
+            new = strip_ansi(text).rstrip("\n").splitlines()[replayed:]
             if pat:
-                if pat.search("\n".join(strip_ansi(text).splitlines()[-3:])):
+                if pat.search("\n".join(new[-3:])):
                     return True
             else:
-                more = len(strip_ansi(text).rstrip("\n").splitlines()) > replayed
-                stable = stable + 1 if text == last and text.strip() and more else 0
+                stable = stable + 1 if text == last and new else 0
                 if stable >= 3:
                     return True
                 last = text
