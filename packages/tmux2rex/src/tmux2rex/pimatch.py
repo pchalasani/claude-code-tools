@@ -75,8 +75,11 @@ def folder_sessions(cwd: str, home: Path) -> list[dict]:
 
 def conversation(screen: list[str]) -> list[str]:
     """The screen without Pi's input box and footer: a draft typed there is
-    not part of the session yet. Rules enclose the box, the last two shown."""
+    not part of the session yet. Rules as wide as the pane enclose the box,
+    the last two shown; a shorter one is part of the draft."""
     rules = [i for i, row in enumerate(screen) if _RULE.match(row)]
+    width = len(screen[rules[-1]].rstrip()) if rules else 0
+    rules = [i for i in rules if len(screen[i].rstrip()) == width]
     return screen[: rules[-2]] if len(rules) > 1 else screen
 
 

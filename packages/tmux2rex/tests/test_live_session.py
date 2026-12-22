@@ -98,6 +98,15 @@ class TestClaudeTitle:
         claudetitle.check_titles([e])
         assert e["session_id"] == "old" and "error" not in e
 
+    def test_two_stale_panes_cannot_claim_one_session(self, tmp_path):
+        for sid, name in (("old", "lean"), ("old2", "zed"), ("new", "x")):
+            _transcript(tmp_path, sid, name)
+        a = _claude(tmp_path, "x")
+        b = _claude(tmp_path, "x", sid="old2", name="zed", pid=2)
+        claudetitle.check_titles([a, b])
+        assert a["session_id"] is None and b["session_id"] is None
+        assert "another pane" in a["error"] and "another pane" in b["error"]
+
     def test_titles_claude_made_up_tell_sessions_apart_too(self, tmp_path):
         for sid, topic in (("old", "Fix the parser"), ("new", "Plan the trip")):
             p = _transcript(tmp_path, sid)
@@ -219,9 +228,9 @@ class TestPi:
         assert e["session_id"] == BBB
 
     def test_a_draft_may_hold_a_heading_line(self, tmp_path, proj):
-        rule = "─" * 40
-        draft = [*_shown(AAA), "─── Notes", "more"]
-        e = _pi(proj, ["Welcome", "─── ↑ 3 more " + rule, *draft, rule, "~/proj"])
+        top = "─── ↑ 3 more ".ljust(60, "─")
+        draft = [*_shown(AAA), "─── Notes", " " + "─" * 20, "more"]
+        e = _pi(proj, ["Welcome", top, *draft, "─" * 60, "~/proj"])
         pimatch.assign_sessions([e], tmp_path)
         assert not e["session_id"]
 

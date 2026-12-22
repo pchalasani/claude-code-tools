@@ -60,6 +60,14 @@ def _changed_since(path: Path, start: float) -> bool:
         return False
 
 
+def _reject(e: dict, shown: str, was: str, why: str) -> None:
+    """Leave a pane to the user: its record and its title disagree."""
+    e.update(
+        session_id=None,
+        error=f"the pane shows {shown!r} but Claude's record says {was!r}; {why}",
+    )
+
+
 def check_titles(entries: list[dict]) -> None:
     """Correct Claude entries whose title names another session.
 
@@ -75,6 +83,7 @@ def check_titles(entries: list[dict]) -> None:
         entries: Pane entries; Claude ones with a ``title`` (set only when
             the running Claude process set it) are updated in place.
     """
+    fixes: list[tuple[dict, str, str, str]] = []
     pids = {e["session_id"]: e["agent_pid"] for e in entries if e.get("session_id")}
     for e in entries:
         title = (e.get("title") or "").strip()
@@ -99,8 +108,8 @@ def check_titles(entries: list[dict]) -> None:
         }
         if len(found) == 1:
             new, name = next(iter(found.items()))
-            if pids.get(new) in (None, e["agent_pid"]):
-                e.update(session_id=new, name=name, match="session name in pane title")
+            if pids.get(new) is None:
+                fixes.append((e, new, name, recorded or sid))
                 continue
             why = f"session {title!r} is in another pane"
         elif found:
@@ -109,8 +118,10 @@ def check_titles(entries: list[dict]) -> None:
             why = f"no session here is named {title!r}"
         else:
             continue
-        e.update(
-            session_id=None,
-            error=f"the pane shows {title!r} but Claude's record says "
-            f"{recorded or sid!r}; {why}",
-        )
+        _reject(e, title, recorded or sid, why)
+    claims = [new for _, new, _, _ in fixes]
+    for e, new, name, was in fixes:
+        if claims.count(new) > 1:
+            _reject(e, name, was, "another pane shows it too")
+        else:
+            e.update(session_id=new, name=name, match="session name in pane title")
