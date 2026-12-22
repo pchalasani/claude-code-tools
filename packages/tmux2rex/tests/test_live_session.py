@@ -166,7 +166,12 @@ def _pi_session(home: Path, cwd: Path, sid: str, name: str | None = None) -> Non
     (d / f"2026_{sid}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs))
 
 
-def _pi(cwd: Path, screen: list[str], title: str | None = None) -> dict:
+def _pi(
+    cwd: Path, screen: list[str], title: str | None = None, box: bool = True
+) -> dict:
+    """A Pi pane showing ``screen``, above an empty input box if ``box``."""
+    if box:
+        screen = [*screen, "─" * 60, "", "─" * 60, "~/proj"]
     return {
         "agent": "pi",
         "agent_pid": 1,
@@ -227,17 +232,23 @@ class TestPi:
 
     def test_a_draft_in_the_input_box_does_not_count(self, tmp_path, proj):
         rule = "─" * 40
-        e = _pi(proj, ["Welcome to Pi", rule, *_shown(AAA), rule, "~/proj"])
+        e = _pi(proj, ["Welcome to Pi", rule, *_shown(AAA), rule, "~/proj"], box=False)
         pimatch.assign_sessions([e], tmp_path)
         assert not e["session_id"]
-        e = _pi(proj, [*_shown(BBB), rule, *_shown(AAA), rule, "~/proj"])
+        e = _pi(proj, [*_shown(BBB), rule, *_shown(AAA), rule, "~/proj"], box=False)
         pimatch.assign_sessions([e], tmp_path)
         assert e["session_id"] == BBB
 
     def test_a_draft_may_hold_a_heading_line(self, tmp_path, proj):
         top = "─── ↑ 3 more ".ljust(60, "─")
         draft = [*_shown(AAA), "─── Notes", " " + "─" * 20, "more"]
-        e = _pi(proj, ["Welcome", top, *draft, "─" * 60, "~/proj"])
+        e = _pi(proj, ["Welcome", top, *draft, "─" * 60, "~/proj"], box=False)
+        pimatch.assign_sessions([e], tmp_path)
+        assert not e["session_id"]
+
+    def test_a_draft_filling_the_screen_does_not_count(self, tmp_path, proj):
+        # Only the box's lower border is in view.
+        e = _pi(proj, [*_shown(AAA), "─" * 60, "~/proj"], box=False)
         pimatch.assign_sessions([e], tmp_path)
         assert not e["session_id"]
 
