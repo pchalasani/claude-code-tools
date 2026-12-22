@@ -18,23 +18,31 @@ GENERIC = "Claude Code"
 _GLYPH = re.compile(r"^[^\w\s]+\s+")  # a status mark before the name
 
 
-def transcript_name(path: Path) -> str | None:
-    """The name a user gave a session: its transcript's last custom title."""
-    name = None
+def transcript_name(path: Path) -> tuple[str | None, bool]:
+    """The name Claude shows for a session, and whether the user chose it.
+
+    That is the transcript's last custom title, else the last title Claude
+    made up.
+    """
+    custom = made_up = None
     try:
         with path.open("rb") as fh:
             for raw in fh:
-                if b'"custom-title"' not in raw:
+                if b'"custom-title"' not in raw and b'"ai-title"' not in raw:
                     continue
                 try:
                     rec = json.loads(raw)
                 except ValueError:
                     continue
-                if isinstance(rec, dict) and rec.get("type") == "custom-title":
-                    name = rec.get("customTitle") or None
+                if not isinstance(rec, dict):
+                    continue
+                if rec.get("type") == "custom-title":
+                    custom = rec.get("customTitle") or None
+                elif rec.get("type") == "ai-title":
+                    made_up = rec.get("aiTitle") or None
     except OSError:
-        return None
-    return name
+        return None, False
+    return custom or made_up, bool(custom)
 
 
 def _folder(home: Path, sid: str, cwd: str) -> Path:
@@ -57,11 +65,11 @@ def check_titles(entries: list[dict]) -> None:
 
     The session named by the title is looked for in the recorded session's
     project folder, among transcripts written since the process started. One
-    match replaces the recorded id. When the recorded session has a name, the
-    title shows another, and there is no single match, the entry becomes an
-    error: resuming the recorded session could bring back the wrong one. An
-    unnamed session's title is a topic Claude made up, so no match there
-    means nothing.
+    match replaces the recorded id. When the user named the recorded session,
+    the title shows another, and there is no single match, the entry becomes
+    an error: resuming the recorded session could bring back the wrong one.
+    A title Claude made up changes on its own, so no match there means
+    nothing.
 
     Args:
         entries: Pane entries; Claude ones with a ``title`` (set only when
@@ -77,7 +85,7 @@ def check_titles(entries: list[dict]) -> None:
             continue
         sid = e["session_id"]
         folder = _folder(Path(e["agent_home"]), sid, e.get("agent_cwd") or "")
-        recorded = transcript_name(folder / f"{sid}.jsonl")
+        recorded, chosen = transcript_name(folder / f"{sid}.jsonl")
         if recorded in names:
             e["name"] = recorded  # right session; only the record's name is old
             continue
@@ -87,7 +95,7 @@ def check_titles(entries: list[dict]) -> None:
             for p in folder.glob("*.jsonl")
             if p.stem != sid
             and _changed_since(p, start)
-            and (name := transcript_name(p)) in names
+            and (name := transcript_name(p)[0]) in names
         }
         if len(found) == 1:
             new, name = next(iter(found.items()))
@@ -97,7 +105,7 @@ def check_titles(entries: list[dict]) -> None:
             why = f"session {title!r} is in another pane"
         elif found:
             why = f"{len(found)} sessions are named {title!r}"
-        elif recorded:
+        elif chosen:
             why = f"no session here is named {title!r}"
         else:
             continue

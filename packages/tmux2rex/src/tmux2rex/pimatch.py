@@ -18,6 +18,7 @@ from pathlib import Path
 from tmux2rex import codexmatch
 
 HOME = Path.home() / ".pi" / "agent"
+_RULE = re.compile(r"^\s*─{3}")
 
 
 def session_info(path: Path) -> dict | None:
@@ -64,6 +65,13 @@ def folder_sessions(cwd: str, home: Path) -> list[dict]:
     return [s for s in found if s and os.path.realpath(s["cwd"]) == real]
 
 
+def conversation(screen: list[str]) -> list[str]:
+    """The screen without Pi's input box and footer: a draft typed there is
+    not part of the session yet. Rules enclose the box, the last two shown."""
+    rules = [i for i, row in enumerate(screen) if _RULE.match(row)]
+    return screen[: rules[-2]] if len(rules) > 1 else screen
+
+
 def assign_sessions(entries: list[dict], home: Path | None = None) -> None:
     """Give each Pi entry its session, or an ``error`` saying why not.
 
@@ -78,7 +86,7 @@ def assign_sessions(entries: list[dict], home: Path | None = None) -> None:
         if e.get("agent") != "pi" or e.get("session_id"):
             continue
         sessions = folder_sessions(e["pane_current_path"], home)
-        screen = e.get("screen") or []
+        screen = conversation(e.get("screen") or [])
         best = codexmatch.best_by_text(screen, sessions)
         if best:
             picks.append((e, best[0]))

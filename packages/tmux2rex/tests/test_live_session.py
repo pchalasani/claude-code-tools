@@ -95,6 +95,18 @@ class TestClaudeTitle:
         claudetitle.check_titles([e])
         assert e["session_id"] == "old" and "error" not in e
 
+    def test_titles_claude_made_up_tell_sessions_apart_too(self, tmp_path):
+        for sid, topic in (("old", "Fix the parser"), ("new", "Plan the trip")):
+            p = _transcript(tmp_path, sid)
+            p.write_text(json.dumps({"type": "ai-title", "aiTitle": topic}) + "\n")
+            os.utime(p, (START + 60, START + 60))
+        e = _claude(tmp_path, "✳ Plan the trip", name="leantut-1b")
+        claudetitle.check_titles([e])
+        assert e["session_id"] == "new"
+        e = _claude(tmp_path, "✳ A newer topic", name="leantut-1b")
+        claudetitle.check_titles([e])
+        assert e["session_id"] == "old" and "error" not in e
+
     def test_a_session_open_in_another_pane_is_not_taken(self, tmp_path):
         _transcript(tmp_path, "old", "lean")
         _transcript(tmp_path, "new", "x")
@@ -191,6 +203,15 @@ class TestPi:
         e = _pi(proj, ["a new session with nothing said"], "π - proj")
         pimatch.assign_sessions([e], tmp_path)
         assert not e["session_id"] and "no saved Pi session" in e["error"]
+
+    def test_a_draft_in_the_input_box_does_not_count(self, tmp_path, proj):
+        rule = "─" * 40
+        e = _pi(proj, ["Welcome to Pi", rule, *_shown("aaa"), rule, "~/proj"])
+        pimatch.assign_sessions([e], tmp_path)
+        assert not e["session_id"]
+        e = _pi(proj, [*_shown("bbb"), rule, *_shown("aaa"), rule, "~/proj"])
+        pimatch.assign_sessions([e], tmp_path)
+        assert e["session_id"] == "bbb"
 
     def test_two_panes_on_one_session_are_left_alone(self, tmp_path, proj):
         a, b = _pi(proj, _shown("aaa")), _pi(proj, _shown("aaa"))
