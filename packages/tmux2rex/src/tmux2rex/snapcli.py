@@ -62,7 +62,8 @@ def cmd_restore(a: argparse.Namespace, rex: Rex) -> int:
     path = Path(a.snapshot) if a.snapshot else latest(rex)
     snap = json.loads(path.read_text())
     only = [s for s in (a.sessions or "").split(",") if s]
-    res = restore(rex, snap, load(a.config), only, a.dry_run, a.queue)
+    prompt = "" if a.no_prompt else a.prompt
+    res = restore(rex, snap, load(a.config), only, a.dry_run, a.queue, prompt)
     res["snapshot"] = str(path)
     if a.json:
         print(json.dumps(res, indent=1))
@@ -71,6 +72,8 @@ def cmd_restore(a: argparse.Namespace, rex: Rex) -> int:
     verb += "queue" if a.queue else "resume"
     verb += "" if a.dry_run else "d"
     print(f"snapshot {path} ({snap['created']})")
+    if res["prompt"]:
+        print(f"first message for each resumed agent: {res['prompt']}")
     for s in res["rebuilt"]:
         print(f"  {'would rebuild' if a.dry_run else 'rebuilt'} session {s}")
     for x in res["started"]:
@@ -118,6 +121,16 @@ def main(argv: list[str] | None = None) -> int:
         help="type each command in quotes at its pane's prompt, not run; "
         "a later plain restore runs them",
     )
+    first = p.add_mutually_exclusive_group()
+    first.add_argument(
+        "--prompt",
+        help="first message for each resumed Claude Code / Codex session "
+        "(default: restore_prompt in the config, else one asking it to "
+        "restart its background work)",
+    )
+    first.add_argument(
+        "--no-prompt", action="store_true", help="resume agents with no message"
+    )
     p = sub.add_parser("list", help="list snapshots")
     p.add_argument("-n", type=int, default=10, help="how many (default 10)")
     a = ap.parse_args(argv)
@@ -128,7 +141,7 @@ def main(argv: list[str] | None = None) -> int:
         return {"save": cmd_save, "restore": cmd_restore, "list": cmd_list}[a.cmd](
             a, rex
         )
-    except RuntimeError as e:
+    except (RuntimeError, ValueError) as e:
         print(f"rexsnap: {e}", file=sys.stderr)
         return 2
 

@@ -11,17 +11,19 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
 import tempfile
 import time
+import uuid
 from pathlib import Path
 
 import pytest
 
 from tmux2rex.build import Rex
-from tmux2rex.config import Config
+from tmux2rex.config import DEFAULT_PROMPT, Config, load
 from tmux2rex.procs import ProcessTable
 from tmux2rex.rexsnap import (
     _named,
@@ -31,6 +33,7 @@ from tmux2rex.rexsnap import (
     save,
     shell_pid,
     split_plan,
+    with_prompt,
 )
 
 
@@ -121,6 +124,44 @@ class TestChecks:
     def test_restore_refuses_a_remote_server(self):
         with pytest.raises(RuntimeError, match="this machine"):
             restore(Rex(server="https://far.example"), {"sessions": []}, Config())
+
+
+class TestPrompt:
+    RESUME = "cd /w && env -u CLAUDE_CONFIG_DIR claude --resume abc"
+
+    def _block(self, agent: str = "claude", cmd: str = RESUME) -> dict:
+        return {"agent": agent, "resume": cmd, "command": cmd}
+
+    def test_resumed_agents_get_the_message_last(self):
+        cmd = with_prompt(self._block(), "it's back; restart watches")
+        assert cmd == self.RESUME + " 'it'\"'\"'s back; restart watches'"
+        assert shlex.split(cmd)[-1] == "it's back; restart watches"
+        codex = "cd /w && env -u CODEX_HOME codex resume 019a"
+        assert with_prompt(self._block("codex", codex), "hi") == codex + " hi"
+
+    def test_other_commands_are_unchanged(self):
+        assert with_prompt(self._block(), "") == self.RESUME
+        program = {"agent": None, "resume": None, "command": "cd /w && sleep 9"}
+        assert with_prompt(program, "hi") == "cd /w && sleep 9"
+        note = "# claude was running here, but it cannot be resumed: no id"
+        unresumable = {"agent": "claude", "resume": None, "command": note}
+        assert with_prompt(unresumable, "hi") == note
+
+    def test_config_sets_or_turns_off_the_message(self, tmp_path):
+        assert Config().restore_prompt == DEFAULT_PROMPT
+        f = tmp_path / "c.toml"
+        f.write_text('restore_prompt = ""\n')
+        assert load(f).restore_prompt == ""
+        f.write_text('restore_prompt = "  pick up where you left off  "\n')
+        assert load(f).restore_prompt == "pick up where you left off"
+        f.write_text('restore_prompt = "two\\nlines"\n')
+        with pytest.raises(ValueError, match="one line"):
+            load(f)
+
+    def test_a_message_that_would_press_keys_is_refused(self):
+        # Checked before the server is touched: a newline would press Enter.
+        with pytest.raises(ValueError, match="one line"):
+            restore(Rex(server="unix:///nonexistent"), {}, Config(), prompt="a\nb")
 
 
 def _rex_bin() -> str | None:
@@ -272,6 +313,36 @@ def test_save_crash_restore(sandbox):
     res = restore(sb.rex, json.loads(path.read_text()), Config())
     assert [x["block"] for x in res["started"]] == [a], res["skipped"]
     assert _wait(lambda: sb.foreground("snap", a) == "sleep")
+    assert sb.foreground("snap", b) in ("sh", "zsh", "bash")
+
+
+@e2e
+def test_restore_sends_the_first_message(sandbox):
+    """A resumed agent gets the message as its last argument, quoting intact."""
+    sb = sandbox
+    a, b, _ = _setup(sb)
+    _, snap = save(sb.rex, Config(), sb.dir / "snap.json")
+    seen = sb.dir / "args.txt"
+    agent = sb.dir / "fake agent"
+    agent.write_text(
+        '#!/bin/sh\nfor x in "$@"; do echo "[$x]"; done > '
+        + shlex.quote(str(seen))
+        + "\nexec sleep 300\n"
+    )
+    agent.chmod(0o755)
+    sid = str(uuid.uuid4())
+    cmd = f"cd {shlex.quote(str(sb.dir))} && {shlex.quote(str(agent))} --resume {sid}"
+    blk = next(x for x in snap["sessions"][0]["blocks"] if x["block_id"] == a)
+    blk.update(agent="claude", session_id=sid, resume=cmd, command=cmd, exact=True)
+    sb.crash()
+    sb.start()
+
+    msg = "Rex crashed; it's back. Restart your watches & monitors."
+    res = restore(sb.rex, snap, Config(restore_prompt=msg))
+    assert [x["block"] for x in res["started"]] == [a], res["skipped"]
+    assert res["prompt"] == msg
+    assert _wait(lambda: seen.exists() and seen.read_text().count("[") == 3)
+    assert seen.read_text().splitlines() == ["[--resume]", f"[{sid}]", f"[{msg}]"]
     assert sb.foreground("snap", b) in ("sh", "zsh", "bash")
 
 

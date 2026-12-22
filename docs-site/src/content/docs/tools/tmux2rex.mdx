@@ -135,6 +135,14 @@ rexsnap restore --dry-run    # after the restart: what would resume where
 rexsnap restore              # resume each Claude Code / Codex session
 ```
 
+Each resumed Claude Code or Codex session gets a first message, so you do
+not have to visit every pane to tell it what happened. By default it says
+that Rex restored the pane after a crash or restart, and asks the agent to
+restart any background processes, monitors or GitHub watches it had
+running, say what it restarted, then wait. Set your own with
+`restore_prompt = "..."` in `~/.config/tmux2rex/config.toml` (one line;
+`""` sends none), or for one run with `--prompt "..."` or `--no-prompt`.
+
 To check each command in place first, `rexsnap restore --queue` types it in
 quotes at its pane's prompt without running it (commands whose exact form
 is unknown included). Delete the quotes to run one, or run

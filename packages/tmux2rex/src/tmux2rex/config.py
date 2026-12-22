@@ -12,16 +12,29 @@ are resumed with a wrapper command::
     [scrollback]                     # for exited sessions found in scrollback
     claude = "claude"                # command for "claude --resume NAME" hints
     codex = "codex"
+
+    # First message for each Claude Code / Codex session rexsnap resumes;
+    # "" sends none.
+    restore_prompt = "You were resumed after a crash. ..."
 """
 
 from __future__ import annotations
 
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
 DEFAULT_PATH = Path("~/.config/tmux2rex/config.toml")
+DEFAULT_PROMPT = (
+    "Rex restored this terminal after a crash or restart, and you were just "
+    "resumed. Restart any background processes, monitors, watchers or GitHub "
+    "PR watches you had running, say in one line what you restarted (or that "
+    "nothing was running), then wait for me."
+)
+# Typed into a terminal, these act as keys (Return, Ctrl-U) even in quotes.
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
 @dataclass
@@ -33,6 +46,8 @@ class Config:
         accounts: Agent home directory (absolute) -> command to resume with.
         scrollback: Agent ("claude" or "codex") -> command used for resume
             hints printed in a pane's scrollback by an exited session.
+        restore_prompt: First message for each Claude Code or Codex session
+            that ``rexsnap restore`` resumes; empty sends none.
     """
 
     tail_lines: int = 100
@@ -40,6 +55,7 @@ class Config:
     scrollback: dict[str, str] = field(
         default_factory=lambda: {"claude": "claude", "codex": "codex"}
     )
+    restore_prompt: str = DEFAULT_PROMPT
 
 
 def load(path: str | os.PathLike[str] | None = None) -> Config:
@@ -75,4 +91,11 @@ def load(path: str | os.PathLike[str] | None = None) -> Config:
         if agent not in ("claude", "codex") or not isinstance(cmd, str):
             raise ValueError(f"{p}: [scrollback] keys are claude and codex")
         cfg.scrollback[agent] = cmd.strip()
+    if "restore_prompt" in data:
+        text = data["restore_prompt"]
+        if not isinstance(text, str) or CONTROL.search(text):
+            raise ValueError(
+                f"{p}: restore_prompt must be one line of text (\"\" for none)"
+            )
+        cfg.restore_prompt = text.strip()
     return cfg

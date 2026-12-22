@@ -10,7 +10,9 @@ is gone (a server too old to restore sessions, or one started with
 
 Save only reads. Restore types a command only into a block whose shell is
 idle, never twice for one agent session, and never while that session still
-runs somewhere on this machine.
+runs somewhere on this machine. Each resumed agent session gets a first
+message (``restore_prompt`` in the config), by default asking it to restart
+the background work it had running.
 """
 
 from __future__ import annotations
@@ -19,14 +21,22 @@ import fcntl
 import json
 import os
 import re
+import shlex
 import socket
 import subprocess
 import time
 from pathlib import Path
 from urllib.parse import unquote
 
-from tmux2rex.build import Rex, exact_command, pending_command, quote, wait_ready
-from tmux2rex.config import Config
+from tmux2rex.build import (
+    Rex,
+    _csh_history,
+    exact_command,
+    pending_command,
+    quote,
+    wait_ready,
+)
+from tmux2rex.config import CONTROL, Config
 from tmux2rex.procs import ProcessTable, strip_ansi, tail
 from tmux2rex.scan import SHELLS, add_resume, describe
 from tmux2rex.start import _claude_record_pids, _session_refs, still_running
@@ -357,6 +367,23 @@ def rebuild(rex: Rex, saved: dict) -> tuple[str, dict[str, str], list[str]]:
     return sid, mapping, notes
 
 
+def with_prompt(block: dict, prompt: str) -> str:
+    """The block's saved command, with ``prompt`` as the agent's first message
+    when the command resumes a Claude Code or Codex session.
+
+    Both take the message as the last argument (``claude --resume ID MSG``,
+    ``codex resume ID MSG``); anything else is returned unchanged.
+    """
+    cmd = block["command"]
+    if (
+        prompt
+        and block.get("agent") in ("claude", "codex")
+        and block.get("resume") == cmd
+    ):
+        return f"{cmd} {shlex.quote(prompt)}"
+    return cmd
+
+
 def restore(
     rex: Rex,
     snap: dict,
@@ -364,6 +391,7 @@ def restore(
     only: list[str] | None = None,
     dry_run: bool = False,
     queue: bool = False,
+    prompt: str | None = None,
 ) -> dict:
     """Resume the saved agents and programs, rebuilding missing sessions.
 
@@ -376,13 +404,25 @@ def restore(
         queue: Type each command in quotes at its pane's prompt and leave
             it there, not run (commands whose exact form is unknown too);
             a later restore without ``queue`` runs the exact ones.
+        prompt: First message for each resumed agent session; None uses
+            ``cfg.restore_prompt``, empty sends none.
 
     Returns:
-        ``{"ran": True, "started", "skipped", "rebuilt", "notes"}``.
+        ``{"ran": True, "started", "skipped", "rebuilt", "notes", "prompt"}``;
+        each started or skipped item's ``command`` is what is (or would be)
+        typed, prompt included.
 
     Raises:
         RuntimeError: If the server is not on this machine.
+        ValueError: If the prompt holds control characters, or ``!`` under
+            csh/tcsh (which expand it even inside quotes).
     """
+    prompt = (cfg.restore_prompt if prompt is None else prompt).strip()
+    if CONTROL.search(prompt) or _csh_history(prompt):
+        raise ValueError(
+            "the restore prompt must be one line of text"
+            + (" without '!' (csh/tcsh expand it)" if "!" in prompt else "")
+        )
     target = rex.server or os.environ.get("REX_SERVER")
     if target and not target.startswith("unix://"):
         raise RuntimeError(
@@ -398,14 +438,14 @@ def restore(
         lock.close()
         raise RuntimeError("another rexsnap restore is running") from None
     try:
-        return _restore(rex, snap, cfg, only or [], dry_run, queue)
+        return _restore(rex, snap, cfg, only or [], dry_run, queue, prompt)
     finally:
         lock.close()
 
 
 def _restore(
     rex: Rex, snap: dict, cfg: Config, only: list[str], dry_run: bool,
-    queue: bool,
+    queue: bool, prompt: str,
 ) -> dict:
     """``restore`` itself, run under its lock."""
     here, _ = server_info(rex)
@@ -437,7 +477,7 @@ def _restore(
             sid, mapping = again["session"], again["blocks"]
         elif saved["label"] in live.values():
             skipped += [
-                {"pane": b["key"], "command": b["command"],
+                {"pane": b["key"], "command": with_prompt(b, prompt),
                  "why": f"another session is named {saved['label']!r}"}
                 for b in todo
             ]
@@ -463,7 +503,7 @@ def _restore(
         else:
             found = settle(rex, sid, bids)
         for b in todo:
-            item = {"pane": b["key"], "command": b["command"]}
+            item = {"pane": b["key"], "command": with_prompt(b, prompt)}
             bid = mapping.get(b["block_id"])
             refs = {b["session_id"]} if b.get("session_id") else _session_refs(b)
             proc = found.get(bid) if bid else None
@@ -498,7 +538,7 @@ def _restore(
                 # Ctrl-E then Ctrl-U clears anything already typed. Queued,
                 # the command is one quoted word (a comment stays a comment)
                 # and Enter is not pressed.
-                cmd = b["command"]
+                cmd = item["command"]
                 line = (cmd if cmd.startswith("#") else quote(cmd)) if queue else cmd
                 rex("send", "-s", sid, "-b", bid,
                     "\x05\x15" + line + ("" if queue else "\r"))
@@ -508,6 +548,7 @@ def _restore(
         "ran": True,
         "dry_run": dry_run,
         "queue": queue,
+        "prompt": prompt,
         "started": started,
         "skipped": skipped,
         "rebuilt": rebuilt,
