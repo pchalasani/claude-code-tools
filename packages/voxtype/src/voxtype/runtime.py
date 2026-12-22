@@ -140,6 +140,10 @@ class RuntimeMixin:
 
         def tick() -> None:
             self._check_idle_timeout()
+            # On the main thread, the only one macOS lets read the layout.
+            refresh = getattr(self.typist, "refresh_layout", None)
+            if refresh is not None:
+                refresh()
             fatal = getattr(engine, "fatal_error", None)
             if fatal:
                 self._status(f"engine failed: {fatal}")
@@ -231,6 +235,9 @@ class RuntimeMixin:
                     ),
                 )
             )
+        # The large-paste prompt's Enter / L / Esc (see confirm.py):
+        # taken from other apps only while the prompt is up.
+        candidates += [("prompt", b) for b in self._answer_keys()]
         bindings: list[tuple] = []
         for name, binding in candidates:
             try:

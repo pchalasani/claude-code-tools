@@ -22,7 +22,9 @@ from .model import Agent
 
 _HISTORY_LIMIT = 16 * 1024 * 1024
 _UUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
-_ROLLOUT = re.compile(rf"rollout-.*-({_UUID})\.jsonl$")
+# A paginated-history segment (the live file of a long session) is named
+# rollout-<ts>-<SESSION>_<SEGMENT>.jsonl; group 1 is always the session id.
+_ROLLOUT = re.compile(rf"rollout-.*-({_UUID})(?:_{_UUID})?\.jsonl$")
 
 
 def _homes(kind: str) -> list[Path]:

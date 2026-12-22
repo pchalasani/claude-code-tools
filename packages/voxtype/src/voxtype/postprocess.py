@@ -100,6 +100,35 @@ def max_output_tokens(text: str) -> int:
     return int(1.3 * approx_tokens) + 32
 
 
+#: Each pattern's "w" group is the word replaced; text before it stays.
+_SWEARS = (
+    (re.compile(r"\b(?P<w>fuckin(?:g\b|['\u2019]|\b))", re.IGNORECASE), "freaking"),
+    (re.compile(r"\b(?P<w>fuck)\b", re.IGNORECASE), "hell"),
+    (re.compile(r"\boh,?\s+(?P<w>shit)\b", re.IGNORECASE), "crap"),
+    (re.compile(r"\b(?P<w>shit)\b", re.IGNORECASE), "stuff"),
+)
+
+
+def _like(word: str, new: str) -> str:
+    """``new`` in the case of ``word``: all caps, capitalized, or lower."""
+    if word.isupper() and len(word) > 1:
+        return new.upper()
+    return new.capitalize() if word[:1].isupper() else new
+
+
+def soften_swearing(text: str) -> str:
+    """``text`` with "fucking" typed as "freaking", "fuck" as "hell"
+    ("what the fuck" becomes "what the hell") and "shit" as "stuff" ("oh
+    shit" as "oh crap"), keeping capitals."""
+    for pattern, new in _SWEARS:
+        text = pattern.sub(
+            lambda m, new=new: m.group(0)[: m.start("w") - m.start()]
+            + _like(m.group("w"), new),
+            text,
+        )
+    return text
+
+
 def sanitize_output(text: str) -> str:
     """Strip template debris the model or server may leave around the text."""
     text = _THINK_RE.sub("", text)
@@ -226,7 +255,60 @@ def rejection_reason(raw: str, cleaned: str) -> str | None:
     number_format = n_raw <= 40 and re.search(r"\d", cleaned)
     if shrank and (new_words or not out_words) and not number_format:
         return "output lost most of the input"
+    # Deleting most of the take is a self-correction only if the speaker
+    # said a correction cue: "... like that? No. I don't think so." once
+    # lost everything before "No." to the model.
+    # Counted in distinct words other than fillers and small words, so
+    # dropping "okay, so, you know" or a repeat ("send it, send it") is
+    # not a big cut.
+    said = _content_words(raw)
+    if re.search(r"\d", cleaned):  # spoken numbers written as digits
+        said -= _NUMBER_WORDS
+    kept = said & _words(cleaned)
+    if (
+        len(said) >= 4
+        and len(kept) < 0.35 * len(said)
+        and not number_format
+        and not _CORRECTION_CUE.search(raw)
+    ):
+        return "output lost most of the input"
     return None
+
+
+def _content_words(text: str) -> set[str]:
+    """``text``'s distinct words, less fillers, small words and
+    contractions (a cleanup may spell "isn't" out as "is not")."""
+    found = re.findall(r"[^\W_]+(?:['’][^\W_]+)*", text)
+    return {w.casefold() for w in found if not re.search("['’]", w)} - _FILLERS
+
+
+#: Spoken number words, which a cleanup may write as digits.
+_NUMBER_WORDS = frozenset(
+    "zero one two three four five six seven eight nine ten eleven twelve "
+    "thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty "
+    "thirty forty fifty sixty seventy eighty ninety hundred thousand "
+    "million billion point percent first second third half quarter".split()
+)
+
+#: Fillers and small words: dropping or rewording them is no cut.
+_FILLERS = frozenset(
+    "um uh er ah hmm mm okay ok so like you know yeah well right "
+    "basically actually just kind of sort oh "
+    "a an the to of in on at by for with and or but is are was were be "
+    "i me my we us our it its this that these those he she they them "
+    "do does did don t s re ve ll d m not".split()
+)
+
+
+#: Words that make a big deletion a self-correction ("..., scratch
+#: that, ..."); a bare "No." ending a sentence is an answer, not a cue.
+_CORRECTION_CUE = re.compile(
+    r"\b(scratch|strike|delete|cancel|ignore|forget) that\b"
+    r"|\b(sorry|i mean|no wait|wait|actually|never ?mind|rather"
+    r"|correction|start over|let me rephrase)\b"
+    r"|\bno,? (?=\w)",
+    re.IGNORECASE,
+)
 
 
 def mostly_non_ascii(text: str) -> bool:

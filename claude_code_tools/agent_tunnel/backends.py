@@ -33,11 +33,11 @@ import shutil
 import subprocess
 import time
 import uuid
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Optional, Protocol
+from typing import Optional, Protocol, Sequence
 
-from .config import TunnelConfig, resolve_tools
+from .config import TunnelConfig, resolve_tools, with_oauth_token
 from .readonly import is_http_thread, strip_permission_args
 from .paths import (
     changed_files,
@@ -202,6 +202,8 @@ def build_claude_flags(
     extra_system: str = "",
     platform: str = "",
     force_read: bool = False,
+    extra_args: Sequence[str] = (),
+    local_cli: bool = False,
 ) -> list[str]:
     """Common claude CLI flags for a fork invocation/launch.
 
@@ -219,6 +221,8 @@ def build_claude_flags(
         extra_system: Text appended to the persona system prompt (e.g. the
             per-thread outbox instruction for write/bash handles).
         platform: Chat platform named in the persona; blank = the config's.
+        extra_args: Backend-specific CLI arguments from the tunnel config.
+        local_cli: A local operator issued this turn directly.
 
     Returns:
         Argument list (excluding the binary, -p, and the prompt).
@@ -227,11 +231,6 @@ def build_claude_flags(
     flags = ["--resume", resume_id]
     if fork:
         flags.append("--fork-session")
-    if force_read:
-        # Only the MCP servers this invocation names, so a server configured
-        # in the project's or the user's settings cannot hand the fork a tool
-        # the read preset's deny list never names.
-        flags.append("--strict-mcp-config")
     if access == "all" and claude.allow_skip_permissions and not force_read:
         # Full access: skip every permission prompt so the fork can use any
         # tool or MCP server the session has (web, browser, shell, edits). No
@@ -241,6 +240,11 @@ def build_claude_flags(
         # would fall back to the restrictive read tools, never to "no limits".
         flags.append("--dangerously-skip-permissions")
     else:
+        if force_read or not local_cli:
+            # Only full-access remote forks may inherit ambient MCP servers.
+            flags.append("--strict-mcp-config")
+        if force_read:
+            extra_args = strip_permission_args(extra_args)
         allowed, disallowed = resolve_tools(claude, access, force_read)
         if allowed:
             flags += ["--allowedTools", ",".join(allowed)]
@@ -262,6 +266,7 @@ def build_claude_flags(
         system = f"{system}\n\n{extra_system}" if system else extra_system
     if system:
         flags += ["--append-system-prompt", system]
+    flags.extend(extra_args)
     return flags
 
 
@@ -367,7 +372,7 @@ class _BaseBackend:
         if self.cfg.claude.unset_api_key:
             for var in AUTH_OVERRIDE_VARS:
                 env.pop(var, None)
-        return env
+        return with_oauth_token(env, self.cfg.claude)
 
     def _state_dir(self) -> Path:
         """Tunnel state dir (parent of state.json), home of upload dirs."""
@@ -513,13 +518,11 @@ class HeadlessBackend(_BaseBackend):
                 extra_system,
                 platform=rec.platform,
                 force_read=pinned,
-            ),
-            *(
-                strip_permission_args(self.cfg.claude.headless_extra_args)
-                if pinned
-                else self.cfg.claude.headless_extra_args
+                extra_args=self.cfg.claude.headless_extra_args,
+                local_cli=rec.thread_key.startswith("cli:"),
             ),
         ]
+        env = self._env(rec)
         try:
             result = subprocess.run(
                 argv,
@@ -527,7 +530,7 @@ class HeadlessBackend(_BaseBackend):
                 capture_output=True,
                 text=True,
                 cwd=rec.project_dir,
-                env=self._env(rec),
+                env=env,
                 timeout=self.cfg.limits.answer_timeout_s,
             )
         except subprocess.TimeoutExpired as exc:
@@ -537,17 +540,23 @@ class HeadlessBackend(_BaseBackend):
         except OSError as exc:
             raise BackendError(f"Could not run claude: {exc}") from exc
 
+        token = env.get("CLAUDE_CODE_OAUTH_TOKEN")
+
+        def scrub(text: str) -> str:
+            """Never relay a login to a chat or a log (before any cut)."""
+            return text.replace(token, "***") if token else text
+
         if result.returncode != 0:
-            tail = (result.stderr or result.stdout or "").strip()[-500:]
+            tail = scrub((result.stderr or result.stdout or "").strip())[-500:]
             raise BackendError(f"claude exited {result.returncode}: {tail}")
         try:
             data = json.loads(result.stdout)
         except json.JSONDecodeError as exc:
             raise BackendError(
-                f"Unparseable claude output: {result.stdout[:300]}"
+                f"Unparseable claude output: {scrub(result.stdout)[:300]}"
             ) from exc
         if data.get("is_error"):
-            raise BackendError(str(data.get("result", "unknown error"))[:500])
+            raise BackendError(scrub(str(data.get("result", "unknown error")))[:500])
 
         fork_id = data.get("session_id") or resume_id
         rec.fork_session_id = fork_id
@@ -579,13 +588,19 @@ class TmuxBackend(_BaseBackend):
 
     name = "tmux"
 
-    # Windows this process launched under the HTTP read-only pin, shared by
-    # every instance because the relay builds a fresh backend for each turn.
-    # A warm window keeps the flags it launched with, and one left by an
-    # older build can hold wider tools while the thread's stored access
-    # already reads "read", so no access change fires to kill it. An HTTP
-    # window is reused only when it is in here.
-    _pinned_windows: set[str] = set()
+    # A daemon restart applies its current tool configuration to remote windows.
+    _policy_epoch = uuid.uuid4().hex
+
+    def _window_policy(self, rec: ThreadRecord) -> str:
+        """Identify windows launched with the current thread's permissions."""
+        if rec.thread_key.startswith("cli:"):
+            # Each local CLI turn starts a separate process.
+            settings = json.dumps(asdict(self.cfg.claude), sort_keys=True)
+            digest = hashlib.sha256(settings.encode()).hexdigest()
+            return f"cli:{rec.access}:{digest}"
+        if is_http_thread(rec.thread_key):
+            return f"{self._policy_epoch}:http-read"
+        return f"{self._policy_epoch}:chat:{rec.access}"
 
     def __init__(self, cfg: TunnelConfig, store: TunnelStore) -> None:
         """Bind to the dedicated tmux session named in the config."""
@@ -606,8 +621,8 @@ class TmuxBackend(_BaseBackend):
         self.tmux.kill_window(rec.tmux_window)
         return True
 
-    def _drop_unpinned_http_window(self, rec: ThreadRecord, window: str) -> bool:
-        """Kill a warm HTTP window this process did not launch read-only.
+    def _drop_unpinned_window(self, rec: ThreadRecord, window: str) -> bool:
+        """Kill a restricted window with an absent or incompatible launch policy.
 
         A warm window keeps the flags it launched with, and a window left by
         an older build can hold wider tools while the thread's stored access
@@ -621,13 +636,15 @@ class TmuxBackend(_BaseBackend):
             BackendError: The window survived the kill, so reusing it would
                 answer with whatever tools it launched with.
         """
-        if not is_http_thread(rec.thread_key) or window in self._pinned_windows:
+        if rec.access == "all" and not is_http_thread(rec.thread_key):
+            return False
+        if self.tmux.fork_policy(window) == self._window_policy(rec):
             return False
         self.tmux.kill_window(window)
         if self.tmux.window_alive(window):
             raise BackendError(
-                f"Window {window} holds a fork this process did not launch "
-                "read-only, and it survived the kill. Close it by hand."
+                f"Window {window} has incompatible tool permissions and survived "
+                "the kill. Close it by hand."
             )
         return True
 
@@ -640,9 +657,8 @@ class TmuxBackend(_BaseBackend):
         forces the next turn down the relaunch path, so the fork comes back
         with the new tools, same fork id, full context retained.
         """
-        self.tmux.kill_window(
-            rec.tmux_window or _window_name(rec.handle, rec.thread_key)
-        )
+        window = rec.tmux_window or _window_name(rec.handle, rec.thread_key)
+        self.tmux.kill_window(window)
 
     def _launch(
         self,
@@ -650,13 +666,10 @@ class TmuxBackend(_BaseBackend):
         project_dir: str,
         resume_id: str,
         fork: bool,
-        config_dir: str = "",
-        access: str = "read",
+        rec: ThreadRecord,
         initial_prompt: Optional[str] = None,
         add_dirs: tuple[str, ...] = (),
         extra_system: str = "",
-        platform: str = "",
-        force_read: bool = False,
     ) -> None:
         """Launch an interactive fork in `window`.
 
@@ -675,28 +688,22 @@ class TmuxBackend(_BaseBackend):
         right after a cold launch. Without it, we wait for the prompt to go
         idle (used only for warm reuse paths).
         """
+        config_dir = rec.config_dir
         argv = [
             self.cfg.claude.binary,
             *build_claude_flags(
                 self.cfg,
                 resume_id,
                 fork,
-                access,
+                rec.access,
                 add_dirs,
                 extra_system,
-                platform=platform,
-                force_read=force_read,
-            ),
-            *(
-                strip_permission_args(self.cfg.claude.tmux_extra_args)
-                if force_read
-                else self.cfg.claude.tmux_extra_args
+                platform=rec.platform,
+                force_read=is_http_thread(rec.thread_key),
+                extra_args=self.cfg.claude.tmux_extra_args,
+                local_cli=rec.thread_key.startswith("cli:"),
             ),
         ]
-        if force_read:
-            self._pinned_windows.add(window)
-        else:
-            self._pinned_windows.discard(window)
         if initial_prompt is not None:
             # `--` ends option parsing so a prompt beginning with "-" (e.g.
             # "- how are you?") is taken as the positional prompt, not a CLI
@@ -714,7 +721,10 @@ class TmuxBackend(_BaseBackend):
         if self.cfg.claude.auto_trust:
             self._pretrust(project_dir, config_dir)
         self.tmux.kill_window(window)
-        self.tmux.new_window(window, shlex.join(argv), cwd=project_dir)
+        self.tmux.new_window(
+            window, shlex.join(argv), cwd=project_dir,
+            policy=self._window_policy(rec),
+        )
         if initial_prompt is None:
             ready = self.tmux.wait_for_idle(
                 window, idle_s=2.5, timeout_s=self.cfg.limits.launch_timeout_s
@@ -805,13 +815,10 @@ class TmuxBackend(_BaseBackend):
                 str(project_dir),
                 rec.expert_session_id,
                 fork=True,
-                config_dir=rec.config_dir,
-                access=rec.access,
-                force_read=is_http_thread(rec.thread_key),
+                rec=rec,
                 initial_prompt=prompt,
                 add_dirs=add_dirs,
                 extra_system=extra_system,
-                platform=rec.platform,
             )
             fork_file = wait_for_new_session_file(
                 project_dir,
@@ -830,9 +837,11 @@ class TmuxBackend(_BaseBackend):
                 raise BackendError(
                     f"Fork transcript {rec.fork_session_id} not found"
                 )
-            self._drop_unpinned_http_window(rec, window)
-            if self.tmux.window_alive(window) and not self.tmux.pane_dead(
-                window
+            relaunch = self._drop_unpinned_window(rec, window)
+            if (
+                not relaunch
+                and self.tmux.window_alive(window)
+                and not self.tmux.pane_dead(window)
             ):
                 # Warm session: paste + Enter (no startup delay when warm).
                 if not self.tmux.submit_text(window, prompt):
@@ -847,13 +856,10 @@ class TmuxBackend(_BaseBackend):
                     str(project_dir),
                     rec.fork_session_id,
                     fork=False,
-                    config_dir=rec.config_dir,
-                    access=rec.access,
-                    force_read=is_http_thread(rec.thread_key),
+                    rec=rec,
                     initial_prompt=prompt,
                     add_dirs=add_dirs,
                     extra_system=extra_system,
-                    platform=rec.platform,
                 )
 
         deadline = time.time() + self.cfg.limits.answer_timeout_s

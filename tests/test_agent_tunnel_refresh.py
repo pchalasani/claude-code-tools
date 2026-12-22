@@ -16,6 +16,7 @@ import json
 import os
 import stat
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -61,7 +62,10 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     expert_file = tdir / f"{EXPERT}.jsonl"
     expert_file.write_text('{"type":"user"}\n', encoding="utf-8")
 
-    cfg = TunnelConfig(state_path=tmp_path / "state" / "state.json")
+    cfg = TunnelConfig(
+        state_path=tmp_path / "state" / "state.json",
+        registry_path=tmp_path / "registry.json",
+    )
     cfg.claude.binary = str(launcher)
     store = TunnelStore(cfg.state_path)
     store.bind(
@@ -93,11 +97,54 @@ def test_first_turn_forks_and_records_base(env) -> None:
     (call,) = calls()
     assert call["argv"][call["argv"].index("--resume") + 1] == EXPERT
     assert "--fork-session" in call["argv"]
+    assert "--strict-mcp-config" in call["argv"]
+    assert "--mcp-config" not in call["argv"]
     assert call["stdin"] == "Q1"
     rec = store.get("th:1")
     assert rec.fork_session_id == ans.fork_session_id
     assert rec.fork_base_size == expert_file.stat().st_size
     assert rec.history == [{"q": "Q1", "a": "answer 1"}]
+
+
+@pytest.mark.parametrize("access", ["read", "write", "bash", "all"])
+def test_chat_launch_mcp_policy(
+    env: tuple[TunnelConfig, TunnelStore, Path, Callable[[], list[dict]]],
+    access: str,
+) -> None:
+    """Restricted chats may use only the servers named by the tunnel owner."""
+    cfg, store, _, calls = env
+    store.set_access("th:1", access)
+    cfg.claude.allow_skip_permissions = True
+    cfg.claude.headless_extra_args = [
+        "--mcp-config", "servers.json", "--settings", "restrictions.json", "--verbose"
+    ]
+    HeadlessBackend(cfg, store).ask("th:1", "Q1")
+    (call,) = calls()
+    argv = call["argv"]
+    assert ("--strict-mcp-config" in argv) == (access != "all")
+    assert argv[argv.index("--mcp-config") + 1] == "servers.json"
+    assert argv[argv.index("--settings") + 1] == "restrictions.json"
+    assert "--verbose" in argv
+
+
+def test_local_cli_keeps_operator_server_config(
+    env: tuple[TunnelConfig, TunnelStore, Path, Callable[[], list[dict]]],
+) -> None:
+    """A local operator's turn keeps the configured MCP server list."""
+    cfg, store, expert_file, calls = env
+    source = store.get("th:1")
+    assert source is not None
+    store.bind(
+        "cli:one", handle="cli", expert_session_id=expert_file.stem,
+        project_dir=source.project_dir, config_dir=source.config_dir,
+        backend="headless",
+    )
+    cfg.claude.headless_extra_args = ["--mcp-config", "servers.json"]
+    HeadlessBackend(cfg, store).ask("cli:one", "Q1")
+    (call,) = calls()
+    argv = call["argv"]
+    assert "--strict-mcp-config" not in argv
+    assert argv[argv.index("--mcp-config") + 1] == "servers.json"
 
 
 def test_followup_resumes_fork_when_expert_unchanged(env) -> None:

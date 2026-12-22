@@ -3,10 +3,23 @@
 import json
 import os
 import re
+import stat
+import sys
+import tempfile
+from contextlib import closing, suppress
 from datetime import datetime
 from io import StringIO
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterator, Optional, TextIO, Union
+
+from claude_code_tools.codex_rollout_header import (
+    header_fields, owning_header, rollout_header_id,
+)
+from claude_code_tools.codex_history_chain import (
+    CodexHistory,
+    iter_codex_history_lines,
+    resolve_codex_history,
+)
 
 def _nonempty_str(value: Any) -> bool:
     """Check whether a metadata value is a usable non-empty string.
@@ -186,6 +199,21 @@ def _get_last_line_timestamp(file_path: Path) -> Optional[str]:
         return None
 
 
+def _iter_session_lines(
+    source: Union[Path, CodexHistory], agent: str
+) -> Iterator[str]:
+    """Yield a session's JSONL lines; a Codex session's whole chain.
+
+    Raises:
+        CodexHistoryChainError: If a paginated Codex chain is broken.
+    """
+    if agent == "codex":
+        yield from iter_codex_history_lines(source)
+        return
+    with open(source, "r", encoding="utf-8", errors="replace") as f:
+        yield from f
+
+
 def _extract_claude_message_text(data: dict) -> Optional[str]:
     """
     Extract text content from a Claude session message.
@@ -317,7 +345,7 @@ def _is_meta_user_message(data: dict, text: str) -> bool:
 
 
 def extract_first_last_messages(
-    session_file: Path, agent: str
+    session_file: Union[Path, CodexHistory], agent: str
 ) -> tuple[
     Optional[dict[str, str]],
     Optional[dict[str, str]],
@@ -327,7 +355,8 @@ def extract_first_last_messages(
     Extract first/last messages and the first real user message from a session.
 
     Args:
-        session_file: Path to session JSONL file
+        session_file: Path to session JSONL file (or a resolved Codex
+            history; a Codex session's whole history chain is read)
         agent: Agent type ('claude' or 'codex')
 
     Returns:
@@ -340,9 +369,7 @@ def extract_first_last_messages(
     first_user_msg: Optional[dict[str, str]] = None
 
     try:
-        with open(
-            session_file, "r", encoding="utf-8", errors="replace"
-        ) as f:
+        with closing(_iter_session_lines(session_file, agent)) as f:
             for line in f:
                 line = line.strip()
                 if not line:
@@ -502,18 +529,16 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
     # Track session start timestamp from JSON metadata
     session_start_timestamp: str | None = None
 
-    # A forked Codex rollout replays its ancestors' session_meta records into
-    # the same file (1951 of 6880 real rollouts carry more than one, up to 29).
-    # Only the first one describes THIS session, so the launch-kind flags are
-    # taken from it alone -- otherwise an interactive fork of a headless
-    # ancestor inherits is_exec_run and vanishes from default search results.
-    codex_meta_seen = False
-
     try:
         with open(
             session_file, "r", encoding="utf-8", errors="replace"
         ) as f:
-            for line in f:
+            owner = None
+            if agent == "codex":
+                owner = owning_header(f, session_file)
+                f.seek(0)
+
+            for number, line in enumerate(f, start=1):
                 line = line.strip()
                 if not line:
                     continue
@@ -527,6 +552,17 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
                 # Valid JSONL records like null / [] / 1 are not
                 # session lines: skip them instead of crashing.
                 if not isinstance(data, dict):
+                    continue
+
+                # A fork replays ancestor headers. Their working directory,
+                # identity and lineage describe a different session.
+                if (
+                    owner is not None and number != owner.line
+                    and (
+                        data.get("type") == "session_meta"
+                        or header_fields(data) is not None
+                    )
+                ):
                     continue
 
                 # Extract cwd (first line with a usable string value)
@@ -610,14 +646,16 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
                         metadata["branch"] = git_info["branch"]
                     if _nonempty_str(payload.get("cwd")):
                         metadata["cwd"] = payload["cwd"]
-                    if _nonempty_str(payload.get("id")):
-                        metadata["session_id"] = payload["id"]
-                    if not codex_meta_seen:
-                        codex_meta_seen = True
-                        if _is_codex_subagent_payload(payload):
-                            metadata["is_sidechain"] = True
-                        if _is_codex_exec_payload(payload):
-                            metadata["is_exec_run"] = True
+                    session_id = rollout_header_id(
+                        payload, session_file, bool(owner and owner.filename_is_ancestor),
+                        for_export=True,
+                    )
+                    if session_id:
+                        metadata["session_id"] = session_id
+                    if _is_codex_subagent_payload(payload):
+                        metadata["is_sidechain"] = True
+                    if _is_codex_exec_payload(payload):
+                        metadata["is_exec_run"] = True
                     if session_start_timestamp is None and _nonempty_str(
                         data.get("timestamp")
                     ):
@@ -630,7 +668,10 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
                     session_start_timestamp = data["timestamp"]
 
                 # Stop once we have the essential metadata (cwd and branch).
-                if metadata["cwd"] and metadata["branch"]:
+                if (
+                    metadata["cwd"] and metadata["branch"]
+                    and (owner is None or number >= owner.line)
+                ):
                     break
 
     except (OSError, IOError, UnicodeError):
@@ -641,12 +682,19 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
 
     # Get modified time from last JSONL entry's timestamp (reflects actual session
     # activity, portable across machines). Fall back to file mtime if not found.
-    last_timestamp = _get_last_line_timestamp(session_file)
+    # A paginated Codex session's last entry is in its newest rollout file;
+    # a broken history chain raises CodexHistoryChainError here.
+    source: Union[Path, CodexHistory] = session_file
+    last_file = session_file
+    if agent == "codex":
+        source = resolve_codex_history(session_file)
+        last_file = source.newest_path
+    last_timestamp = _get_last_line_timestamp(last_file)
     if last_timestamp:
         metadata["modified"] = last_timestamp
     else:
         try:
-            stat = session_file.stat()
+            stat = last_file.stat()
             metadata["modified"] = datetime.fromtimestamp(
                 stat.st_mtime
             ).astimezone().isoformat()
@@ -675,9 +723,7 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
 
     # Count lines
     try:
-        with open(
-            session_file, "r", encoding="utf-8", errors="replace"
-        ) as f:
+        with closing(_iter_session_lines(source, agent)) as f:
             metadata["lines"] = sum(1 for _ in f)
     except (OSError, IOError, UnicodeError):
         metadata["lines"] = 0
@@ -688,7 +734,7 @@ def extract_session_metadata(session_file: Path, agent: str) -> dict[str, Any]:
 
     # Extract first and last messages
     first_msg, last_msg, first_user_msg = extract_first_last_messages(
-        session_file, agent
+        source, agent
     )
     metadata["first_msg"] = first_msg
     metadata["last_msg"] = last_msg
@@ -791,30 +837,29 @@ def generate_yaml_frontmatter(metadata: dict[str, Any]) -> str:
 
 
 def export_conversation_content(session_file: Path, agent: str) -> str:
-    """
-    Export conversation content (without YAML front matter).
-
-    Reuses existing export logic from export_claude_session / export_codex_session.
-
-    Args:
-        session_file: Path to session file
-        agent: Agent type ('claude' or 'codex')
-
-    Returns:
-        Formatted conversation content
-    """
+    """Render the conversation without YAML front matter."""
     output = StringIO()
+    _write_conversation(session_file, agent, output)
+    return output.getvalue()
 
+
+def _write_conversation(session_file: Path, agent: str, output: TextIO) -> None:
+    """Stream one conversation with the agent's regular transcript renderer."""
     if agent == "claude":
         from claude_code_tools.export_claude_session import export_session_to_markdown
-
-        export_session_to_markdown(session_file, output)
     else:
         from claude_code_tools.export_codex_session import export_session_to_markdown
 
-        export_session_to_markdown(session_file, output)
+    export_session_to_markdown(session_file, output)
 
-    return output.getvalue()
+
+def _write_yaml_export(
+    session_file: Path, agent: str, frontmatter: str, stream: TextIO
+) -> None:
+    """Write an indexed transcript to an open text stream."""
+    stream.write(frontmatter)
+    stream.write("\n")
+    _write_conversation(session_file, agent, stream)
 
 
 def export_with_yaml_frontmatter(
@@ -826,10 +871,6 @@ def export_with_yaml_frontmatter(
     """
     Export a session with YAML front matter.
 
-    Creates an export file with:
-    1. YAML front matter containing all metadata
-    2. Conversation content
-
     Args:
         session_file: Path to session JSONL file
         output_path: Path for output file
@@ -839,7 +880,6 @@ def export_with_yaml_frontmatter(
     Returns:
         Metadata dict that was written to YAML
     """
-    # Extract metadata
     metadata = extract_session_metadata(session_file, agent)
 
     # Find original session ID if this is a derived session
@@ -848,20 +888,71 @@ def export_with_yaml_frontmatter(
         if original_id:
             metadata["original_session_id"] = original_id
 
-    # Generate YAML front matter
     yaml_frontmatter = generate_yaml_frontmatter(metadata)
 
-    # Export conversation content
-    content = export_conversation_content(session_file, agent)
-
-    # Ensure output directory exists
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    # Resolve each parent strictly, allowing only the final file to be absent.
+    target = output_path
+    for _ in range(40):
+        target = target.parent.resolve(strict=True) / target.name
+        if not target.is_symlink():
+            break
+        link = os.readlink(target)
+        if link.endswith(("/", "/.")):
+            raise NotADirectoryError(link)
+        target = target.parent / link
+    else:
+        raise OSError(f"Too many symbolic links: {output_path}")
+    try:
+        existing = target.stat()
+    except FileNotFoundError:
+        existing = None
 
-    # Write output file
-    with open(output_path, "w", encoding="utf-8") as f:
-        f.write(yaml_frontmatter)
-        f.write("\n")
-        f.write(content)
+    if existing and not stat.S_ISREG(existing.st_mode):
+        # Streams such as FIFOs cannot be replaced with a regular file.
+        with target.open("w", encoding="utf-8") as stream:
+            _write_yaml_export(session_file, agent, yaml_frontmatter, stream)
+    elif sys.platform == "darwin" and not os.access(target.parent, 1 << 14):
+        # Darwin _RMFILE_OK (sys/unistd.h). No rename or cleanup is possible.
+        # Permit exclusive creation only, after rendering and encoding.
+        if existing:
+            raise PermissionError(f"Cannot replace export in {target.parent}")
+        with StringIO(newline=os.linesep) as buffer:
+            _write_yaml_export(session_file, agent, yaml_frontmatter, buffer)
+            data = buffer.getvalue().encode("utf-8")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        with os.fdopen(os.open(target, flags, 0o600), "wb", 0) as destination:
+            try:
+                if destination.write(data) != len(data):
+                    raise OSError("Incomplete export")
+            except BaseException:
+                # Make an unremovable partial file stale for batch export.
+                os.utime(destination.fileno(), (0, 0))
+                raise
+    else:
+        # Only publish a completed, closed file. Each writer cleans up its
+        # own sibling, never the indexed name or another writer's result.
+        fd, name = tempfile.mkstemp(dir=target.parent)
+        staged = Path(name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                if existing:
+                    # Require write access without truncating the old export.
+                    with os.fdopen(os.open(target, os.O_WRONLY), "wb") as old:
+                        if sys.platform == "darwin":
+                            import posix
+
+                            # COPYFILE_ACL (copyfile.h), without copying data.
+                            copy_acl = getattr(posix, "_fcopyfile")
+                            copy_acl(old.fileno(), stream.fileno(), 1)
+                    # Group bits can be an ACL mask, not a group grant.
+                    staged.chmod(existing.st_mode & 0o600)
+                _write_yaml_export(session_file, agent, yaml_frontmatter, stream)
+            staged.replace(target)
+        except BaseException:
+            with suppress(FileNotFoundError):
+                staged.unlink()
+            raise
 
     return metadata
 

@@ -151,6 +151,7 @@ def resolve_port_session(
             session,
             claude_home=claude_home,
             codex_home=codex_home,
+            for_codex_port=True,
         )
     except SessionQueryAmbiguity as error:
         raise PortAmbiguityError(

@@ -1,12 +1,14 @@
 """Floating waveform pill: visible proof that voxtype is listening.
 
-A small always-on-top, click-through, non-activating macOS panel at the
-bottom-center of the screen, shown ONLY while recording. It scrolls a
+A small always-on-top, non-activating macOS panel at the bottom right
+of the screen (drag it anywhere; the spot is remembered, see
+ghost_place.py), shown ONLY while recording. It scrolls a
 live waveform of the mic level — red waves as you speak — and hides
 when paused or waiting for the wake word. A short note (say, "Keeping
-120 words from 12 min ago") can show in a second panel above it. Because the panel is a
-non-activating borderless NSPanel that ignores mouse events, it can
-never steal keyboard focus from the app being dictated into.
+120 words from 12 min ago") can show in a second panel above it. The
+panel is a non-activating borderless NSPanel, so clicking or dragging
+it never takes keyboard focus from the app being dictated into; clicks
+on its transparent parts go through to the window below.
 
 Uses pyobjc (already a transitive dependency of pynput on macOS).
 The overlay must run on the process's MAIN thread (AppKit rule); the
@@ -19,6 +21,8 @@ import signal
 import warnings
 from typing import Callable
 
+from .ghost_place import default_origin, load_origin, note_origin, save_origin
+
 # (state_label, is_recording, level 0..1, note) sampled every frame;
 # the note ("" for none) is optional.
 SampleFn = Callable[[], tuple]
@@ -26,7 +30,6 @@ TickFn = Callable[[], None]
 
 _WIDTH = 210.0
 _HEIGHT = 240.0  # generous headroom so the halo never clips when moving
-_MARGIN_BOTTOM = 110.0
 _NOTE_WIDTH = 440.0
 _NOTE_HEIGHT = 52.0
 _TICK_SECONDS = 0.033  # ~30 fps
@@ -195,6 +198,12 @@ def run_overlay(  # noqa: PLR0913
             self.recording = False
             return self
 
+        def mouseDownCanMoveWindow(self):  # noqa: ANN201, N802
+            return True  # drag the ghost by its body
+
+        def acceptsFirstMouse_(self, _event):  # noqa: ANN001, ANN201, N802
+            return True  # one drag moves it, without a click first
+
         def push_(self, sample):  # noqa: ANN001, ANN201, N802
             _label, recording, level = sample[:3]
             level = max(0.0, min(1.0, float(level)))
@@ -319,7 +328,21 @@ def run_overlay(  # noqa: PLR0913
             self.panel = panel
             self.shown = False
             self.note = ""
+            self.origin = _origin(panel)
             return self
+
+        def followDrag(self):  # noqa: ANN201, N802
+            # Once a drag ends, the note follows and the spot is saved.
+            origin = _origin(self.panel)
+            if origin == self.origin or AppKit.NSEvent.pressedMouseButtons():
+                return
+            self.origin = origin
+            save_origin(origin)
+            nx, ny = note_origin(
+                (*origin, _WIDTH, _HEIGHT), (_NOTE_WIDTH, _NOTE_HEIGHT),
+                _screens(),
+            )
+            self.note_panel.setFrameOrigin_((nx, ny))
 
         def showNote_(self, note):  # noqa: ANN001, ANN201, N802
             # The text is set only when it changes.
@@ -359,6 +382,7 @@ def run_overlay(  # noqa: PLR0913
                     self.shown = recording
                 if recording:
                     self.view.push_(data)
+                    self.followDrag()
                 # Notes show even while paused: a pause can release
                 # held text that is then not typed (the word cap).
                 note = data[3] if len(data) > 3 else ""
@@ -384,11 +408,11 @@ def run_overlay(  # noqa: PLR0913
     )
 
     screen = NSScreen.mainScreen()
-    sframe = screen.frame() if screen is not None else NSMakeRect(
-        0, 0, 1440, 900
+    main = _rect(screen.visibleFrame()) if screen is not None else (
+        0.0, 0.0, 1440.0, 900.0
     )
-    x = sframe.origin.x + (sframe.size.width - _WIDTH) / 2
-    y = sframe.origin.y + _MARGIN_BOTTOM
+    size = (_WIDTH, _HEIGHT)
+    x, y = load_origin(_screens(), size) or default_origin(main, size)
     panel = NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
         NSMakeRect(x, y, _WIDTH, _HEIGHT),
         AppKit.NSWindowStyleMaskBorderless
@@ -400,7 +424,9 @@ def run_overlay(  # noqa: PLR0913
     panel.setOpaque_(False)
     panel.setBackgroundColor_(NSColor.clearColor())
     panel.setAlphaValue_(float(opacity))
-    panel.setIgnoresMouseEvents_(True)
+    # Draggable. Mouse events are deliberately left at the default, so
+    # the window server passes clicks on transparent pixels through.
+    panel.setMovableByWindowBackground_(True)
     panel.setHasShadow_(True)
     panel.setCollectionBehavior_(
         AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces
@@ -413,9 +439,10 @@ def run_overlay(  # noqa: PLR0913
     # Hidden at startup; the driver shows it only while recording.
 
     # Its bottom overlaps the ghost panel's empty headroom.
-    note_panel, note_label = _note_panel(
-        x + _WIDTH / 2, y + _HEIGHT - 40
+    nx, ny = note_origin(
+        (x, y, _WIDTH, _HEIGHT), (_NOTE_WIDTH, _NOTE_HEIGHT), _screens()
     )
+    note_panel, note_label = _note_panel(nx + _NOTE_WIDTH / 2, ny)
     driver = Driver.alloc().initWithView_panel_(view, panel)
     driver.note_panel = note_panel
     driver.note_label = note_label
@@ -461,6 +488,26 @@ def run_overlay(  # noqa: PLR0913
         note_panel.orderOut_(None)
         if sigint["hit"]:
             raise KeyboardInterrupt
+
+
+def _rect(frame) -> tuple[float, float, float, float]:  # noqa: ANN001
+    """An NSRect as (x, y, width, height)."""
+    return (
+        frame.origin.x, frame.origin.y, frame.size.width, frame.size.height
+    )
+
+
+def _screens() -> list[tuple[float, float, float, float]]:
+    """Every screen's area free of the Dock and menu bar."""
+    from AppKit import NSScreen
+
+    return [_rect(s.visibleFrame()) for s in NSScreen.screens()]
+
+
+def _origin(panel) -> tuple[float, float]:  # noqa: ANN001
+    """A panel's bottom-left corner."""
+    f = panel.frame()
+    return (f.origin.x, f.origin.y)
 
 
 def _note_panel(center_x: float, bottom: float):  # noqa: ANN202

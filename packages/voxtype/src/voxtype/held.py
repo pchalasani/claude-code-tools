@@ -2,7 +2,7 @@
 
 Split out of app.py to keep it readable; ``VoiceTypeApp`` inherits these
 methods, and they use its state (``_lock``, ``_session_texts``, ``cfg``,
-...). Notes are short messages shown under the ghost (see overlay.py).
+...). Notes are short messages, up to two lines, shown by the ghost (see overlay.py).
 """
 
 from __future__ import annotations
@@ -11,8 +11,14 @@ import time
 from typing import TYPE_CHECKING
 
 from .config import DEFAULT_CONFIG_PATH
-from .logic import collapse_repeats, strip_fillers
+from .logic import (
+    collapse_repeats,
+    is_any_phrase,
+    strip_fillers,
+    strip_submit_suffix,
+)
 from .mode_menu import chord_label
+from .postprocess import soften_swearing
 
 if TYPE_CHECKING:
     from .app import VoiceTypeApp
@@ -20,43 +26,65 @@ if TYPE_CHECKING:
 #: How long a note stays under the ghost, unless cleared sooner.
 NOTE_SECONDS = 30.0
 
+#: Past this many times ``held_max_words``, text set aside by the cap is
+#: only saved to a file: the paste-again hotkey would flood the app.
+PASTE_MAX_CAPS = 2
+
 
 class HeldNotesMixin:
     """Word cap and notes for ``VoiceTypeApp`` (see app.py)."""
 
     def _hold_over_cap(
-        self: VoiceTypeApp, text: str, n_words: int, session: list[str]
+        self: VoiceTypeApp, text: str, session: list[str], more: bool
     ) -> None:
-        """Keep an over-cap release out of the app, but rescuable.
+        """Keep over-cap ``text`` out of the app, but rescuable.
 
-        Nothing is typed. The text is saved to ``dropped.txt`` and
-        becomes the paste-again hotkey's message on its own; the next
-        message starts fresh.
+        It is saved to ``dropped.txt``. Unless it is far over the cap,
+        it also starts the paste-again hotkey's message; ``more`` means
+        the rest of that message is about to be typed.
         """
+        n_words = len(text.split())
         if self.cfg.strip_fillers:
             text = collapse_repeats(strip_fillers(text))
+        if self.cfg.soften_swearing:  # it can be pasted again later
+            text = soften_swearing(text)
+        cap = self.cfg.held_max_words
         with self._lock:
             # A pause and resume since it arrived started a new session:
             # then the paste-again hotkey cannot reach it.
             current = session is self._session_texts
+            pasteable = current and n_words <= PASTE_MAX_CAPS * cap
             if current:
                 self._msg_start = len(session)
-                self._sent = True
+                self._sent = not more
             session.append(text)
-        cap = self.cfg.held_max_words
-        where = self._save_unsent(
-            text, f"{n_words} words, over held_max_words ({cap})"
+            if current and not pasteable:
+                self._msg_start = len(session)
+        where = self._save_unsent(text, f"{n_words} words, not typed")
+        self._status(f"{n_words} held words not typed{where}")
+        did = "Typed only your last part" if more else "Nothing typed"
+        rest = "The rest is" if more else "It is"
+        self._show_note(
+            f"{did}." + (f"\n{rest} saved in dropped.txt." if where else "")
         )
-        self._status(
-            f"{n_words} words held, over held_max_words ({cap}): "
-            f"not typed{where}"
-        )
-        paste = self.cfg.paste_hotkey
-        if paste and current:
-            hint = f" {chord_label(paste)} types them."
-        else:
-            hint = " Saved to dropped.txt." if where else ""
-        self._show_note(f"{n_words} words not typed (over {cap}).{hint}")
+
+    def _join_split_phrase(self: VoiceTypeApp, text: str) -> str:
+        """``text``, joined to the last held piece when only the two
+        together are a submit or show phrase ("Okay." then "show me");
+        that piece is then no longer held."""
+        c = self.cfg
+        ps = [*c.submit_phrases, *c.submit_suffixes, *c.show_suffixes]
+        with self._lock:
+            last = self._held[-1] if self._held else ""
+        if not last or is_any_phrase(text, ps):
+            return text
+        if not is_any_phrase(f"{last} {text}", ps):
+            return text
+        with self._lock:
+            if self._held and self._held[-1] == last:
+                self._held.pop()
+                return f"{last} {text}"
+        return text
 
     def _note_kept(self: VoiceTypeApp, n_words: int, gap: float) -> None:
         """Say that words held from before a long silence are kept."""
@@ -67,8 +95,30 @@ class HeldNotesMixin:
         key = self.cfg.discard_hotkey
         self._show_note(
             f"Keeping {n_words} words from {gap / 60:.0f} min ago."
-            + (f" {chord_label(key)} drops them." if key else "")
+            + (
+                f"\n{chord_label(key)} drops them, or they go with your "
+                "message."
+                if key
+                else ""
+            )
         )
+
+    def _split_suffix(self, text: str) -> tuple[str, bool, bool]:
+        """Split off a trailing submit ("send it") or show ("ok show") phrase.
+
+        Returns the text to type, whether to press Enter after it, and
+        whether a show phrase ended it (type held text, no Enter).
+        """
+        for phrases, enter in (
+            (self.cfg.submit_suffixes, True), (self.cfg.show_suffixes, False)
+        ):
+            rest = strip_submit_suffix(text, phrases)
+            if rest is not None:
+                said = text[len(rest):].strip(" \t\n,;:-–—")
+                kind = "submit" if enter else "show"
+                self._status(f'{kind} phrase: "{said}"')
+                return rest, enter, not enter
+        return text, False, False
 
     @staticmethod
     def _save_unsent(text: str, why: str) -> str:
@@ -101,6 +151,8 @@ class HeldNotesMixin:
     def current_note(self: VoiceTypeApp) -> str:
         """The note to show under the ghost now, or ""."""
         with self._lock:
+            if self._asking is not None:
+                return self._asking.note
             if time.monotonic() < self._note_until:
                 return self._note
             return ""

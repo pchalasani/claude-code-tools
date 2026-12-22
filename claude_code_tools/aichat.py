@@ -794,6 +794,8 @@ def menu(ctx):
 @click.option("--trim-assistant", "-a", "trim_assistant", type=int,
               help="Trim assistant messages: positive N trims first N over threshold, "
                    "negative N trims all except last |N| over threshold")
+@click.option("--keep-last", "-k", "keep_last", type=int,
+              help="Keep last N user turns: each prompt and all following records")
 @click.option("--output-dir", "-o",
               help="Output directory (default: same as input file)")
 @click.option("--agent", type=click.Choice(["claude", "codex"], case_sensitive=False),
@@ -801,7 +803,7 @@ def menu(ctx):
 @click.option("--claude-home", help="Path to Claude home directory")
 @click.option("--simple-ui", is_flag=True,
               help="Use simple CLI trim instead of Node UI (requires SESSION)")
-def trim(session, tools, threshold, trim_assistant, output_dir, agent, claude_home, simple_ui):
+def trim(session, tools, threshold, trim_assistant, keep_last, output_dir, agent, claude_home, simple_ui):
     """Trim session to reduce size by truncating large tool outputs.
 
     Trims tool call results and optionally assistant messages that exceed
@@ -828,22 +830,20 @@ def trim(session, tools, threshold, trim_assistant, output_dir, agent, claude_ho
         --output-dir, -o       Where to write trimmed file
     """
     import sys
-
-    if simple_ui or tools or trim_assistant or output_dir:
+    if simple_ui or tools or trim_assistant or output_dir or keep_last is not None:
         # Direct CLI mode - need a session
         if not session:
             print("Error: Direct trim options require SESSION", file=sys.stderr)
             print("Use 'aichat trim' without options for interactive mode", file=sys.stderr)
             sys.exit(1)
-
         resolved = _resolve_cli_session(
             session,
             agent,
             claude_home=claude_home,
         )
-
-        # Build args for trim-session CLI
         args = [str(resolved.session_file)]
+        if keep_last is not None:
+            args.extend(["--keep-last", str(keep_last)])
         if tools:
             args.extend(["--tools", tools])
         if threshold != 500:
@@ -860,7 +860,6 @@ def trim(session, tools, threshold, trim_assistant, output_dir, agent, claude_ho
         from claude_code_tools.trim_session import main as trim_main
         trim_main()
         return
-
     _find_and_run_session_ui(
         session_id=session,
         agent_constraint=agent or 'both',
@@ -907,13 +906,15 @@ class _JsonContractCommand(click.Command):
 @click.option("--trim-assistant", "-a", "trim_assistant", type=int,
               help="Trim assistant messages: positive N trims first N over threshold, "
                    "negative N trims all except last |N| over threshold")
+@click.option("--keep-last", "-k", "keep_last", type=int,
+              help="Keep last N user turns: each prompt and all following records")
 @click.option("--dry-run", "-n", is_flag=True,
               help="Compute savings without modifying the session file")
 @click.option("--json", "json_output", is_flag=True,
               help="Print a single-line JSON result (for scripts/hooks)")
 @click.option("--claude-home", help="Path to Claude home directory")
-def trim_in_place_cmd(session, tools, threshold, trim_assistant, dry_run,
-                      json_output, claude_home):
+def trim_in_place_cmd(session, tools, threshold, trim_assistant, keep_last,
+                      dry_run, json_output, claude_home):
     """Trim a session file IN PLACE (keeps the same session ID).
 
     Unlike `aichat trim` (which creates a new trimmed session file), this
@@ -934,13 +935,12 @@ def trim_in_place_cmd(session, tools, threshold, trim_assistant, dry_run,
         aichat trim-in-place abc123               # Trim with defaults
         aichat trim-in-place abc123 -a -20        # Keep last 20 long asst msgs
         aichat trim-in-place abc123 -t bash -l 1000
+        aichat trim-in-place abc123 -k 3          # Keep the last 3 user turns
     """
     import json as json_mod
     import sys
     from pathlib import Path
-
     from claude_code_tools.trim_in_place import trim_session_in_place
-
     def emit_error(msg: str) -> None:
         if json_output:
             print(json_mod.dumps({"error": msg}))
@@ -992,7 +992,6 @@ def trim_in_place_cmd(session, tools, threshold, trim_assistant, dry_run,
             selection_prompt="Which Claude session do you want to trim?",
         )
         session_file = resolved.session_file
-
     target_tools = None
     if tools:
         target_tools = {
@@ -1005,6 +1004,7 @@ def trim_in_place_cmd(session, tools, threshold, trim_assistant, dry_run,
             target_tools=target_tools,
             threshold=threshold,
             trim_assistant_messages=trim_assistant,
+            keep_last=keep_last,
             dry_run=dry_run,
         )
     except Exception as e:
@@ -1133,7 +1133,7 @@ def smart_trim(
             handle_smart_trim_resume_codex(
                 {"file_path": str(session_file), "cwd": project_path, "session_id": session_id},
                 Path(get_codex_home(cli_arg=root_codex_home)),
-                custom_instructions=instructions,
+                custom_instructions=instructions, exit_on_refusal=True,
             )
         return
 
@@ -1421,11 +1421,22 @@ def info(session, agent, json_output):
 
     # Gather session info
     session_id = get_session_uuid(session_file.stem)
-    mod_time = datetime.fromtimestamp(session_file.stat().st_mtime)
     create_time = datetime.fromtimestamp(session_file.stat().st_ctime)
-    file_size = session_file.stat().st_size
-    with session_file.open("rb") as transcript:
-        line_count = sum(1 for _ in transcript)
+    history = None
+    if detected_agent == "codex":
+        # A paginated Codex session's history spans several rollouts.
+        from claude_code_tools.codex_history_chain import resolve_codex_history
+
+        history = resolve_codex_history(session_file)
+    if history is not None and history.is_paginated:
+        mod_time = datetime.fromtimestamp(history.newest_path.stat().st_mtime)
+        file_size = sum(link.path.stat().st_size for link in history.links)
+        line_count = sum(1 for _ in history.iter_text_lines())
+    else:
+        mod_time = datetime.fromtimestamp(session_file.stat().st_mtime)
+        file_size = session_file.stat().st_size
+        with session_file.open("rb") as transcript:
+            line_count = sum(1 for _ in transcript)
 
     # Extract metadata from session
     from claude_code_tools.export_session import extract_session_metadata
@@ -1574,6 +1585,14 @@ def move_session(
     resolved = _resolve_cli_session(session, agent)
     session_file = resolved.session_file
     detected_agent = resolved.agent
+    from claude_code_tools.codex_history_chain import is_codex_single_file
+
+    if detected_agent == "codex" and not is_codex_single_file(session_file):
+        # Rewriting the base would shift the byte offsets its segments
+        # inherit (history_base.end_byte_offset) and corrupt the chain.
+        print("Error: move does not support Codex sessions whose history "
+              f"spans several rollout files: {session_file}", file=sys.stderr)
+        sys.exit(1)
 
     # Read and update the session file
     print(f"Reading session: {session_file}")
@@ -2143,13 +2162,8 @@ def clone_session_cmd(session, agent):
     else:
         from claude_code_tools.find_codex_session import clone_session
         _, codex_home = _session_homes()
-        clone_session(
-            str(session_file),
-            session_id,
-            cwd,
-            shell_mode=False,
-            codex_home=codex_home,
-        )
+        if not clone_session(str(session_file), session_id, cwd, codex_home=codex_home):
+            raise click.exceptions.Exit(1)
 
 
 @main.command("rollover")
@@ -2479,7 +2493,10 @@ def export_all(force, verbose):
         "failures": [],
     }
 
-    with click.progressbar(
+    from claude_code_tools.codex_history_chain import codex_listing_snapshot
+
+    # One rollout-tree listing for the whole batch (not one per session).
+    with codex_listing_snapshot(), click.progressbar(
         sessions,
         label="Exporting",
         show_pos=True,
@@ -2642,7 +2659,11 @@ def _scan_session_files(
 
     # Scan Codex sessions
     if codex_home.exists():
+        from claude_code_tools.codex_history_chain import is_codex_segment_file
+
         for jsonl_path in codex_home.glob("**/*.jsonl"):
+            if is_codex_segment_file(jsonl_path):
+                continue  # a link of its base file's session, not a session
             is_subagent = jsonl_path.name.startswith("agent-")
             try:
                 with open(jsonl_path) as f:
@@ -3113,7 +3134,10 @@ def search(
         # Run Rust TUI (interactive - needs TTY)
         tui_args = rust_args + [out_path]
         try:
-            result = subprocess.run(tui_args)
+            # View resolves paginated Codex histories with this installation.
+            result = subprocess.run(
+                tui_args, env={**os.environ, "AICHAT_PYTHON": sys.executable}
+            )
         except Exception as e:
             print(f"Error running Rust TUI: {e}")
             try:

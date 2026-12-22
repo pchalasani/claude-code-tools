@@ -27,6 +27,7 @@ from claude_code_tools.agent_tunnel.config import TunnelConfig
 from claude_code_tools.agent_tunnel.paths import uploads_dir_for
 from claude_code_tools.agent_tunnel.registry import PublishRecord, Registry
 from claude_code_tools.agent_tunnel.store import ThreadRecord, TunnelStore
+from claude_code_tools.agent_tunnel.tmux import TmuxSession
 
 
 def test_backend_for_record_dispatches_by_record_backend(
@@ -142,11 +143,13 @@ def test_all_access_emits_skip_permissions_only_when_gated(
     cfg = TunnelConfig(state_path=tmp_path / "s.json")
     cfg.claude.allow_skip_permissions = True
     on = build_claude_flags(cfg, "sid", fork=True, access="all")
+    assert "--strict-mcp-config" not in on
     assert "--dangerously-skip-permissions" in on
     assert "--allowedTools" not in on and "--permission-mode" not in on
 
     cfg.claude.allow_skip_permissions = False
     off = build_claude_flags(cfg, "sid", fork=True, access="all")
+    assert "--strict-mcp-config" in off
     assert "--dangerously-skip-permissions" not in off
     assert "--allowedTools" in off  # falls back to the restrictive read preset
 
@@ -307,17 +310,22 @@ def test_tmux_backend_overrides_access_changed_hook() -> None:
     assert HeadlessBackend._on_access_changed is _BaseBackend._on_access_changed
 
 
-class _KillRecorder:
+class _KillRecorder(TmuxSession):
     """Stand-in for the tmux session that records the windows it killed.
 
     ``survives`` keeps the window alive after the kill, the case where the
     tmux command fails silently.
     """
 
-    def __init__(self, survives: bool = False) -> None:
+    def __init__(self, survives: bool = False, policy: str = "") -> None:
         """Start with nothing killed."""
         self.killed: list[str] = []
         self.survives = survives
+        self.policy = policy
+
+    def fork_policy(self, window: str) -> str:
+        """Return the policy attached to the test window."""
+        return self.policy
 
     def kill_window(self, window: str) -> None:
         """Record the kill."""
@@ -365,26 +373,24 @@ def test_pinned_windows_are_shared_across_backend_instances(tmp_path: Path) -> N
     # The relay builds a fresh backend for every turn, so per-instance
     # bookkeeping would kill and relaunch every warm HTTP window.
     cfg = TunnelConfig(state_path=tmp_path / "s.json")
-    first = TmuxBackend(cfg, None)
-    first._pinned_windows.add("w-shared")
-    try:
-        second = TmuxBackend(cfg, None)
-        second.tmux = _KillRecorder()
-        rec = ThreadRecord(thread_key="http:jev-expert:t9", handle="jev-expert")
-        assert second._drop_unpinned_http_window(rec, "w-shared") is False
-        assert second.tmux.killed == []
-    finally:
-        TmuxBackend._pinned_windows.discard("w-shared")
+    store = TunnelStore(cfg.state_path)
+    first = TmuxBackend(cfg, store)
+    second = TmuxBackend(cfg, store)
+    rec = ThreadRecord(thread_key="http:jev-expert:t9", handle="jev-expert")
+    second.tmux = _KillRecorder(policy=first._window_policy(rec))
+    assert second._drop_unpinned_window(rec, "w-shared") is False
+    assert second.tmux.killed == []
 
 
 def test_surviving_http_window_is_an_error_not_a_reuse(tmp_path: Path) -> None:
     # tmux kill-window reports nothing, so a failed kill would otherwise fall
     # through to the warm-reuse branch and answer with the window's own tools.
-    backend = TmuxBackend(TunnelConfig(state_path=tmp_path / "s.json"), None)
+    cfg = TunnelConfig(state_path=tmp_path / "s.json")
+    backend = TmuxBackend(cfg, TunnelStore(cfg.state_path))
     backend.tmux = _KillRecorder(survives=True)
     rec = ThreadRecord(thread_key="http:jev-expert:t2", handle="jev-expert")
     with pytest.raises(BackendError):
-        backend._drop_unpinned_http_window(rec, "w-stuck")
+        backend._drop_unpinned_window(rec, "w-stuck")
 
 
 def test_window_named_by_an_older_scheme_is_killed_not_orphaned(
@@ -393,7 +399,8 @@ def test_window_named_by_an_older_scheme_is_killed_not_orphaned(
     # The turn overwrites the stored window name, so a window created under
     # an older naming scheme would keep its fork running with nothing left
     # to address it.
-    backend = TmuxBackend(TunnelConfig(state_path=tmp_path / "s.json"), None)
+    cfg = TunnelConfig(state_path=tmp_path / "s.json")
+    backend = TmuxBackend(cfg, TunnelStore(cfg.state_path))
     backend.tmux = _KillRecorder()
     rec = ThreadRecord(
         thread_key="mattermost:c2", handle="h", tmux_window="h-1234"
@@ -406,22 +413,32 @@ def test_window_named_by_an_older_scheme_is_killed_not_orphaned(
     assert backend.tmux.killed == ["h-1234"]
 
 
-def test_warm_http_window_is_dropped_unless_this_process_pinned_it(
+def test_warm_restricted_window_is_dropped_unless_this_process_pinned_it(
     tmp_path: Path,
 ) -> None:
     # An HTTP fork must be read-only, but a warm tmux window keeps the flags it
     # launched with. A window left by an older build holds wider tools while
     # the thread already reads "read", so no access change fires — reuse it
     # only when this process launched it under the pin.
-    backend = TmuxBackend(TunnelConfig(state_path=tmp_path / "s.json"), None)
+    cfg = TunnelConfig(state_path=tmp_path / "s.json")
+    backend = TmuxBackend(cfg, TunnelStore(cfg.state_path))
     backend.tmux = _KillRecorder()
     http_rec = ThreadRecord(thread_key="http:jev-expert:t1", handle="jev-expert")
     chat_rec = ThreadRecord(thread_key="mattermost:c1", handle="jev-expert")
-    assert backend._drop_unpinned_http_window(http_rec, "w-http") is True
-    backend._pinned_windows.add("w-http")
-    try:
-        assert backend._drop_unpinned_http_window(http_rec, "w-http") is False
-        assert backend._drop_unpinned_http_window(chat_rec, "w-chat") is False
-        assert backend.tmux.killed == ["w-http"]
-    finally:
-        TmuxBackend._pinned_windows.discard("w-http")
+    assert backend._drop_unpinned_window(http_rec, "w-http") is True
+    assert backend._drop_unpinned_window(chat_rec, "w-chat") is True
+    backend.tmux.policy = backend._window_policy(http_rec)
+    assert backend._drop_unpinned_window(http_rec, "w-http") is False
+    backend.tmux.policy = backend._window_policy(chat_rec)
+    assert backend._drop_unpinned_window(chat_rec, "w-chat") is False
+    assert backend.tmux.killed == ["w-http", "w-chat"]
+    # Restarting the remote relay reloads its operator-defined permissions.
+    backend._policy_epoch = "next-process"
+    assert backend._drop_unpinned_window(chat_rec, "w-chat")
+    # Local CLI follow-ups span processes and retain their warm window.
+    local = ThreadRecord(thread_key="cli:1")
+    backend.tmux.policy = backend._window_policy(local)
+    backend._policy_epoch = "next-cli-command"
+    assert not backend._drop_unpinned_window(local, "w-local")
+    cfg.claude.disallowed_tools = ["Write", "Edit"]
+    assert backend._drop_unpinned_window(local, "w-local")

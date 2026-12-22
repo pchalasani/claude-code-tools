@@ -3409,7 +3409,11 @@ fn scan_running_sessions() -> HashMap<String, ProcessState> {
                                     if path.extension().map(|e| e == "jsonl").unwrap_or(false) {
                                         if let Some(filename) = path.file_stem().and_then(|s| s.to_str()) {
                                             // Extract UUID (last 36 chars) from filename
-                                            // Format: rollout-YYYY-MM-DDTHH-MM-SS-UUID
+                                            // Format: rollout-YYYY-MM-DDTHH-MM-SS-UUID, or
+                                            // ...-UUID_SEGMENT for a paginated-history
+                                            // segment (the session id precedes the `_`)
+                                            let filename =
+                                                filename.split('_').next().unwrap_or(filename);
                                             if filename.len() >= 36 {
                                                 let uuid = &filename[filename.len() - 36..];
                                                 // Read CWD from session_meta
@@ -4055,13 +4059,13 @@ fn execute_action_item(app: &mut App, item: ActionMenuItem) {
         ActionMenuItem::View => {
             // View: enter full view mode (stays in Rust)
             if let Some(session) = app.selected_session() {
-                let raw_content = std::fs::read_to_string(&session.export_path)
-                    .unwrap_or_else(|_| "Error loading content".to_string());
-                app.full_content = if session.export_path.ends_with(".jsonl") {
-                    parse_jsonl_to_conversation(&raw_content)
-                } else {
-                    raw_content
-                };
+                let python = std::env::var_os("AICHAT_PYTHON").unwrap_or_else(|| "python3".into());
+                app.full_content = view_content(
+                    &session.agent,
+                    &session.export_path,
+                    &mut Command::new(python),
+                )
+                .unwrap_or_else(|err| format!("Error loading content: {err}"));
                 app.full_content_scroll = 0;
                 app.full_view_mode = true;
                 app.view_search_mode = false;
@@ -4133,6 +4137,48 @@ fn execute_action_item(app: &mut App, item: ActionMenuItem) {
             app.action_modal_selected = 0;
         }
     }
+}
+
+fn view_content(agent: &str, path: &str, python: &mut Command) -> Result<String> {
+    use std::io::{BufRead, BufReader, Read};
+
+    let mut file = BufReader::new(std::fs::File::open(path)?);
+    let mut raw = String::new();
+    if !path.ends_with(".jsonl") {
+        file.read_to_string(&mut raw)?;
+        return Ok(raw);
+    }
+
+    // A paginated base may contain rewound turns past the inherited byte offset.
+    // Never display those bytes as a fallback if the chain cannot be read.
+    if agent == "codex" {
+        file.read_line(&mut raw)?;
+        let header = raw.trim_start_matches('\u{feff}');
+        let needs_reader = match serde_json::from_str::<serde_json::Value>(header) {
+            Ok(meta) => {
+                let payload = &meta["payload"];
+                meta["type"] == "session_meta"
+                    && (payload["history_mode"] == "paginated" || !payload["history_base"].is_null())
+            }
+            // Python's indexer accepts deeper JSON than serde_json.
+            Err(_) => !raw.is_empty(),
+        };
+        if needs_reader {
+            let output = python
+                .args(["-P", "-m", "claude_code_tools.codex_history_chain", path])
+                .output()
+                .context("could not start Python to read Codex history")?;
+            if !output.status.success() || output.stdout.is_empty() {
+                let error = String::from_utf8_lossy(&output.stderr);
+                let reason = error.lines().last().unwrap_or("empty response");
+                anyhow::bail!("could not read Codex history: {reason}");
+            }
+            let history = String::from_utf8(output.stdout)?;
+            return Ok(parse_jsonl_to_conversation(&history));
+        }
+    }
+    file.read_to_string(&mut raw)?;
+    Ok(parse_jsonl_to_conversation(&raw))
 }
 
 /// Parse JSONL file content into conversational text format.
@@ -5374,6 +5420,51 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_view_follows_segments_and_excludes_rewound_messages() {
+        use serde_json::json;
+
+        let dir = tempfile::Builder::new()
+            .prefix("codex view ")
+            .tempdir()
+            .unwrap();
+        let thread = "00000000-0000-0000-0000-000000000001";
+        let base = dir
+            .path()
+            .join(format!("rollout-2026-01-01T00-00-01-{thread}.jsonl"));
+        let message = |text: &str| {
+            json!({
+                "type": "event_msg", "payload": {"type": "user_message", "message": text}
+            })
+        };
+        let mut meta = json!({
+            "type": "session_meta", "payload": {"id": thread, "history_mode": "paginated"}
+        });
+        let mut parent = thread.to_string();
+        let mut path = base.clone();
+        for (i, text) in ["base 🐈", "middle", "final query"].iter().enumerate() {
+            let prefix = if i == 0 { "\u{feff}" } else { "" };
+            let kept = format!("{prefix}{meta}\n{}\n", message(text));
+            if i == 2 {
+                std::fs::write(&path, kept).unwrap();
+                break;
+            }
+            std::fs::write(&path, format!("{kept}{}", message("rewound"))).unwrap();
+            meta["payload"]["history_base"] = json!({
+                "thread_id": parent, "end_byte_offset": kept.len()
+            });
+            parent = format!("00000000-0000-0000-0000-{:012}", i + 2);
+            path = dir.path().join(format!(
+                "rollout-2026-01-01T00-00-0{}-{thread}_{parent}.jsonl",
+                i + 2
+            ));
+        }
+        let mut python = Command::new(if cfg!(windows) { "python" } else { "python3" });
+        python.env("PYTHONPATH", "..");
+        let text = view_content("codex", base.to_str().unwrap(), &mut python).unwrap();
+        assert_eq!(text, "> base 🐈\n> middle\n> final query\n");
+    }
 
     #[test]
     fn test_truncate_with_max_zero() {

@@ -116,6 +116,23 @@ def claude_continue(
             all_session_files = [old_session_file]
             chronological_chain = [(old_session_file, "original")]
 
+    # A paginated Codex session's history spans several rollout files:
+    # list them all so the new session reads the whole history.
+    from claude_code_tools.codex_continue import expand_codex_history_files
+    from claude_code_tools.codex_history_chain import CodexHistoryChainError
+
+    try:
+        chronological_chain = expand_codex_history_files(chronological_chain)
+        all_session_files = [
+            path
+            for path, _ in expand_codex_history_files(
+                [(path, "original") for path in all_session_files]
+            )
+        ]
+    except CodexHistoryChainError as e:
+        print(f"❌ Error: {e}", file=sys.stderr)
+        sys.exit(1)
+
     # Step 2: Build prompt based on rollover type and number of session files
     # Get sub-agent model from config for Claude-specific instruction
     from claude_code_tools.config import claude_subagent_model

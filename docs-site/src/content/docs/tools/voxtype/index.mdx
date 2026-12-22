@@ -124,7 +124,7 @@ Claude Code and Codex through their plugin marketplaces.
     touching the keyboard.
   </Card>
   <Card title="Clean transcripts" icon="pencil">
-    Standalone fillers (uh, um, ...) are stripped and
+    Standalone fillers (uh, um, mm-hmm, ...) are stripped and
     3+ word stutters collapse ("I I I think" becomes
     "I think") with on-device regex. Optionally, a small
     local LLM ("S1-mini" by "Superwhisper") also adds
@@ -139,6 +139,8 @@ Claude Code and Codex through their plugin marketplaces.
     recording -- its mouth opens as you speak. Ghost
     on screen = actively recording; no ghost = not
     recording (paused, or waiting for the wake word).
+    It sits at the bottom right; drag it anywhere and it
+    stays there (clicking it never takes focus).
   </Card>
   <Card title="Under the hood" icon="setting">
     NVIDIA's **Parakeet-TDT 0.6B v3** speech model. On
@@ -184,10 +186,11 @@ turns on local cleanup for that run.
 | Cancel recording (discard) | `Esc` (only while recording; not hands-free) | `cancel_hotkey` |
 | Discard held text (hands-free) | `Shift+Esc` (keeps listening) | `discard_hotkey` |
 | Re-type last transcript | off | `paste_hotkey` |
-| Submit (press Enter) | say "go" / "over" / "submit" | `submit_phrases` |
+| Submit (press Enter) | say "go" / "over" / "submit" / "send" alone | `submit_phrases` |
 | Type, then submit | end with "…, send it", "…, go do it", "…, ok go" or "…, over and out" | `submit_suffixes` |
 | Type for review (hands-free) | end with "…, ok show" or "…, type it" | `show_suffixes` |
 | Stop dictating (vad segmentation) | say "stop listening" | `stop_phrase` |
+| Answer the large-paste prompt (hands-free) | `Enter` all / `L` last part / `Esc` none | `held_max_words` |
 
 In the default toggle + `hold` setup you stop by pressing the toggle
 hotkey again; the spoken `stop_phrase` only applies to per-utterance
@@ -217,23 +220,58 @@ Nothing is typed and voxtype keeps listening (`discard_hotkey`). Set
 `wait_for_submit = false` to have each piece typed as soon as you pause
 instead.
 
-Two safeguards help when you forget the mic is on. If more than 500
-words are held when they are released (`held_max_words`), nothing is
-typed, so a long accidental recording never floods your app. A note
-above the ghost says so, the text is saved to `dropped.txt` next to your
-config, and the paste-again hotkey (`paste_hotkey`) types it if you do
-want it. And if you start talking after more than 10 minutes of silence
-with words still held (`held_gap`), a note above the ghost says they are
-kept; press `Shift+Esc` to drop them. Set either to 0 to turn it off.
+Two safeguards help when you forget the mic is on, say while you watch
+TV. Before typing more than 300 held words (`held_max_words`), voxtype
+asks first: a prompt above the ghost shows how many words are held and
+waits until you press Enter to type them all, L to type only the last
+part (what you said since the last silence of more than 15 seconds,
+usually what you just said), or Esc to type none. These keys are
+taken from your apps only while the prompt is up. Whatever is not typed
+is saved to `dropped.txt` next to your config and stays on the
+paste-again hotkey (`paste_hotkey`). And if you start talking after
+more than 10 minutes of silence with words still held (`held_gap`), a
+note above the ghost says they are kept; press `Shift+Esc` to drop
+them. Set either to 0 to turn it off.
 
 To look before you send, end with "ok show" (or "ok show me", "now
 show me", "type it", "tap it") instead: the held text is typed without
 Enter and voxtype keeps listening. Read it, fix it by hand if needed,
 then say "go" (or "send it") to press Enter. The transcriber often hears
-"ok show" as "ok sure", and "ok show me" as "ok shall we" or "ok so me",
-so those count too. It also hears "send it" as "senate", which submits
-like "send it". Change these phrases with `show_suffixes` and
-`submit_suffixes`.
+"ok show" as "ok sure" or "ok shore", and "ok show me" as "ok shall we"
+or "ok so me", so those count too. It also hears "send it" as "senate",
+"senator" or "sendit", which submit like "send it". Change these phrases
+with `show_suffixes` and `submit_suffixes`.
+
+Said on its own, after a pause, "send it" is often heard as "send",
+"end it", "Sunday", "said it", "so neat", "extend it" or "standard", and
+"ok show me" as "ok show you" or "ok for me". Those count
+too, but only as a whole utterance, since they are ordinary words at the
+end of a sentence; "ok for me" shows only while text is held. They are
+`submit_phrases` and `show_phrases`. To catch the quiet first sound
+of a phrase ("s" in "send it"), voxtype also gives the transcriber the
+0.5 seconds of audio before speech is detected. The log names each
+phrase it heard ("submit phrase: …"), so you can spot new mishearings.
+"Show me" said on its own also shows the held text, as does "type it".
+
+A pause inside a phrase can split it: "okay" is heard as one piece and
+"show me" as the next. The two pieces still count as the phrase. When the
+second piece comes back as no text at all, voxtype decodes it again
+together with the piece before it, and keeps only the new words.
+
+When you pause often, the transcriber hears your message as many short
+pieces, and short pieces are where it fails: it drops words or returns
+nothing. So when a held message is released, voxtype decodes the audio
+of all its pieces again in one pass, empty ones included, and types
+that (the last piece, which holds the submit phrase, is typed as heard).
+The log shows the result ("decoded the message again: …"). If that pass
+fails or comes back with far fewer words, the pieces are typed as heard.
+
+The transcriber sometimes returns nothing for real speech, or mishears a
+short "send it", yet gets the same audio right with silence around it.
+So a piece that comes back empty is decoded again with a second of
+silence on each side, and so is a short piece that is not a command; for
+the short piece, the second result is used only if it is a command. The
+log says when this happens ("decoded again with silence around it").
 
 The phrases are matched on the raw transcript, before filler removal
 and LLM cleanup, so cleanup cannot remove them. Change the list with

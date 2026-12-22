@@ -181,10 +181,10 @@ wait_for_submit = true
 # silence, with words still held, shows a note that they are kept
 # (Shift+Esc drops them); 0 = off
 held_gap = 600.0
-# Hands-free hold: when more words than this are released at once,
-# nothing is typed; they are saved to dropped.txt and the paste-again
-# hotkey types them; 0 = off
-held_max_words = 500
+# Hands-free hold: before typing more held words than this, a prompt
+# asks: Enter types all, L only your last part, Esc none; what is not
+# typed is saved to dropped.txt; 0 = off
+held_max_words = 300
 ```
 
 (These recipes leave `engine` unset so it auto-selects
@@ -265,30 +265,44 @@ wake_word_aliases = []       # misspellings the model produces, e.g. ["hey cloud
 stop_phrase = "stop listening"
 idle_timeout = 20.0          # seconds of silence before wake mode re-arms
 
-# Spoken submit: saying one of these as an ENTIRE utterance presses Enter
-submit_phrases = ["over", "go", "submit"]
+# Spoken submit: saying one of these as an ENTIRE utterance presses Enter.
+# "send", "end it", "extend it", "standard" and the like are how the
+# transcriber hears "send it" said alone.
+submit_phrases = [
+    "over", "go", "submit", "send", "end it", "sunday", "said it", "so neat",
+    "extend it", "extended", "stand it", "ascend it", "standard",
+]
 # Ending a dictation with one of these types the words before it, then
 # presses Enter, with no pause: "fix the build, send it"
 submit_suffixes = [
     "ok go", "okay go", "now go", "go do it", "go to it", "send it",
-    "senate", "over and out",
+    "senate", "senator", "senators", "sendit", "over and out",
 ]
 # Hands-free: ending with one of these types the held text WITHOUT Enter
 # so you can review it; then say a submit phrase ("go") to send it.
-# "ok sure", "ok shall we" and "ok so me" are how the transcriber
-# often hears "ok show" and "ok show me".
+# "ok sure", "ok shore", "ok shall we" and "ok so me" are how the
+# transcriber often hears "ok show" and "ok show me".
 show_suffixes = [
     "ok show", "okay show", "ok sure", "okay sure", "ok show me",
     "okay show me", "ok shall we", "okay shall we", "ok so me",
-    "okay so me", "now show me", "type it", "tap it",
+    "okay so me", "ok shore", "okay shore", "now show me", "type it",
+    "tap it",
 ]
+# Like show_suffixes, but only as an ENTIRE utterance with text held:
+# mishearings of "ok show me" too common at the end of a sentence
+show_phrases = ["show me", "ok show you", "okay show you", "ok for me", "okay for me"]
 # Hands-free (mode = "vad") only: hold text until a submit phrase, then
 # clean and type it in one piece; false types it at every pause
 wait_for_submit = true
 
-# Transcript cleanup: strip standalone fillers (uh, um, ...) and
+# Transcript cleanup: strip standalone fillers (uh, um, mm-hmm, ...) and
 # collapse 3+ word stutters ("I I I think" -> "I think")
 strip_fillers = true
+
+# Type "fucking", "fuck" and "shit" as "freaking", "hell" and "stuff"
+# ("what the fuck" -> "what the hell", "oh shit" -> "oh crap"). A plain
+# word swap on the final text, with or without LLM cleanup.
+soften_swearing = false
 
 # Optional LLM cleanup, off by default — see "Post-processing" below
 post_process = false
@@ -296,6 +310,7 @@ post_process_provider = "s1-mini"    # s1-mini (local) | cerebras (external API)
 post_process_format = "auto"         # cerebras: auto | paragraphs | minimal
 post_process_newlines = "auto"       # line breaks: auto | shift_enter | flatten
 post_process_log_text = true         # log each take's before/after text
+post_process_context_words = 300     # cerebras: recent typed text as context
 post_process_cerebras_model = "gpt-oss-120b"
 post_process_style = "semi-formal"   # casual | semi-casual | semi-formal | formal
 post_process_structure = "prose"     # prose | lists
@@ -332,7 +347,21 @@ overlay_opacity = 1.0  # 0.1–1.0; lower it if the ghost hides text under it
 # max 1440 (a day). See the note below on the one trade-off. Also keeps
 # the post-processing model warm when post_process is on.
 keepalive_minutes = 0.0
+
+# Keep the audio of this many recent pieces in ~/.cache/voxtype/audio,
+# listed with their text in index.txt, to find out why words went
+# missing (parakeet engines). 0 (default) saves nothing.
+save_audio = 0
 ```
+
+### About `save_audio`
+
+If words go missing from the start of what you say, set `save_audio =
+20` and restart voxtype. When it happens again, find the piece by its
+text in `~/.cache/voxtype/audio/index.txt` and play its wav. If the
+words are not in the audio, speech detection started too late; if they
+are, the transcriber dropped them. The audio stays on your Mac, and
+only the newest pieces are kept.
 
 ### About `keepalive_minutes`
 
@@ -538,8 +567,10 @@ plain-text lists, while keeping technical terms, file names, commands
 and URLs as dictated. Short utterances stay short.
 
 :::caution[Your transcripts leave your Mac]
-With this provider, every transcript is sent to `api.cerebras.ai`. The
-default (`post_process = false`, or the `s1-mini` provider) stays fully
+With this provider, every transcript is sent to `api.cerebras.ai`,
+along with up to 300 words of what you typed in the last 30 minutes, so
+names and terms are spelled the same way (`post_process_context_words`;
+0 turns that off). The default (`post_process = false`, or the `s1-mini` provider) stays fully
 local. Don't enable it for dictation you would not paste into a cloud
 service.
 :::
@@ -596,6 +627,7 @@ voxtype post-process --provider cerebras "um so lets do it Friday no sorry Thurs
 | `post_process_timeout` | `0.0` | `0` means 2 s for this provider. A take that takes longer is typed raw. |
 | `post_process_newlines` | `"auto"` | `auto` types Shift+Enter for this provider; paragraphs and lists need it. See [Line breaks](#line-breaks). |
 | `post_process_log_text` | `true` | Log the before/after text of each take. |
+| `post_process_context_words` | `300` | Cerebras only: send up to this many words of what you typed in the last 30 minutes (usually your previous message or two) with each take, so names and terms are spelled the same way. `0` turns it off. |
 
 The format is passed to the model through its prompt. The transcript
 is sent as delimited data, and the prompt tells the model never to

@@ -175,9 +175,39 @@ def create_engine(cfg: Config, status: StatusFn) -> Engine:
     if cfg.engine == "parakeet":
         from .engine_parakeet import ParakeetEngine
 
-        return ParakeetEngine(cfg, status)
-    if cfg.engine == "parakeet-mlx":
+        engine = ParakeetEngine(cfg, status)
+    elif cfg.engine == "parakeet-mlx":
         from .engine_parakeet_mlx import ParakeetMlxEngine
 
-        return ParakeetMlxEngine(cfg, status)
-    return MoonshineEngine(cfg, status)
+        engine = ParakeetMlxEngine(cfg, status)
+    else:
+        return MoonshineEngine(cfg, status)
+    vad = cfg.segmentation == "vad"
+    if vad:
+        from .redecode import serialized
+
+        # The delivery thread decodes whole messages too (redecode.py).
+        engine.transcribe = serialized(engine.transcribe)  # type: ignore[method-assign]
+    if cfg.save_audio:
+        from .audio_log import AudioLog
+
+        log = AudioLog(cfg.save_audio, status)
+        engine.transcribe = log.wrap(engine.transcribe)  # type: ignore[method-assign]
+        status(f"saving the last {cfg.save_audio} recordings to {log.folder}")
+    if vad:
+        from .rejoin import EmptyRetry
+
+        from .logic import is_any_phrase
+
+        commands = [
+            *cfg.submit_phrases, *cfg.submit_suffixes,
+            *cfg.show_suffixes, *cfg.show_phrases,
+        ]
+        retry = EmptyRetry(status, lambda text: is_any_phrase(text, commands))
+        engine.transcribe_whole = engine.transcribe  # type: ignore[attr-defined]
+        engine.transcribe = retry.wrap(engine.transcribe)  # type: ignore[method-assign]
+        from .redecode import SegmentLog
+
+        engine.segments = SegmentLog()  # type: ignore[attr-defined]
+        engine.transcribe = engine.segments.wrap(engine.transcribe)  # type: ignore[attr-defined,method-assign]
+    return engine

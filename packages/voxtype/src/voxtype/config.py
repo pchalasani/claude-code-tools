@@ -132,6 +132,8 @@ class Config:
             fastest for v3-int8 on Apple Silicon; 8 helps v2-fp16).
         strip_fillers: Drop standalone filler words (uh, um, ...) from
             typed text.
+        soften_swearing: Type "fucking" as "freaking", "fuck" as "hell"
+            and "shit" as "stuff", whether or not LLM cleanup ran.
         overlay: Show the floating ghost indicator while recording
             (macOS only; ignored elsewhere). The ghost is hidden while
             paused/passive — its presence IS the recording indicator.
@@ -150,6 +152,10 @@ class Config:
             far less likely, and any page-in cost lands in an idle
             moment instead of on a take. 0 disables (default);
             max 1440 (a day).
+        save_audio: Keep the audio of this many recent pieces in
+            ~/.cache/voxtype/audio (parakeet engines), listed with their
+            text in index.txt, to diagnose missing words. 0 (default)
+            saves nothing.
         post_process: Clean each transcript with an LLM before typing
             it: punctuation, casing, self-corrections (and, with the
             cerebras provider, paragraphs and lists). Off by default;
@@ -166,6 +172,9 @@ class Config:
             "flatten" (one line), or "auto" (shift_enter for cerebras,
             flatten for s1-mini). A bare Enter is never typed.
         post_process_log_text: Log each take's before/after text.
+        post_process_context_words: Cerebras only: send up to this many
+            words of text typed in the last 30 minutes with each take,
+            as context for spelling names and terms. 0 turns this off.
         post_process_cerebras_model: Cerebras model id.
         post_process_style: Control-line styling: casual, semi-casual,
             semi-formal, or formal.
@@ -198,16 +207,22 @@ class Config:
             until toggle-off (nothing is transcribed mid-take), so in
             hold mode stop with the hotkey, or Esc to cancel.
         submit_phrases: Phrases that press Enter when spoken as an
-            entire utterance (e.g. say "go" alone to submit).
+            entire utterance (e.g. say "go" alone to submit); "send",
+            "end it", "extend it", "standard" and the like are how the
+            transcriber often hears "send it" said alone.
         submit_suffixes: Phrases that, ending an utterance, type the
             words before them and then press Enter ("fix the build,
-            send it"); "senate" is how the transcriber often hears
-            "send it".
+            send it"); "senate", "senator" and "sendit" are how the
+            transcriber often hears "send it".
         show_suffixes: Phrases that, ending an utterance, type the held
             text without pressing Enter, for review ("..., ok show");
-            "ok sure", "ok shall we" and "ok so me" are how the
+            "ok sure", "ok shore", "ok shall we" and "ok so me" are how the
             transcriber often hears "ok show" and "ok show me"; a
             submit phrase then sends it.
+        show_phrases: Phrases that act like a show phrase only when
+            spoken as an entire utterance: "show me" alone, and mishearings
+            of "ok show me" ("ok show you", "ok for me"), too common at the
+            end of a sentence to be suffixes.
         wait_for_submit: Hands-free mode ("vad") only: hold the text
             back until a submit phrase or suffix, then clean and type
             it all at once. False types each piece at every pause.
@@ -216,10 +231,10 @@ class Config:
             after a silence longer than this many seconds, with text
             still held from before it, the ghost shows a note that the
             old text is kept (Shift+Esc drops it). 0 turns this off.
-        held_max_words: Hands-free hold only: when more than this many
-            words are released at once, nothing is typed: the text is
-            saved to ``dropped.txt`` next to the config and the
-            paste-again hotkey types it. 0 turns this off.
+        held_max_words: Hands-free hold only: releasing more than this
+            many held words asks first: Enter types all, L only the
+            last piece, Esc none. What is not typed is saved to
+            ``dropped.txt`` next to the config. 0 turns this off.
         trailing_space: Append a space after each typed utterance.
         sounds: Play a system sound on activate/deactivate (macOS).
         sound_start: Sound when recording starts — a macOS system
@@ -253,16 +268,19 @@ class Config:
     parakeet_threads: int = 4
     mlx_model: str = "mlx-community/parakeet-tdt-0.6b-v3"
     strip_fillers: bool = True
+    soften_swearing: bool = False
     overlay: bool = True
     overlay_flex: float = 1.0
     overlay_speed: float = 1.0
     overlay_opacity: float = 1.0
     keepalive_minutes: float = 0.0
+    save_audio: int = 0
     post_process: bool = False
     post_process_provider: str = "s1-mini"
     post_process_format: str = "auto"
     post_process_newlines: str = "auto"
     post_process_log_text: bool = True
+    post_process_context_words: int = 300
     post_process_cerebras_model: str = "gpt-oss-120b"
     post_process_style: str = "semi-formal"
     post_process_structure: str = "prose"
@@ -279,25 +297,36 @@ class Config:
     wake_word_aliases: list[str] = field(default_factory=list)
     stop_phrase: str = "stop listening"
     submit_phrases: list[str] = field(
-        default_factory=lambda: ["over", "go", "submit"]
+        default_factory=lambda: [
+            "over", "go", "submit", "send", "end it", "sunday", "said it",
+            "so neat", "extend it", "extended", "stand it", "ascend it",
+            "standard",
+        ]
     )
     submit_suffixes: list[str] = field(
         default_factory=lambda: [
             "ok go", "okay go", "now go", "go do it", "go to it",
-            "send it", "senate", "over and out",
+            "send it", "senate", "senator", "senators", "sendit",
+            "over and out",
         ]
     )
     show_suffixes: list[str] = field(
         default_factory=lambda: [
             "ok show", "okay show", "ok sure", "okay sure", "ok show me",
             "okay show me", "ok shall we", "okay shall we", "ok so me",
-            "okay so me", "now show me", "type it", "tap it",
+            "okay so me", "ok shore", "okay shore", "now show me",
+            "type it", "tap it",
+        ]
+    )
+    show_phrases: list[str] = field(
+        default_factory=lambda: [
+            "show me", "ok show you", "okay show you", "ok for me", "okay for me",
         ]
     )
     wait_for_submit: bool = True
     idle_timeout: float = 20.0
     held_gap: float = 600.0
-    held_max_words: int = 500
+    held_max_words: int = 300
     trailing_space: bool = True
     sounds: bool = True
     sound_start: str = "Glass"
@@ -367,12 +396,8 @@ class Config:
                 f"model id), got {self.mlx_model!r}"
             )
         for name in (
-            "strip_fillers",
-            "trailing_space",
-            "wait_for_submit",
-            "sounds",
-            "overlay",
-            "post_process",
+            "strip_fillers", "soften_swearing", "trailing_space",
+            "wait_for_submit", "sounds", "overlay", "post_process",
             "post_process_log_text",
         ):
             value = getattr(self, name)
@@ -455,6 +480,15 @@ class Config:
                 "keepalive_minutes must be between 0 and 1440 "
                 "(a day); 0 disables"
             )
+        if (
+            isinstance(self.save_audio, bool)
+            or not isinstance(self.save_audio, int)
+            or not 0 <= self.save_audio <= 1000
+        ):
+            raise ValueError(
+                "save_audio must be a whole number from 0 to 1000, "
+                f"got {self.save_audio!r}"
+            )
         self._validate_post_process()
         if self.mode == "wake" and not self.wake_word.strip():
             raise ValueError('mode "wake" requires a non-empty wake_word')
@@ -478,7 +512,10 @@ class Config:
             )
         if self.idle_timeout <= 0:
             raise ValueError("idle_timeout must be positive")
-        for name in ("submit_phrases", "submit_suffixes", "show_suffixes"):
+        for name in (
+            "submit_phrases", "submit_suffixes", "show_suffixes",
+            "show_phrases",
+        ):
             value = getattr(self, name)
             if not isinstance(value, list) or any(
                 not isinstance(p, str) or not p.strip() for p in value
@@ -506,6 +543,11 @@ class Config:
             raise ValueError("copy_to_clipboard must be a boolean")
         if not isinstance(self.ask_mode, bool):
             raise ValueError("ask_mode must be a boolean")
+        words = self.post_process_context_words
+        if isinstance(words, bool) or not isinstance(words, int) or words < 0:
+            raise ValueError(
+                "post_process_context_words must be a whole number >= 0"
+            )
         for name in ("held_gap", "held_max_words"):
             value = getattr(self, name)
             if (
@@ -745,6 +787,9 @@ overlay_opacity = 1.0
 # Remove standalone filler words (uh, um, ...) from typed text.
 strip_fillers = true
 
+# Type "fucking", "fuck" and "shit" as "freaking", "hell" and "stuff".
+soften_swearing = false
+
 # Keep the model's memory warm (parakeet-mlx only): after this many
 # minutes without a decode, quietly decode a short silent clip so the
 # idle model stays recently-used and macOS is far less likely to
@@ -755,6 +800,10 @@ strip_fillers = true
 # 30 s after any hotkey, but a press landing exactly as it starts can
 # clip the first moment of dictation.
 keepalive_minutes = 0.0
+
+# Keep the audio of this many recent pieces in ~/.cache/voxtype/audio
+# (text in index.txt), to find out why words went missing. 0: off.
+save_audio = 0
 
 # Optional LLM cleanup of each transcript before it is typed:
 # punctuation, casing, dropped self-corrections ("Tuesday, I mean
@@ -783,6 +832,10 @@ post_process_format = "auto"
 post_process_newlines = "auto"
 # Log each take's full before/after text (false: timings only).
 post_process_log_text = true
+# Cerebras: send up to this many words of what you typed in the last
+# 30 minutes (usually your previous message or two) with each take, so
+# names and terms are spelled the same way. 0 turns this off.
+post_process_context_words = 300
 # Cerebras model id.
 post_process_cerebras_model = "gpt-oss-120b"
 # Styling (s1-mini): casual | semi-casual | semi-formal | formal
@@ -838,27 +891,34 @@ wake_word_aliases = []
 stop_phrase = "stop listening"
 
 # Saying one of these as an ENTIRE utterance (pause, say it, pause)
-# presses Enter in the focused app -- e.g. to submit a prompt.
-# Set to [] to disable.
-submit_phrases = ["over", "go", "submit"]
+# presses Enter in the focused app -- e.g. to submit a prompt. "send",
+# "end it", "extend it", "standard" and the like are how the transcriber
+# often hears "send it" said alone. Set to [] to disable.
+submit_phrases = ["over", "go", "submit", "send", "end it", "sunday", "said it",
+    "so neat", "extend it", "extended", "stand it", "ascend it", "standard"]
 
 # Ending a dictation with one of these types the words before it, then
 # presses Enter -- no pause needed: "fix the build, send it".
 # Set to [] to disable.
 submit_suffixes = [
     "ok go", "okay go", "now go", "go do it", "go to it", "send it",
-    "senate", "over and out",
+    "senate", "senator", "senators", "sendit", "over and out",
 ]
 
 # Hands-free mode: ending with one of these types the held text WITHOUT
 # Enter, so you can review it; then say a submit phrase ("go") to send.
-# "ok sure", "ok shall we" and "ok so me" are how the transcriber
-# often hears "ok show" and "ok show me".
+# "ok sure", "ok shore", "ok shall we" and "ok so me" are how the
+# transcriber often hears "ok show" and "ok show me".
 show_suffixes = [
     "ok show", "okay show", "ok sure", "okay sure", "ok show me",
     "okay show me", "ok shall we", "okay shall we", "ok so me",
-    "okay so me", "now show me", "type it", "tap it",
+    "okay so me", "ok shore", "okay shore", "now show me", "type it",
+    "tap it",
 ]
+
+# Like show_suffixes, but only as an ENTIRE utterance ("show me" alone,
+# mishearings of "ok show me"): too common at the end of a sentence.
+show_phrases = ["show me", "ok show you", "okay show you", "ok for me", "okay for me"]
 
 # Hands-free mode ("vad") only: hold the text back until you say a
 # submit phrase or suffix, then clean and type it all at once, so pauses
@@ -871,11 +931,11 @@ wait_for_submit = true
 # ghost that they are kept (Shift+Esc drops them). 0 turns this off.
 held_gap = 600.0
 
-# Hands-free hold: when more than this many words are released at
-# once, nothing is typed (no giant paste); the text is saved to
-# dropped.txt next to this file, and the paste-again hotkey types it.
-# 0 turns this off.
-held_max_words = 500
+# Hands-free hold: before typing more than this many held words (say,
+# the TV it heard while you were away), a prompt above the ghost asks:
+# Enter types all, L only your last part, Esc none. What is not typed
+# is saved to dropped.txt next to this file. 0 turns this off.
+held_max_words = 300
 
 # In "wake" mode, go back to passive after this many seconds of silence.
 idle_timeout = 20.0

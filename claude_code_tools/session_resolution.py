@@ -28,6 +28,16 @@ if TYPE_CHECKING:
         SessionRecord,
     )
 
+from claude_code_tools.codex_history_chain import (
+    paginated_thread_id,
+    parse_codex_rollout_name,
+)
+from claude_code_tools.codex_rollout_header import (
+    filename_checked_id,
+    header_fields,
+    owning_header,
+    rollout_filename_id,
+)
 from claude_code_tools.session_utils import (
     _iter_named_session_files,
     detect_agent_from_content,
@@ -164,6 +174,8 @@ def _resolve_query_for_agent(
     agent: str,
     home: Optional[str],
     errors: list["ResolverError"] | None = None,
+    *,
+    for_codex_port: bool = False,
 ) -> "Optional[ResolveResult]":
     """Resolve a query for one agent, tolerating expected resolver errors.
 
@@ -177,6 +189,7 @@ def _resolve_query_for_agent(
         agent: ``"claude"`` or ``"codex"``.
         home: Optional custom home directory for the agent.
         errors: Optional destination for tolerated resolver errors.
+        for_codex_port: Allow indexed paginated leaves as Codex port sources.
 
     Returns:
         A resolver result, or None when resolution failed for this agent.
@@ -193,6 +206,7 @@ def _resolve_query_for_agent(
             cast(Agent, agent),
             home,
             fallback_on_database_error=True,
+            for_codex_port=for_codex_port,
         )
     except ResolverError as error:
         if errors is not None:
@@ -304,6 +318,9 @@ def _session_id_from_content(agent: str, session_file: Path) -> str | None:
     import json
 
     try:
+        filename_id = rollout_filename_id(session_file) if agent == "codex" else None
+        fork_headers: list[str] = []
+        fallback_id = None
         with session_file.open("r", encoding="utf-8", errors="replace") as transcript:
             for line in transcript:
                 try:
@@ -316,9 +333,17 @@ def _session_id_from_content(agent: str, session_file: Path) -> str | None:
                     session_id = record.get("sessionId")
                 elif record.get("type") == "session_meta":
                     payload = record.get("payload")
-                    session_id = (
-                        payload.get("id") if isinstance(payload, dict) else None
-                    )
+                    if not isinstance(payload, dict):
+                        continue
+                    session_id = filename_checked_id(payload, filename_id)
+                    # A credible alternate UUID may name a child whose filename
+                    # is a more distant ancestor. Inspect replay headers once.
+                    if (
+                        session_id is None and filename_id and not fork_headers
+                        and filename_checked_id(payload, None)
+                    ):
+                        fork_headers.append(line)
+                        continue
                 elif "timestamp" in record and (
                     isinstance(record.get("git"), dict)
                     or isinstance(record.get("instructions"), str)
@@ -326,11 +351,23 @@ def _session_id_from_content(agent: str, session_file: Path) -> str | None:
                     session_id = record.get("id")
                 else:
                     session_id = None
-                if isinstance(session_id, str) and session_id.strip():
-                    return session_id.strip()
+                if fork_headers and header_fields(record) is not None:
+                    fork_headers.append(line)
+                if (
+                    fallback_id is None
+                    and isinstance(session_id, str) and session_id.strip()
+                ):
+                    if not fork_headers:
+                        return session_id.strip()
+                    fallback_id = session_id.strip()
+        if fork_headers:
+            owner = owning_header(fork_headers, session_file)
+            if owner and owner.filename_is_ancestor:
+                fields = header_fields(owner.record) or {}
+                return filename_checked_id(fields, None) or fallback_id
+        return fallback_id
     except (OSError, UnicodeError):
         return None
-    return None
 
 
 def _validated_fast_candidates(
@@ -705,6 +742,7 @@ def _validate_resolver_content_ids(
     codex_home: str | None,
     *,
     fast_candidates_overflowed: bool,
+    for_codex_port: bool,
 ) -> ResolveResult | None:
     """Remove resolver records whose content contradicts their filename."""
     valid_records = []
@@ -720,7 +758,17 @@ def _validate_resolver_content_ids(
         content_id = _session_id_from_content(record.agent, path)
         filename_id = get_session_uuid(discovered_path.stem)
         if content_id is not None and content_id.casefold() != filename_id.casefold():
-            continue
+            # A paginated leaf with one UUID can be named for the rollout.
+            # Its header must identify the same stable thread as the index.
+            if not for_codex_port or record.agent != "codex":
+                continue
+            name = parse_codex_rollout_name(discovered_path.name)
+            if (
+                name is None
+                or name.is_segment
+                or paginated_thread_id(path) != record.session_id.casefold()
+            ):
+                continue
         valid_records.append(
             replace(record, session_file=str(discovered_path))
         )
@@ -765,6 +813,7 @@ def resolve_session_query(
     agent: str | None = None,
     claude_home: str | None = None,
     codex_home: str | None = None,
+    for_codex_port: bool = False,
 ) -> ResolvedSessionQuery:
     """Resolve a path, id fragment, filename fragment, or session name.
 
@@ -773,6 +822,7 @@ def resolve_session_query(
         agent: Optional hard agent constraint.
         claude_home: Optional Claude home override.
         codex_home: Optional Codex home override.
+        for_codex_port: Allow indexed paginated leaves as Codex port sources.
 
     Returns:
         The uniquely resolved session and its project metadata.
@@ -824,7 +874,9 @@ def resolve_session_query(
         fast_candidates_overflowed = bounded is None
         if bounded is not None:
             fast_candidates = bounded
-            if len(fast_candidates) == 1:
+            # A reverted thread's stable ID may occur only in its header.
+            # For ports, even a full filename ID can name an abandoned base.
+            if len(fast_candidates) == 1 and not for_codex_port:
                 if _FULL_ID_RE.fullmatch(session):
                     database_conflict = (
                         _codex_has_outranking_id(
@@ -855,13 +907,16 @@ def resolve_session_query(
         else (("claude", claude_home), ("codex", codex_home))
     )
     for agent_name, home in homes:
-        result = _resolve_query_for_agent(session, agent_name, home, resolver_errors)
+        result = _resolve_query_for_agent(
+            session, agent_name, home, resolver_errors, for_codex_port=for_codex_port
+        )
         if result is not None and result.kind != "not_found":
             validated_result = _validate_resolver_content_ids(
                 result,
                 claude_home,
                 codex_home,
                 fast_candidates_overflowed=fast_candidates_overflowed,
+                for_codex_port=for_codex_port,
             )
             if validated_result is not None:
                 results.append(validated_result)
