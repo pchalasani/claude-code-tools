@@ -4,6 +4,9 @@ Everything has a default, so the file is only needed for accounts that
 are resumed with a wrapper command::
 
     tail_lines = 100                 # scrollback lines replayed per pane
+    # First message for each Claude Code / Codex session rexsnap resumes;
+    # "" sends none.
+    restore_prompt = "You were resumed after a crash. ..."
 
     [accounts]                       # home -> command that resumes in it
     "~/.claude-work" = "claude-work"
@@ -12,10 +15,6 @@ are resumed with a wrapper command::
     [scrollback]                     # for exited sessions found in scrollback
     claude = "claude"                # command for "claude --resume NAME" hints
     codex = "codex"
-
-    # First message for each Claude Code / Codex session rexsnap resumes;
-    # "" sends none.
-    restore_prompt = "You were resumed after a crash. ..."
 """
 
 from __future__ import annotations

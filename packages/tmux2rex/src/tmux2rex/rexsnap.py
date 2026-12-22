@@ -371,8 +371,9 @@ def with_prompt(block: dict, prompt: str) -> str:
     """The block's saved command, with ``prompt`` as the agent's first message
     when the command resumes a Claude Code or Codex session.
 
-    Both take the message as the last argument (``claude --resume ID MSG``,
-    ``codex resume ID MSG``); anything else is returned unchanged.
+    Both take the message as the last argument, after ``--`` so a message
+    starting with ``-`` is not read as an option (``claude --resume ID --
+    MSG``, ``codex resume ID -- MSG``); anything else is returned unchanged.
     """
     cmd = block["command"]
     if (
@@ -380,7 +381,7 @@ def with_prompt(block: dict, prompt: str) -> str:
         and block.get("agent") in ("claude", "codex")
         and block.get("resume") == cmd
     ):
-        return f"{cmd} {shlex.quote(prompt)}"
+        return f"{cmd} -- {shlex.quote(prompt)}"
     return cmd
 
 
@@ -417,12 +418,13 @@ def restore(
         ValueError: If the prompt holds control characters, or ``!`` under
             csh/tcsh (which expand it even inside quotes).
     """
-    prompt = (cfg.restore_prompt if prompt is None else prompt).strip()
+    prompt = cfg.restore_prompt if prompt is None else prompt
     if CONTROL.search(prompt) or _csh_history(prompt):
         raise ValueError(
             "the restore prompt must be one line of text"
             + (" without '!' (csh/tcsh expand it)" if "!" in prompt else "")
         )
+    prompt = prompt.strip()
     target = rex.server or os.environ.get("REX_SERVER")
     if target and not target.startswith("unix://"):
         raise RuntimeError(

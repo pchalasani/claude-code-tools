@@ -134,10 +134,10 @@ class TestPrompt:
 
     def test_resumed_agents_get_the_message_last(self):
         cmd = with_prompt(self._block(), "it's back; restart watches")
-        assert cmd == self.RESUME + " 'it'\"'\"'s back; restart watches'"
-        assert shlex.split(cmd)[-1] == "it's back; restart watches"
+        assert cmd == self.RESUME + " -- 'it'\"'\"'s back; restart watches'"
+        assert shlex.split(cmd)[-2:] == ["--", "it's back; restart watches"]
         codex = "cd /w && env -u CODEX_HOME codex resume 019a"
-        assert with_prompt(self._block("codex", codex), "hi") == codex + " hi"
+        assert with_prompt(self._block("codex", codex), "-h") == codex + " -- -h"
 
     def test_other_commands_are_unchanged(self):
         assert with_prompt(self._block(), "") == self.RESUME
@@ -149,6 +149,13 @@ class TestPrompt:
 
     def test_config_sets_or_turns_off_the_message(self, tmp_path):
         assert Config().restore_prompt == DEFAULT_PROMPT
+        # The documented example is a valid config.
+        from tmux2rex import config
+
+        example = config.__doc__.split("::")[1].split('"""')[0]
+        f = tmp_path / "example.toml"
+        f.write_text("\n".join(x[4:] for x in example.splitlines()))
+        assert load(f).restore_prompt.startswith("You were resumed")
         f = tmp_path / "c.toml"
         f.write_text('restore_prompt = ""\n')
         assert load(f).restore_prompt == ""
@@ -162,6 +169,8 @@ class TestPrompt:
         # Checked before the server is touched: a newline would press Enter.
         with pytest.raises(ValueError, match="one line"):
             restore(Rex(server="unix:///nonexistent"), {}, Config(), prompt="a\nb")
+        with pytest.raises(ValueError, match="one line"):
+            restore(Rex(server="unix:///nonexistent"), {}, Config(), prompt="\n")
 
 
 def _rex_bin() -> str | None:
@@ -341,8 +350,9 @@ def test_restore_sends_the_first_message(sandbox):
     res = restore(sb.rex, snap, Config(restore_prompt=msg))
     assert [x["block"] for x in res["started"]] == [a], res["skipped"]
     assert res["prompt"] == msg
-    assert _wait(lambda: seen.exists() and seen.read_text().count("[") == 3)
-    assert seen.read_text().splitlines() == ["[--resume]", f"[{sid}]", f"[{msg}]"]
+    assert _wait(lambda: seen.exists() and seen.read_text().count("[") == 4)
+    lines = seen.read_text().splitlines()
+    assert lines == ["[--resume]", f"[{sid}]", "[--]", f"[{msg}]"]
     assert sb.foreground("snap", b) in ("sh", "zsh", "bash")
 
 
