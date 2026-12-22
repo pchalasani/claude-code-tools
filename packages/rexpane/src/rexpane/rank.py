@@ -7,6 +7,7 @@ Three rankers, all returning one score from 0 to 1 per card:
 - ``llm``: one chat call to an OpenAI-compatible model that scores every card.
 - ``sysone``: a decision model (such as Jev) asked one yes/no question per
   card in one call, through the ``sysone`` client.
+- ``gemini``: the same questions, asked of Google's Gemini Decision 1.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from dataclasses import dataclass
 
 from rexpane.cards import Card
 from rexpane.config import Config
+from rexpane import decide as gemini
 from rexpane.llm import chat
 
 STOP = frozenset("""a an and are as at be but by for from had has have how i if in
@@ -181,6 +183,10 @@ def scores_for(cfg: Config, task: str, cards: list[Card]) -> list[float]:
         state, qs = sysone_questions(task, cards, private)
         return sysone_scores(decide(state, qs, backend=cfg.ranker.backend),
                              len(cards))
+    if kind == "gemini":
+        state, qs = sysone_questions(task, cards, private)
+        key = gemini.api_key(cfg.ranker.api_key_env, cfg.ranker.env_file)
+        return sysone_scores(gemini.decide(state, qs, key), len(cards))
     return words_scores(task, cards)
 
 

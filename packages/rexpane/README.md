@@ -42,7 +42,7 @@ machines or use a model, write `~/.config/rexpane/config.toml`:
 summarizer = "local"          # model profile that writes cards (optional)
 
 [ranker]
-kind = "llm"                  # words (default), llm, or sysone
+kind = "llm"                  # words (default), llm, sysone, gemini
 model = "local"
 
 [models.local]                # any OpenAI-compatible endpoint
@@ -70,7 +70,7 @@ Every setting:
 | `hosts` | this machine | Rex servers: `name`, `ssh`, `rex`, `summarizer`, `private`. |
 | `apps` | `["claude-code", "codex", "pi"]` | Agents whose panes get cards. |
 | `summarizer` | none | Model profile that writes cards; per host too. |
-| `ranker` | `words` | `kind`: `words`, `llm` (with `model`), `sysone` (`backend`). |
+| `ranker` | `words` | `kind`: `words`, `llm` (with `model`), `sysone` (`backend`), `gemini` (`api_key_env`, `env_file`). |
 | `models.NAME` | — | `base_url`, `model`, `api_key_env`, `timeout`, `extra_body`. |
 | `tail_lines` | 100 | Lines of screen read per card. |
 | `top` | 3 | Matches to show. |
@@ -121,14 +121,21 @@ so a host that couldn't be reached never looks like a host with no agents.
   model. With a local 27B model and 50 panes it takes about 4 seconds.
 - `sysone` asks a System One decision model one yes/no question per pane, in
   a single call. It needs the `sysone` client installed beside rexpane.
+- `gemini` asks Google's Gemini Decision 1 the same questions, in one call. It
+  tells look-alike sessions apart: on 25 real panes, a dozen of them proposals
+  in one folder, it put the right pane first for 12 of 12 tasks (words: 7),
+  in about a third of a second. It reads the key from `$GEMINI_API_KEY`
+  (`api_key_env` names another variable), or else from the dotenv file
+  `env_file`, since the Rex action runs without your shell's environment.
 
-If the configured ranker fails, rexpane falls back to `words` and says why.
+If the configured ranker fails, or the Rex action's 15 seconds run out, rexpane
+falls back to `words` and says why.
 
 ## Privacy
 
 Cards hold the end of each agent's screen, and they stay in `state_dir` on
 the machine running `refresh`. Screen text goes to a model only for hosts with
-a `summarizer`, and, shortened, when the ranker is `llm` or `sysone`. Set
+a `summarizer`, and, shortened, when the ranker is `llm`, `sysone` or `gemini`. Set
 `private = true` on a host to keep its screens away from every model: its
 cards keep the raw screen text, and model rankers see only each pane's name,
 session and folder. `summarizer = false` turns off summaries alone.

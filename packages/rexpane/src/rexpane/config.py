@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_APPS = ["claude-code", "codex", "pi"]
-RANKERS = ("words", "llm", "sysone")
+RANKERS = ("words", "llm", "sysone", "gemini")
 
 
 class ConfigError(ValueError):
@@ -70,15 +70,22 @@ class Ranker:
     """How panes are ranked against a task.
 
     Attributes:
-        kind: ``words`` (shared words, no model), ``llm`` (a model profile)
-            or ``sysone`` (a decision model through the sysone package).
+        kind: ``words`` (shared words, no model), ``llm`` (a model profile),
+            ``sysone`` (a decision model through the sysone package) or
+            ``gemini`` (Google's Gemini Decision 1).
         model: Model profile, for ``llm``.
         backend: sysone backend name or URL, for ``sysone``.
+        api_key_env: Environment variable holding the key, for ``gemini``.
+        env_file: A dotenv file to read that variable from when it isn't
+            set, for ``gemini`` (the Rex action runs without your shell's
+            environment).
     """
 
     kind: str = "words"
     model: str | None = None
     backend: str = "jev"
+    api_key_env: str = "GEMINI_API_KEY"
+    env_file: Path | None = None
 
 
 @dataclass
@@ -192,9 +199,16 @@ def load(path: Path | None = None) -> Config:
                           summarizer=model_ref(own, f"hosts.{name}"),
                           private=private))
 
-    r = _take(raw.get("ranker") or {}, {"kind", "model", "backend"}, "ranker")
+    r = _take(raw.get("ranker") or {},
+              {"kind", "model", "backend", "api_key_env", "env_file"}, "ranker")
+    for k in ("api_key_env", "env_file"):
+        if k in r and not (isinstance(r[k], str) and r[k].strip()):
+            raise ConfigError(f"ranker: {k} must be a non-empty string")
     ranker = Ranker(kind=r.get("kind", "words"), model=r.get("model"),
-                    backend=r.get("backend", "jev"))
+                    backend=r.get("backend", "jev"),
+                    api_key_env=r.get("api_key_env", "GEMINI_API_KEY"),
+                    env_file=(Path(r["env_file"]).expanduser()
+                              if "env_file" in r else None))
     if ranker.kind not in RANKERS:
         raise ConfigError(f"ranker: kind must be one of {', '.join(RANKERS)}")
     if ranker.kind == "llm" and not ranker.model:
