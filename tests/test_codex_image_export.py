@@ -87,3 +87,8 @@ def test_command_image_metadata(tmp_path: Path) -> None:
     text, _ = export(tmp_path, type="function_call_output",
                      output=json.dumps({"output": records_with_ids}))
     assert text == f"  ⎿  {records_with_ids}\n\n"
+    dimensions = {"type": "image", "source": "plot.png", "data": {"width": 100}}
+    mixed = [dimensions, *records_with_ids, IMAGE]
+    text, _ = export(tmp_path, type="function_call_output",
+                     output=json.dumps({"output": mixed}))
+    assert text == f"  ⎿  {dimensions}\n     {records_with_ids[0]}\n     [Image]\n\n"

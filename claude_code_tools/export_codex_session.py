@@ -247,12 +247,12 @@ def _is_image_block(block: object) -> bool:
     if not isinstance(block, dict) or block.get("type") not in IMAGE_TYPES:
         return False
     source = block.get("source")
-    return (
-        bool(block.get("image_url"))
-        or bool(block.get("data"))
-        or isinstance(source, dict) and bool(source.get("data"))
-        or isinstance(source, str) and source.startswith("data:image/")
-    )
+    data = source.get("data") if isinstance(source, dict) else None
+    return any(
+        isinstance(value, str) and value
+        for value in (block.get("image_url"), block.get("data"), data)
+    ) or (isinstance(source, str) and source.startswith("data:image/"))
+
 
 
 def _render_tool_output(output: object) -> str:
@@ -284,8 +284,10 @@ def _render_tool_output(output: object) -> str:
         kind = block.get("type")
         if _is_image_block(block):
             parts.append(IMAGE_PLACEHOLDER)
-        elif kind in ("input_text", "output_text", "text") and isinstance(
-            block.get("text"), str
+        elif (
+            kind in ("input_text", "output_text", "text")
+            and isinstance(block.get("text"), str)
+            and block.keys() == {"type", "text"}
         ):
             parts.append(block["text"])
         else:
