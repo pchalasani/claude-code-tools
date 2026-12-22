@@ -133,7 +133,19 @@ which agent runs in each pane and resumes it in the same pane:
 rexsnap save                 # read-only; ~/.local/state/rexsnap/snap-<time>.json
 rexsnap restore --dry-run    # after the restart: what would resume where
 rexsnap restore              # resume each Claude Code / Codex session
+rexsnap list                 # the snapshots, numbered
 ```
+
+Run in a terminal, `rexsnap restore` first shows the newest five snapshots
+and asks which to use. Saves in a row that record the same panes are one
+entry with a time range, and each entry shows its sessions, agents, the
+panes restore would start, and those left to you. The entry marked `*` is
+the default: the newest one from before the server last started. Then it
+shows what it would do in each pane and asks before typing anything. Name a
+snapshot to skip the menu, by its number in `rexsnap list`
+(`rexsnap restore 2`), by a piece of its file name (`rexsnap restore
+1221-1857`) or by its path. `--yes`, `--json`, or a run outside a terminal
+uses the default without asking.
 
 Each resumed Claude Code or Codex session gets a first message, so you do
 not have to visit every pane to tell it what happened. By default it says
@@ -148,6 +160,12 @@ quotes at its pane's prompt without running it (commands whose exact form
 is unknown included). Delete the quotes to run one, or run
 `rexsnap restore` to start all the exact ones. Queued lines leave out the
 first message; the later `rexsnap restore` sends it.
+
+Several Codex panes in one folder that share a background Codex server are
+told apart by the pane title, which Codex sets to `<thread name> | <folder>`,
+and failing that by matching the pane's screen text against each thread's
+messages. A pane whose thread still cannot be told gets a note at its
+prompt instead of a command.
 
 `restore` types a command only into a pane whose shell is idle, never twice
 for one agent session, and never while that session still runs on this

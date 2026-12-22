@@ -39,7 +39,10 @@ from tmux2rex.procs import ProcessTable, strip_ansi, tail
 from tmux2rex.scan import SHELLS, add_resume, describe
 from tmux2rex.start import _claude_record_pids, _session_refs, still_running
 
-STATE_DIR = Path.home() / ".local" / "state" / "rexsnap"
+# REXSNAP_STATE_DIR moves it (tests run the CLI against a throwaway server).
+STATE_DIR = Path(
+    os.environ.get("REXSNAP_STATE_DIR") or Path.home() / ".local" / "state" / "rexsnap"
+)
 KEEP = 50  # snapshots kept; older ones are deleted by save
 SETTLE_S = 10.0  # how long restore waits for busy-looking shells
 IDLE_CHECKS = 3  # checks in a row a shell must look idle
@@ -71,6 +74,15 @@ def block_process(rex: Rex, sess: str, block: str) -> dict | None:
         return _json(rex, "block", "call", "-s", sess, "-b", block, "process")
     except (RuntimeError, ValueError):
         return None
+
+
+def block_title(rex: Rex, sess: str, block: str) -> str | None:
+    """A terminal block's title (rex block call title), or None."""
+    try:
+        title = _json(rex, "block", "call", "-s", sess, "-b", block, "title")
+    except (RuntimeError, ValueError):
+        return None
+    return title.get("title") if isinstance(title, dict) else None
 
 
 def shell_pid(proc: dict, procs: ProcessTable) -> int | None:
@@ -213,10 +225,14 @@ def save(rex: Rex, cfg: Config, out: Path | None = None) -> tuple[Path, dict]:
                     if e["terminal"] and root:
                         e.update(describe(root, procs, cfg))
                         if e["agent"] == "codex" and not e["session_id"]:
-                            # The status line names the TUI's folder, which
-                            # tells apart threads of a shared Codex server.
+                            # Threads of a shared Codex server are told apart
+                            # by the title Codex sets (<name> | <folder>), the
+                            # folder in its status line, and the screen text.
                             text = rex.capture(s["session_id"], b["block_id"])
-                            e["tail_plain"] = tail(strip_ansi(text or ""), 40)
+                            e["tail_plain"] = tail(strip_ansi(text or ""), 200)
+                            e["title"] = block_title(
+                                rex, s["session_id"], b["block_id"]
+                            )
                     else:
                         e.update(agent=None, processes=[], resume=None)
                     blocks.append(e)

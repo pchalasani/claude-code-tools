@@ -7,19 +7,21 @@ import json
 import sys
 from pathlib import Path
 
-from tmux2rex import __version__
+from tmux2rex import __version__, snappick
 from tmux2rex.build import Rex
 from tmux2rex.config import load
-from tmux2rex.rexsnap import STATE_DIR, latest, restore, save
+from tmux2rex.rexsnap import latest, restore, save
 
 EPILOG = """\
 typical use:
   rexsnap save                 # before restarting the Rex server (read-only)
-  rexsnap restore --dry-run    # after it: what would be resumed where
+  rexsnap restore              # after it: pick a snapshot, check, resume
+  rexsnap restore --dry-run    # what would be resumed where
   rexsnap restore --queue      # or: leave each command, quoted, in its pane
-  rexsnap restore              # resume each agent in its own pane
+  rexsnap list                 # numbered snapshots; rexsnap restore 3 picks one
 
-Snapshots live in ~/.local/state/rexsnap/ (newest is used by default).
+Snapshots live in ~/.local/state/rexsnap/. A plain restore uses the newest
+one from before the server last started (marked * in the list).
 Settings (agent accounts): ~/.config/tmux2rex/config.toml.
 """
 
@@ -58,37 +60,75 @@ def cmd_save(a: argparse.Namespace, rex: Rex) -> int:
     return 0
 
 
+def _interactive(a: argparse.Namespace) -> bool:
+    return not a.json and not a.yes and sys.stdin.isatty() and sys.stdout.isatty()
+
+
 def cmd_restore(a: argparse.Namespace, rex: Rex) -> int:
-    path = Path(a.snapshot) if a.snapshot else latest(rex)
+    ask = _interactive(a)
+    if a.snapshot:
+        path = snappick.resolve(rex, a.snapshot)
+    elif ask:
+        chosen = snappick.choose(rex, sys.stdin, sys.stdout)
+        if chosen is None:
+            return 0
+        path = chosen
+    else:
+        path = latest(rex)
     snap = json.loads(path.read_text())
     only = [s for s in (a.sessions or "").split(",") if s]
     prompt = "" if a.no_prompt else a.prompt
-    res = restore(rex, snap, load(a.config), only, a.dry_run, a.queue, prompt)
+    cfg = load(a.config)
+    if ask and not a.dry_run:
+        # Show what would happen, and type nothing until the user agrees.
+        plan = restore(rex, snap, cfg, only, True, a.queue, prompt)
+        _report(plan, path, snap, True, a.queue)
+        if not plan["started"]:
+            return 0
+        sys.stdout.write("go ahead? [y/N] ")
+        sys.stdout.flush()
+        if sys.stdin.readline().strip().lower() not in ("y", "yes"):
+            return 0
+    res = restore(rex, snap, cfg, only, a.dry_run, a.queue, prompt)
     res["snapshot"] = str(path)
     if a.json:
         print(json.dumps(res, indent=1))
         return 0
-    verb = "would " if a.dry_run else ""
-    verb += "queue" if a.queue else "resume"
-    verb += "" if a.dry_run else "d"
+    _report(res, path, snap, a.dry_run, a.queue)
+    return 0
+
+
+def _report(res: dict, path: Path, snap: dict, dry_run: bool, queue: bool) -> None:
+    verb = "would " if dry_run else ""
+    verb += "queue" if queue else "resume"
+    verb += "" if dry_run else "d"
     print(f"snapshot {path} ({snap['created']})")
     if res["prompt"]:
         print(f"first message for each resumed agent: {res['prompt']}")
     for s in res["rebuilt"]:
-        print(f"  {'would rebuild' if a.dry_run else 'rebuilt'} session {s}")
+        print(f"  {'would rebuild' if dry_run else 'rebuilt'} session {s}")
     for x in res["started"]:
         print(f"  {verb} {x['pane']}: {x['command']}")
     for x in res["skipped"]:
         print(f"  SKIPPED {x['pane']}: {x['why']}\n      {x['command']}")
     for n in res["notes"]:
         print(f"  note: {n}")
-    return 0
 
 
 def cmd_list(a: argparse.Namespace, rex: Rex) -> int:
-    for p in sorted(STATE_DIR.glob("snap-*.json"))[-a.n :]:
-        snap = json.loads(p.read_text())
-        print(f"{p}  ({len(snap['sessions'])} sessions)")
+    found = list(enumerate(snappick.entries(rex), 1))[: a.n]
+    if a.json:
+        rows = [
+            {"n": i, "snapshot": str(e.path), "saves": len(e.paths), "first": e.first,
+             "last": e.last, "sessions": e.sessions, "agents": e.agents,
+             "resumable": e.resumable, "by_hand": e.by_hand,
+             "before_restart": e.before_restart, "default": e.default}
+            for i, e in found
+        ]
+        print(json.dumps({"ran": True, "snapshots": rows}, indent=1))
+        return 0
+    print("\n".join(snappick.table(found)))
+    print("* = what a plain rexsnap restore uses; rexsnap restore N picks entry N")
     return 0
 
 
@@ -111,8 +151,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--stdout", action="store_true",
                    help="print the snapshot as JSON instead; keep no file")
     p = sub.add_parser("restore", help="resume saved agents in their panes")
-    p.add_argument("snapshot", nargs="?", help="snapshot file (default: newest)")
+    p.add_argument(
+        "snapshot",
+        nargs="?",
+        help="a number from rexsnap list, part of a file name (1221-1857), or a "
+        "path; in a terminal, left out, a menu offers the newest ones",
+    )
     p.add_argument("--sessions", help="only these session labels (comma-separated)")
+    p.add_argument(
+        "-y", "--yes", action="store_true",
+        help="no menu and no question: the default snapshot, at once",
+    )
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="change nothing")
     mode.add_argument(

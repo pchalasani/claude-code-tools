@@ -447,3 +447,88 @@ def test_prune_keeps_the_last_snapshot_of_each_server_start(monkeypatch, tmp_pat
     # The newest three, and the last one taken before the restart.
     assert left == [f"snap-2026010{i}-000000.json" for i in (3, 5, 6, 7)]
 
+
+
+@e2e
+def test_snapshot_menu_merges_repeats_and_takes_short_names(sandbox, capsys):
+    import io
+
+    from tmux2rex import rexsnap, snappick, snapcli
+
+    sb = sandbox
+    a, b, marker = _setup(sb)
+    d = rexsnap.STATE_DIR
+    d.mkdir(parents=True, exist_ok=True)
+    save(sb.rex, Config(), d / "snap-20261221-185000.json")
+    save(sb.rex, Config(), d / "snap-20261221-185735.json")  # a repeat
+    sb.crash()
+    sb.start()
+    save(sb.rex, Config(), d / "snap-20261222-081325.json")  # agents gone
+
+    found = snappick.entries(sb.rex)
+    assert [len(e.paths) for e in found] == [1, 2]
+    new, old = found
+    assert not new.before_restart and old.before_restart
+    assert old.default and not new.default
+    assert old.resumable == 1 and new.resumable == 0
+    assert old.path.name == "snap-20261221-185735.json"
+
+    assert snappick.resolve(sb.rex, "2") == old.path
+    assert snappick.resolve(sb.rex, "1222-0813") == new.path
+    with pytest.raises(RuntimeError, match="2 snapshots match"):
+        snappick.resolve(sb.rex, "1221-18")
+    with pytest.raises(RuntimeError, match="1 to 2"):
+        snappick.resolve(sb.rex, "7")
+
+    out = io.StringIO()
+    assert snappick.choose(sb.rex, io.StringIO("\n"), out) == old.path
+    assert "Enter = 2" in out.getvalue() and "(2 saves)" in out.getvalue()
+    assert snappick.choose(sb.rex, io.StringIO("1\n"), out) == new.path
+    assert snappick.choose(sb.rex, io.StringIO("q\n"), out) is None
+    with pytest.raises(RuntimeError, match="not one of"):
+        snappick.choose(sb.rex, io.StringIO("9\n"), out)
+
+    capsys.readouterr()
+    assert snapcli.main(["--server", sb.server, "--rex", REX, "list"]) == 0
+    listed = capsys.readouterr().out
+    assert "*  2" in listed and "before restart" in listed
+    # A number works for restore too (a dry run: nothing is typed).
+    code = snapcli.main(
+        ["--server", sb.server, "--rex", REX, "--json", "restore", "2", "--dry-run"]
+    )
+    res = json.loads(capsys.readouterr().out)
+    assert code == 0 and res["snapshot"] == str(old.path)
+    assert [x["block"] for x in res["started"]] == [a]
+
+
+@e2e
+def test_restore_menu_in_a_real_terminal(sandbox):
+    """The menu and the go-ahead question, answered by keys in a Rex pane."""
+    import sys
+
+    from tmux2rex import rexsnap
+
+    sb = sandbox
+    a, b, marker = _setup(sb)
+    d = rexsnap.STATE_DIR
+    d.mkdir(parents=True, exist_ok=True)
+    save(sb.rex, Config(), d / "snap-20261221-185735.json")
+    sb.crash()
+    sb.start()
+
+    def screen() -> str:
+        return sb.run("capture", "-s", "snap", "-b", b).stdout
+
+    cli = shlex.join(
+        [sys.executable, "-m", "tmux2rex.snapcli", "--rex", REX, "restore", "--queue"]
+    )
+    env = f"REXSNAP_STATE_DIR={shlex.quote(str(d))} REX_SERVER={shlex.quote(sb.server)}"
+    assert _wait(lambda: sb.foreground("snap", b) in ("sh", "zsh", "bash"))
+    sb.run("send", "-s", "snap", "-b", b, f"{env} {cli}\r")
+    assert _wait(lambda: "restore which? [Enter = 1" in screen()), screen()
+    sb.run("send", "-s", "snap", "-b", b, "\r")
+    assert _wait(lambda: "go ahead? [y/N]" in screen()), screen()
+    assert "would queue" in screen()
+    sb.run("send", "-s", "snap", "-b", b, "y\r")
+    assert _wait(lambda: marker in sb.run("capture", "-s", "snap", "-b", a).stdout)
+    assert _wait(lambda: "queued snap/" in screen()), screen()

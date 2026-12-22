@@ -1,0 +1,138 @@
+"""Placing Codex panes that share a background server and a folder."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from tmux2rex import agents, codexmatch
+from tmux2rex.procs import ProcessTable
+
+
+def _thread(home: Path, sid: str, cwd: str, name: str, said: list[str]) -> dict:
+    """A rollout on disk with these messages, as ``rollout_info`` reads it."""
+    day = home / "sessions" / "2026" / "12" / "21"
+    day.mkdir(parents=True, exist_ok=True)
+    f = day / f"rollout-2026-12-21T10-00-00-{sid}.jsonl"
+    lines = [{"type": "session_meta", "payload": {"id": sid, "cwd": cwd}}]
+    for i, text in enumerate(said):
+        user = i % 2 == 0
+        role, kind = ("user", "input_text") if user else ("assistant", "output_text")
+        lines.append(
+            {
+                "type": "response_item",
+                "payload": {
+                    "type": "message",
+                    "role": role,
+                    "content": [{"type": kind, "text": text}],
+                },
+            }
+        )
+    f.write_text("".join(json.dumps(x) + "\n" for x in lines))
+    with (home / "session_index.jsonl").open("a") as fh:
+        fh.write(json.dumps({"id": sid, "thread_name": name}) + "\n")
+    return agents.rollout_info(f, {"id": sid, "cwd": cwd})
+
+
+def _pane(pid: int, title: str = "", screen: list[str] | None = None) -> dict:
+    return {
+        "agent": "codex",
+        "agent_pid": pid,
+        "session_id": None,
+        "pane_current_path": "/repo",
+        "tail_plain": screen or [],
+        "title": title,
+        "key": f"k{pid}",
+    }
+
+
+AUTOCON = [
+    "Watch the autocon inbox and tell me when the reviewers reply.",
+    (
+        "**The Autocon GitHub inbox** is polling every five minutes; nothing new "
+        "from the reviewers yet, and the `#865` feedback watch is still pending."
+    ),
+]
+ELASTIC = [
+    "Check the elastic production cluster health after the upgrade.",
+    (
+        "The elastic-gcp-prod cluster is green again: all 14 shards were "
+        "reallocated and the snapshot repository verified cleanly."
+    ),
+]
+
+
+class TestTitle:
+    def test_name_before_the_folder(self):
+        name = codexmatch.title_name("autocon-repo | farchat")
+        assert name == ("autocon-repo", False)
+        assert codexmatch.title_name("ato-platf... | farchat.elas...") == (
+            "ato-platf",
+            True,
+        )
+        assert codexmatch.title_name("~[farchat]") is None
+        assert codexmatch.title_name(None) is None
+
+    def test_truncated_name_matches_its_start(self, tmp_path):
+        a = _thread(tmp_path, "a1", "/repo", "ato-platforms", [])
+        b = _thread(tmp_path, "b1", "/repo", "autocon-repo", [])
+        assert codexmatch.by_title("ato-platf... | x", [a, b]) == [a]
+        assert codexmatch.by_title("ato-platf | x", [a, b]) == []
+
+
+class TestText:
+    def test_screen_lines_found_in_rollout_messages(self, tmp_path):
+        a = _thread(tmp_path, "a1", "/repo", "autocon-repo", AUTOCON)
+        b = _thread(tmp_path, "b1", "/repo", "elastic-gcp-prod", ELASTIC)
+        # As the TUI draws it: bullets, wrapped lines, markup gone.
+        screen = [
+            "› Watch the autocon inbox and tell me when the reviewers reply.",
+            "• The Autocon GitHub inbox is polling every five minutes; nothing",
+            "  new from the reviewers yet, and the #865 feedback watch is still",
+            "  pending.",
+            "› Ask Codex to do anything",
+        ]
+        assert codexmatch.text_scores(screen, [a, b]) == {"a1": 3, "b1": 0}
+        assert codexmatch.best_by_text(screen, [a, b]) == (a, 3)
+
+    def test_unclear_screen_decides_nothing(self, tmp_path):
+        a = _thread(tmp_path, "a1", "/repo", "x", AUTOCON)
+        b = _thread(tmp_path, "b1", "/repo", "y", AUTOCON)  # the same words
+        screen = AUTOCON[:1] + ["› Ask Codex to do anything"]
+        assert codexmatch.best_by_text(screen, [a, b]) is None
+
+
+class TestAssign:
+    def test_title_then_screen_text_place_three_panes_in_one_folder(self, tmp_path):
+        threads = [
+            _thread(tmp_path, "a1", "/repo", "autocon-repo", AUTOCON),
+            _thread(tmp_path, "b1", "/repo", "elastic-gcp-prod", ELASTIC),
+            _thread(tmp_path, "c1", "/repo", "", ["Unrelated work on the docs site."]),
+        ]
+        cmds = {1: "codex --yolo", 2: "codex --yolo resume", 3: "codex"}
+        procs = ProcessTable({}, cmds, {})
+        panes = [
+            _pane(1, "elastic-gcp-prod | farchat"),
+            _pane(2, "~[farchat]", AUTOCON[1:]),  # no name: its screen decides
+            _pane(3, "~[farchat]"),  # nothing to go on
+        ]
+        # AUTOCON[1] is one long line: wrap it as the TUI does.
+        text = AUTOCON[1]
+        wrapped = [text[i : i + 60] for i in range(0, len(text), 60)]
+        panes[1]["tail_plain"] = ["› " + AUTOCON[0], *wrapped]
+        agents.assign_daemon_threads(panes, procs, threads)
+        assert panes[0]["session_id"] == "b1"
+        assert panes[0]["match"] == "server: thread name in pane title"
+        assert panes[1]["session_id"] == "a1"
+        assert panes[1]["match"].startswith("server: screen")
+        assert panes[2]["session_id"] is None and "error" in panes[2]
+
+    def test_a_name_two_threads_share_falls_back(self, tmp_path):
+        threads = [
+            _thread(tmp_path, "a1", "/repo", "same", []),
+            _thread(tmp_path, "b1", "/repo", "same", []),
+        ]
+        procs = ProcessTable({}, {1: "codex"}, {})
+        pane = _pane(1, "same | farchat")
+        agents.assign_daemon_threads([pane], procs, threads)
+        assert pane["session_id"] is None and "error" in pane
