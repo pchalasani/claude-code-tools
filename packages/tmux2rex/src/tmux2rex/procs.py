@@ -25,6 +25,7 @@ PANE_FIELDS = [
     "window_layout",
     "pane_active",
     "window_active",
+    "pane_title",  # last: Codex sets it to "<thread name> | <folder>"
 ]
 _ANSI = re.compile(r"\x1b\[[0-9;:?]*[A-Za-z]")
 

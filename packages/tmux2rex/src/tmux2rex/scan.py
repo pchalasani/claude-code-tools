@@ -231,6 +231,7 @@ def scan(out_dir: Path, cfg: Config, sessions: set[str] | None = None) -> list[d
         plain = capture(p["pane_id"], colors=False)
         e = {
             **p,
+            "title": p.get("pane_title"),
             "key": key,
             **describe(int(p["pane_pid"]), procs, cfg),
             "scrollback_lines": len(plain.splitlines()),

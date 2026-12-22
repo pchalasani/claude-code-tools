@@ -19,6 +19,9 @@ ELLIPSIS = ("...", "…")
 MIN_LINE = 24  # shorter screen lines are too common to tell threads apart
 MIN_SCORE = 3  # screen lines a thread must contain to be the pane's
 TAIL_BYTES = 4_000_000  # of each rollout read: the recent part is on screen
+# Only the bottom of a pane counts: older scrollback may be another thread
+# the pane showed before.
+SCREEN_LINES = 60
 _MARKUP = re.compile(r"[*`#>│┃|]+")
 _LEAD = re.compile(r"^[\s•›▸◦·\-–—]+")
 _SPACE = re.compile(r"\s+")
@@ -124,13 +127,13 @@ def text_scores(lines: list[str], threads: list[dict]) -> dict[str, int]:
     """How many of the pane's screen lines each thread's messages contain.
 
     Args:
-        lines: The pane's recent screen lines.
+        lines: The pane's text; only its last ``SCREEN_LINES`` count.
         threads: Candidate threads, each with ``session_id`` and ``rollout``.
 
     Returns:
         Session id -> number of screen lines found in that thread.
     """
-    want = screen_lines(lines)
+    want = screen_lines(lines[-SCREEN_LINES:])
     scores = {}
     for t in threads:
         text = rollout_text(t["rollout"]) if want and t.get("rollout") else ""

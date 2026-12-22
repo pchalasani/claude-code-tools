@@ -211,3 +211,23 @@ class TestTitleAndScreenAgree:
 
 def _wrap(text: str, width: int = 60) -> list[str]:
     return [text[i : i + width] for i in range(0, len(text), width)]
+
+
+def test_a_full_title_outranks_a_cut_one(tmp_path):
+    threads = [
+        _thread(tmp_path, "a1", "/repo", "migration api", []),
+        _thread(tmp_path, "b1", "/repo", "", []),
+    ]
+    procs = ProcessTable({}, {1: "codex", 2: "codex"}, {})
+    cut, full = _pane(1, "migration... | repo"), _pane(2, "migration api | repo")
+    agents.assign_daemon_threads([cut, full], procs, threads)
+    assert full["session_id"] == "a1" and cut["session_id"] is None
+
+
+def test_only_the_bottom_of_the_pane_counts(tmp_path):
+    a = _thread(tmp_path, "a1", "/repo", "", AUTOCON)
+    b = _thread(tmp_path, "b1", "/repo", "", ELASTIC)
+    old = ["› " + AUTOCON[0], *_wrap(AUTOCON[1])] * 3  # what it showed before
+    now = ["› " + ELASTIC[0], *_wrap(ELASTIC[1])]
+    screen = old + ["filler line"] * codexmatch.SCREEN_LINES + now
+    assert codexmatch.best_by_text(screen, [a, b])[0] is b

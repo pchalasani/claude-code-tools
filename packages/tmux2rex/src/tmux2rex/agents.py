@@ -276,12 +276,15 @@ def assign_daemon_threads(
         if len(named) == 1 and seen not in (None, named[0]):
             e["error"] = "its title and its screen point at different threads"
         elif len(named) == 1:
-            picks.append((0, 0, i, e, named[0], "server: thread name in pane title"))
+            # A full name in the title outranks one cut short.
+            rank = 1 if (codexmatch.title_name(e.get("title")) or ("", False))[1] else 0
+            how = "server: thread name in pane title"
+            picks.append((rank, 0, i, e, named[0], how))
         elif seen and not fits(e, seen):
             e["error"] = "its title and its screen point at different threads"
         elif seen:
             how = "server: screen shows this thread's messages"
-            picks.append((1, -best[1], i, e, seen, how))
+            picks.append((2, -best[1], i, e, seen, how))
         else:
             guess.append(e)
     for *_, e, t, how in sorted(picks, key=lambda x: x[:3]):
