@@ -238,6 +238,47 @@ def indent_continuation(text: str, indent: str = "   ") -> str:
     return '\n'.join(result)
 
 
+IMAGE_TYPES = ("input_image", "image")
+IMAGE_PLACEHOLDER = "[Image]"
+
+
+def _render_tool_output(output: object) -> str:
+    """Render Codex content arrays without dumping embedded images.
+
+    Older rollouts store a JSON envelope in a string. Keep arbitrary
+    command output (including JSON arrays printed by a command) literal.
+    """
+    if isinstance(output, str):
+        try:
+            envelope = json.loads(output)
+        except json.JSONDecodeError:
+            return output
+        if isinstance(envelope, dict):
+            output = envelope.get("output", output)
+    elif isinstance(output, dict):
+        output = output.get("output", output)
+
+    if not isinstance(output, list):
+        return str(output) if output else ""
+
+    parts = []
+    for block in output:
+        if not isinstance(block, dict):
+            parts.append(str(block))
+            continue
+        kind = block.get("type")
+        if kind in IMAGE_TYPES:
+            parts.append(IMAGE_PLACEHOLDER)
+        elif kind in ("input_text", "output_text", "text") and isinstance(
+            block.get("text"), str
+        ):
+            parts.append(block["text"])
+        else:
+            # Keep unfamiliar tool content visible rather than dropping it.
+            parts.append(str(block))
+    return "\n".join(parts)
+
+
 def export_session_to_markdown(
     session_file: Path,
     output_file: TextIO,
@@ -312,6 +353,11 @@ def export_session_to_markdown(
                         continue
 
                     block_type = content_block.get("type")
+                    if role == "user" and block_type in IMAGE_TYPES:
+                        output_file.write(f"> {IMAGE_PLACEHOLDER}\n\n")
+                        stats["user_messages"] += 1
+                        continue
+
                     text = content_block.get("text", "").strip()
 
                     # USER TEXT MESSAGE (input_text)
@@ -375,49 +421,10 @@ def export_session_to_markdown(
                 stats["tool_calls"] += 1
 
             # Process FUNCTION_CALL_OUTPUT type
-            elif payload_type == "function_call_output":
-                output = payload.get("output", "")
-
-                # Parse output if it's a JSON string
-                try:
-                    if isinstance(output, str):
-                        output_dict = json.loads(output)
-                        actual_output = output_dict.get("output", output)
-                    else:
-                        actual_output = output
-                except:
-                    actual_output = output
-
-                # Format with hooked arrow and indented continuation
-                if not actual_output:
-                    output_file.write("  ⎿  (No content)\n\n")
-                else:
-                    text = str(actual_output)
-                    indented = indent_continuation(text, indent="     ")
-                    output_file.write(f"  ⎿  {indented}\n\n")
-                stats["tool_results"] += 1
-
-            # Process CUSTOM_TOOL_CALL_OUTPUT type
-            elif payload_type == "custom_tool_call_output":
-                output = payload.get("output", "")
-
-                # Parse output if it's a JSON string
-                try:
-                    if isinstance(output, str):
-                        output_dict = json.loads(output)
-                        actual_output = output_dict.get("output", output)
-                    else:
-                        actual_output = output
-                except:
-                    actual_output = output
-
-                # Format with hooked arrow and indented continuation
-                if not actual_output:
-                    output_file.write("  ⎿  (No content)\n\n")
-                else:
-                    text = str(actual_output)
-                    indented = indent_continuation(text, indent="     ")
-                    output_file.write(f"  ⎿  {indented}\n\n")
+            elif payload_type in ("function_call_output", "custom_tool_call_output"):
+                text = _render_tool_output(payload.get("output")) or "(No content)"
+                indented = indent_continuation(text, indent="     ")
+                output_file.write(f"  ⎿  {indented}\n\n")
                 stats["tool_results"] += 1
 
             # Skip other types (reasoning, event_msg, session_meta, turn_context, etc.)
