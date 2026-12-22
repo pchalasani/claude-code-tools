@@ -231,3 +231,15 @@ def test_only_the_bottom_of_the_pane_counts(tmp_path):
     now = ["› " + ELASTIC[0], *_wrap(ELASTIC[1])]
     screen = old + ["filler line"] * codexmatch.SCREEN_LINES + now
     assert codexmatch.best_by_text(screen, [a, b])[0] is b
+
+
+def test_two_cut_titles_the_screen_decides(tmp_path):
+    threads = [
+        _thread(tmp_path, "a1", "/repo", "migration api", AUTOCON),
+        _thread(tmp_path, "b1", "/repo", "", []),
+    ]
+    procs = ProcessTable({}, {1: "codex", 2: "codex"}, {})
+    blank = _pane(1, "migration... | repo")
+    shows = _pane(2, "migration... | repo", ["› " + AUTOCON[0], *_wrap(AUTOCON[1])])
+    agents.assign_daemon_threads([blank, shows], procs, threads)
+    assert shows["session_id"] == "a1" and blank["session_id"] is None
