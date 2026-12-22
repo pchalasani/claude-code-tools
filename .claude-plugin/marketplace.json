@@ -46,6 +46,11 @@
       "description": "Install and set up voxtype \u2014 local on-device voice dictation for macOS"
     },
     {
+      "name": "tmux2rex",
+      "source": "./plugins/tmux2rex",
+      "description": "Move tmux sessions into Rex: same layout, recent scrollback, agent resume commands queued"
+    },
+    {
       "name": "msg",
       "source": "./plugins/msg",
       "description": "Inter-agent communication for Claude Code and Codex CLI sessions via threads and messages"

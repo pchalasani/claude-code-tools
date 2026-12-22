@@ -112,6 +112,7 @@ export default defineConfig({
               slug: "tools/github-wake",
             },
             { label: "rexpane", slug: "tools/rexpane" },
+            { label: "tmux2rex", slug: "tools/tmux2rex" },
             {
               label: "voxtype",
               collapsed: false,

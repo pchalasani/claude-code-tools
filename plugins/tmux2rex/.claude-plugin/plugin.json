@@ -1,0 +1,8 @@
+{
+  "name": "tmux2rex",
+  "version": "0.1.0",
+  "description": "Move tmux sessions into Rex: same layout, recent scrollback, and Claude Code / Codex resume commands queued at each prompt",
+  "author": {
+    "name": "pchalasani"
+  }
+}
