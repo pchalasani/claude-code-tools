@@ -163,14 +163,18 @@ def _when(created: str) -> str:
 
 def table(rows: list[tuple[int, Entry]]) -> list[str]:
     """Numbered entries as lines; ``*`` marks what a plain restore uses."""
-    out = ["    #  saved                     sessions  agents  resumable  by hand"]
+    head = "saved" + " " * 27 + "sessions  agents  resumable  by hand"
+    out = ["    #  " + head]
     for i, e in rows:
         when = _when(e.first)
         if len(e.paths) > 1:
-            when += "-" + _when(e.last)[-5:] + f" ({len(e.paths)} saves)"
+            end = _when(e.last)
+            # The time alone when both saves fall on the same day.
+            when += "-" + (end[-5:] if end[:6] == when[:6] else end)
+            when += f" ({len(e.paths)} saves)"
         note = "before restart" if e.before_restart else "this server run"
         out.append(
-            f"  {'*' if e.default else ' '} {i:>2}  {when:<25} {e.sessions:>8}"
+            f"  {'*' if e.default else ' '} {i:>2}  {when:<31} {e.sessions:>8}"
             f"  {e.agents:>6}  {e.resumable:>9}  {e.by_hand:>7}  {note}"
         )
     return out

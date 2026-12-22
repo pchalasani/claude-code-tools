@@ -258,40 +258,37 @@ def assign_daemon_threads(
             e["error"] = f"resume {arg}: thread not open"
         else:
             later.append(e)
-    # The title names the thread outright, so it goes before the guesses,
-    # and is matched against every thread: a pane whose named thread another
-    # pane already holds stays unplaced rather than taking a different one.
-    rest = []
-    for e in later:
-        named = codexmatch.by_title(e.get("title"), threads)
-        if len(named) == 1 and named[0]["session_id"] in claimed:
-            e["error"] = f"thread {named[0]['name']!r} in its title is in another pane"
-        elif len(named) == 1:
-            take(e, named[0], "server: thread name in pane title")
-        else:
-            rest.append(e)
-
     def fits(e: dict, t: dict) -> bool:
         """Not ruled out by the title: a thread with another known name."""
         return codexmatch.title_allows(e.get("title"), t)
 
-    # Next, the screen text: stronger than the folder guesses below. Each
-    # pane picks its best thread against all of them (claimed ones too, so a
-    # weaker match never stands in for a taken one); the clearest matches
-    # claim first, and a pane whose best thread is taken stays an error.
+    # The title names the thread, and the screen shows its messages; both are
+    # read against every thread (claimed ones too, so a weaker match never
+    # stands in for a taken one) and must agree. Title matches claim first,
+    # then the clearest screen matches; a pane whose thread another pane
+    # holds, or whose title and screen disagree, stays an error. Only panes
+    # with neither signal go on to the folder guesses below.
     picks, guess = [], []
-    for i, e in enumerate(rest):
-        lines = e.get("tail_plain") or []
-        best = codexmatch.best_by_text(lines, [t for t in threads if fits(e, t)])
-        if best:
-            picks.append((best[1], i, e, best[0]))
+    for i, e in enumerate(later):
+        named = codexmatch.by_title(e.get("title"), threads)
+        best = codexmatch.best_by_text(e.get("tail_plain") or [], threads)
+        seen = best[0] if best else None
+        if len(named) == 1 and seen not in (None, named[0]):
+            e["error"] = "its title and its screen point at different threads"
+        elif len(named) == 1:
+            picks.append((0, 0, i, e, named[0], "server: thread name in pane title"))
+        elif seen and not fits(e, seen):
+            e["error"] = "its title and its screen point at different threads"
+        elif seen:
+            how = "server: screen shows this thread's messages"
+            picks.append((1, -best[1], i, e, seen, how))
         else:
             guess.append(e)
-    for _, _, e, t in sorted(picks, key=lambda x: (-x[0], x[1])):
+    for *_, e, t, how in sorted(picks, key=lambda x: x[:3]):
         if t["session_id"] in claimed:
-            e["error"] = "its screen shows a thread that is in another pane"
+            e["error"] = "its thread is in another pane"
         else:
-            take(e, t, "server: screen shows this thread's messages")
+            take(e, t, how)
     for e in guess:
         free = [t for t in threads if t["session_id"] not in claimed and fits(e, t)]
         same = [t for t in free if t["cwd"] == e["pane_current_path"]]

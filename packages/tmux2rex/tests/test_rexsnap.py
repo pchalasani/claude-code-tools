@@ -545,3 +545,16 @@ def test_restore_starts_only_the_approved_panes(sandbox):
     assert not res["started"]
     assert res["skipped"][0]["why"] == "not in the plan you approved"
     assert sb.foreground("snap", a) in ("sh", "zsh", "bash")
+
+
+def test_a_range_across_midnight_shows_both_dates():
+    from tmux2rex.snappick import Entry, table
+
+    e = Entry(
+        paths=[Path("a"), Path("b")],
+        first="2026-12-21T23:55:00-0500",
+        last="2026-12-22T00:05:00-0500",
+    )
+    assert "Dec 21 23:55-Dec 22 00:05 (2 saves)" in table([(1, e)])[1]
+    e.last = "2026-12-21T23:59:00-0500"
+    assert "Dec 21 23:55-23:59 (2 saves)" in table([(1, e)])[1]

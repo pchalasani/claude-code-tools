@@ -35,7 +35,8 @@ def title_name(title: str | None) -> tuple[str, bool] | None:
     """
     if not title or TITLE_SEP not in title:
         return None
-    name = title.split(TITLE_SEP, 1)[0].strip()
+    # The folder comes last and has no separator; a thread name may.
+    name = title.rsplit(TITLE_SEP, 1)[0].strip()
     for mark in ELLIPSIS:
         if name.endswith(mark):
             name = name[: -len(mark)].rstrip()

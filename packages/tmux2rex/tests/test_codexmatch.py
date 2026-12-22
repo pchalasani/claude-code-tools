@@ -188,3 +188,26 @@ class TestFailClosed:
         agents.assign_daemon_threads([first, second], procs, threads)
         assert first["session_id"] == "a1"
         assert second["session_id"] is None
+
+
+class TestTitleAndScreenAgree:
+    def test_a_title_the_screen_contradicts_decides_nothing(self, tmp_path):
+        threads = [
+            _thread(tmp_path, "a1", "/repo", "migration api", []),
+            _thread(tmp_path, "b1", "/repo", "", ELASTIC),  # name not indexed yet
+        ]
+        procs = ProcessTable({}, {1: "codex"}, {})
+        screen = ["› " + ELASTIC[0], *_wrap(ELASTIC[1])]
+        pane = _pane(1, "migration... | repo", screen)
+        agents.assign_daemon_threads([pane], procs, threads)
+        assert pane["session_id"] is None and "disagree" not in pane["error"]
+        assert "different threads" in pane["error"]
+
+    def test_a_name_with_the_separator_in_it(self, tmp_path):
+        a = _thread(tmp_path, "a1", "/repo", "api", [])
+        b = _thread(tmp_path, "b1", "/repo", "api | db", [])
+        assert codexmatch.by_title("api | db | repo", [a, b]) == [b]
+
+
+def _wrap(text: str, width: int = 60) -> list[str]:
+    return [text[i : i + width] for i in range(0, len(text), width)]
