@@ -176,6 +176,7 @@ def best_by_text(lines: list[str], threads: list[dict]) -> tuple[dict, int] | No
 
     Clearly means at least ``MIN_SCORE`` lines and at least twice as many as
     any other thread, so two threads on the same work do not get mixed up.
+    See ``screen_unclear`` for a screen that matches but not clearly.
     """
     scores = text_scores(lines, threads)
     ranked = sorted(threads, key=lambda t: scores[t["session_id"]], reverse=True)
@@ -186,3 +187,13 @@ def best_by_text(lines: list[str], threads: list[dict]) -> tuple[dict, int] | No
     if top >= MIN_SCORE and top >= 2 * second:
         return ranked[0], top
     return None
+
+
+def screen_unclear(lines: list[str], threads: list[dict]) -> bool:
+    """True if the screen matches some thread well but none clearly: then
+    it rules out the weaker signals (title, folder), which could pick a
+    thread the screen does not show at all."""
+    scores = text_scores(lines, threads)
+    return max(scores.values(), default=0) >= MIN_SCORE and not best_by_text(
+        lines, threads
+    )

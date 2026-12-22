@@ -279,6 +279,9 @@ def assign_daemon_threads(
         if screen is None:
             screen = (e.get("tail_plain") or [])[-codexmatch.SCREEN_LINES :]
         best = codexmatch.best_by_text(screen, threads) if screen else None
+        if not best and screen and codexmatch.screen_unclear(screen, threads):
+            e["error"] = "its screen matches more than one thread"
+            continue
         named = codexmatch.by_title(e.get("title"), threads)
         if best:
             how = "server: screen shows this thread's messages"

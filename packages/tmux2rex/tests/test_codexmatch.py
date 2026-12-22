@@ -328,3 +328,13 @@ def test_a_failed_screen_capture_is_no_evidence(tmp_path):
     pane["screen"] = []  # the capture failed: old text must not decide
     agents.assign_daemon_threads([pane], procs, [a, b])
     assert pane["session_id"] == "a1"
+
+
+def test_a_screen_matching_two_threads_rules_out_the_title(tmp_path):
+    a = _thread(tmp_path, "a1", "/repo", "", AUTOCON)
+    b = _thread(tmp_path, "b1", "/repo", "", AUTOCON)  # the same work
+    c = _thread(tmp_path, "c1", "/repo", "stale name", [])
+    procs = ProcessTable({}, {1: "codex"}, {})
+    pane = _pane(1, "stale name | repo", ["› " + AUTOCON[0], *_wrap(AUTOCON[1])])
+    agents.assign_daemon_threads([pane], procs, [a, b, c])
+    assert pane["session_id"] is None and "more than one" in pane["error"]
