@@ -23,7 +23,11 @@ MIN_SCORE = 3  # screen lines a thread must contain to be the pane's
 # Only the bottom of a pane counts: older scrollback may be another thread
 # the pane showed before.
 SCREEN_LINES = 60
-_MARKUP = re.compile(r"[*`#>│┃|]+")
+# Inline markup the TUI draws as styling: dropped with no space left behind,
+# so "**billing**." reads "billing." as on screen. Rules and table bars
+# separate words, so they become spaces.
+_MARKUP = re.compile(r"[*`#>]+")
+_BARS = re.compile(r"[│┃|]+")
 _LEAD = re.compile(r"^[\s•›▸◦·\-–—]+")
 _SPACE = re.compile(r"\s+")
 
@@ -85,7 +89,7 @@ def title_allows(title: str | None, thread: dict) -> bool:
 def norm(text: str) -> str:
     """Text as both the screen and a rollout show it: no markup, bullets,
     case or repeated spaces."""
-    text = _MARKUP.sub(" ", _LEAD.sub("", text))
+    text = _BARS.sub(" ", _MARKUP.sub("", _LEAD.sub("", text)))
     return _SPACE.sub(" ", text).strip().lower()
 
 

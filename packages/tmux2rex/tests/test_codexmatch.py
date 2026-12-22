@@ -265,3 +265,21 @@ def test_a_clear_screen_beats_a_cut_title_it_does_not_back(tmp_path):
     shows = _pane(2, "~[repo]", ["› " + AUTOCON[0], *_wrap(AUTOCON[1])])
     agents.assign_daemon_threads([cut, shows], procs, threads)
     assert shows["session_id"] == "a1" and cut["session_id"] is None
+
+
+def test_markup_next_to_punctuation_reads_as_on_screen():
+    assert codexmatch.norm("The deploy finished for **billing**.") == (
+        "the deploy finished for billing."
+    )
+    line = "• Ran `make test` | all green"
+    assert codexmatch.norm(line) == "ran make test all green"
+
+
+def test_a_name_is_only_taken_from_its_own_index_record(tmp_path):
+    home = tmp_path / ".codex"
+    home.mkdir()
+    (home / "session_index.jsonl").write_text(
+        json.dumps({"id": "a1", "thread_name": "real"}) + "\n"
+        + json.dumps({"id": "b1", "thread_name": "Investigate a1"}) + "\n"
+    )
+    assert agents.codex_name(home, "a1") == "real"

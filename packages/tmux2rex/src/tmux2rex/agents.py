@@ -116,9 +116,12 @@ def codex_name(home: Path, sid: str | None) -> str | None:
         for raw in index.read_text().splitlines():
             if sid in raw:
                 try:
-                    name = json.loads(raw).get("thread_name", name)
+                    rec = json.loads(raw)
                 except ValueError:
                     continue
+                # The id must be the record's own, not text in another name.
+                if rec.get("id") == sid:
+                    name = rec.get("thread_name", name)
     return name
 
 
