@@ -175,3 +175,26 @@ interactive terminal shows a numbered Rich table. Enter `q`, press Ctrl-C, or
 send end-of-input to cancel without changing anything. Non-terminal and JSON
 modes list the ambiguity and exit nonzero instead of prompting. See
 [Resolve](./resolve/) for the complete command list and match precedence.
+
+## Paginated Codex sessions
+
+Codex 0.171 and later can store a long session as a
+chain of rollout files: a base rollout
+(`rollout-<ts>-<id>.jsonl`) plus segment files
+(`rollout-<ts>-<id>_<segment>.jsonl`), each continuing
+from a recorded point in the file before it.
+
+`aichat` treats such a paginated session as one
+session. The base file is its handle, and listings
+and search results show only the base. Commands that
+read the history follow the whole chain, so search
+(the index and the TUI's full-session view), export,
+info, trim, smart-trim, rollover, port, copy, clone,
+delete and move-account all see the complete session.
+If a link in the chain is missing or inconsistent,
+the command fails with an error naming the file
+instead of reading a partial history.
+
+The exception is `aichat move`, which refuses
+paginated sessions (see the
+[Move action](./actions/#move-action)).

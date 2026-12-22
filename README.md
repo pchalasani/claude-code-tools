@@ -144,8 +144,8 @@ npx skills add pchalasani/claude-code-tools -s voxtype-install
 </td>
 <td align="center">
 <a href="https://pchalasani.github.io/claude-code-tools/tools/github-wake/">
-<img src="assets/card-github-watch.svg"
-     alt="github-watch: wake on a GitHub comment" width="200"/>
+<img src="assets/card-github-wake.svg"
+     alt="github-wake: wake on a GitHub comment" width="200"/>
 </a>
 </td>
 <td align="center">
@@ -156,6 +156,58 @@ npx skills add pchalasani/claude-code-tools -s voxtype-install
 <td align="center">
 <a href="https://pchalasani.github.io/claude-code-tools/plugins-detail/visual-brief/">
 <img src="assets/card-visual-brief.svg" alt="Visual Brief" width="200"/>
+</a>
+</td>
+</tr>
+<tr>
+<td align="center">
+<a href="https://pchalasani.github.io/claude-code-tools/tools/tmux2rex/">
+<img src="assets/card-tmux2rex.svg"
+     alt="tmux2rex: move tmux to Rex, restore after a crash" width="200"/>
+</a>
+</td>
+<td align="center">
+<a href="https://pchalasani.github.io/claude-code-tools/tools/jev-prose/">
+<img src="assets/card-jev-prose.svg"
+     alt="jev-prose: catch AI-isms as you write" width="200"/>
+</a>
+</td>
+<td align="center">
+<a href="https://pchalasani.github.io/claude-code-tools/plugins-detail/writing/">
+<img src="assets/card-writing.svg"
+     alt="writing plugin: prose style and de-AI skills" width="200"/>
+</a>
+</td>
+<td align="center">
+<a href="https://pchalasani.github.io/claude-code-tools/plugins-detail/workflow/">
+<img src="assets/card-workflow.svg"
+     alt="workflow plugin" width="200"/>
+</a>
+</td>
+</tr>
+<tr>
+<td align="center">
+<a href="https://pchalasani.github.io/claude-code-tools/plugins-detail/dynamic-workflow/">
+<img src="assets/card-dynamic-workflow.svg"
+     alt="dynamic-workflow: durable parallel Codex workers" width="200"/>
+</a>
+</td>
+<td align="center">
+<a href="https://pchalasani.github.io/claude-code-tools/plugins-detail/langroid/">
+<img src="assets/card-langroid.svg"
+     alt="langroid plugin" width="200"/>
+</a>
+</td>
+<td align="center">
+<a href="https://pchalasani.github.io/claude-code-tools/integrations/local-llms/">
+<img src="assets/card-local-llms.svg"
+     alt="local LLMs" width="200"/>
+</a>
+</td>
+<td align="center">
+<a href="https://pchalasani.github.io/claude-code-tools/guides/zsh-setup/">
+<img src="assets/card-zsh-setup.svg"
+     alt="zsh setup" width="200"/>
 </a>
 </td>
 </tr>

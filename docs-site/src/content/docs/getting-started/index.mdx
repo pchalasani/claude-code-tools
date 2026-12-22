@@ -100,10 +100,13 @@ Core commands include:
 |---------|-------------|
 | [`aichat`](/claude-code-tools/tools/aichat/) | Session continuation without compaction, full-text search (for humans and agents) |
 | [`tmux-cli`](/claude-code-tools/tools/tmux-cli/) | Terminal automation ("Playwright for terminals") |
+| [`amux`](/claude-code-tools/tools/amux/) | Find the agents in your tmux panes and see which one is waiting on you |
+| [`msg`](/claude-code-tools/tools/msg/) | Messages between Claude Code and Codex sessions |
 | [`agent-tunnel`](/claude-code-tools/tools/agent-tunnel/) | Share a live Claude Code session with teammates over Discord or Mattermost (`>share`) |
 | [`github-wake`](/claude-code-tools/tools/github-wake/) | Wake the current session when an existing GitHub issue gets a reply |
 | [`codex-dynamic`][codex-dynamic] | Launch Codex with workflow callbacks |
 | [`codex-server`][codex-server] | Manage the shared Codex app server |
+| [`codex-workflows`][codex-workflows] | List and watch running Codex workflows |
 | [`fix-session`](/claude-code-tools/tools/fix-session/) | Repair broken conversation chains |
 | [`vault`](/claude-code-tools/tools/vault/) | Encrypted `.env` backup and sync |
 | [`env-safe`](/claude-code-tools/tools/env-safe/) | Safe `.env` inspection |
@@ -114,8 +117,19 @@ With the `[gdocs]` extra, you also get:
 |---------|-------------|
 | [`md2gdoc`](/claude-code-tools/integrations/google-docs/) | Convert Markdown to a Google Doc |
 | [`gdoc2md`](/claude-code-tools/integrations/google-docs/) | Convert a Google Doc to Markdown |
+| [`gdoc2docx`](/claude-code-tools/integrations/google-docs/) | Download a Google Doc as `.docx` |
 | [`csv2gsheet`](/claude-code-tools/integrations/google-sheets/) | Upload CSV to a Google Sheet |
 | [`gsheet2csv`](/claude-code-tools/integrations/google-sheets/) | Download a Google Sheet as CSV |
+
+These are installed separately; each page has its install steps:
+
+| Command | Description |
+|---------|-------------|
+| [`voxtype`](/claude-code-tools/tools/voxtype/) | Local voice dictation into any app |
+| [`lmsh`](/claude-code-tools/tools/lmsh/) | Natural-language shell commands |
+| [`tmux2rex`, `rexsnap`](/claude-code-tools/tools/tmux2rex/) | Move tmux sessions to Rex; restore agents after a Rex restart |
+| [`jev-prose`](/claude-code-tools/tools/jev-prose/) | Check prose for AI-writing patterns with Jev |
+| [`visual-brief`](/claude-code-tools/plugins-detail/visual-brief/) | Local browser briefings for long-running agent work |
 
 ## Next Steps
 
@@ -128,3 +142,4 @@ With the `[gdocs]` extra, you also get:
 
 [codex-dynamic]: /claude-code-tools/tools/codex-dynamic/
 [codex-server]: /claude-code-tools/tools/codex-dynamic/#server-controls
+[codex-workflows]: /claude-code-tools/guides/claude-to-codex/

@@ -14,6 +14,6 @@
   </defs>
   <rect width="200" height="100" rx="8" fill="url(#bg)"/>
   <text x="100" y="37" font-family="monospace" font-size="21" font-weight="bold" fill="#ffaa33" text-anchor="middle" filter="url(#glow)">agent-tunnel</text>
-  <text x="100" y="60" font-family="monospace" font-size="14" fill="#ffcc77" text-anchor="middle">Share sessions</text>
-  <text x="100" y="75" font-family="monospace" font-size="14" fill="#ffcc77" text-anchor="middle">over Discord</text>
+  <text x="100" y="60" font-family="monospace" font-size="14" fill="#ffcc77" text-anchor="middle">Share sessions on</text>
+  <text x="100" y="75" font-family="monospace" font-size="14" fill="#ffcc77" text-anchor="middle">Discord, Mattermost</text>
 </svg>

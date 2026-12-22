@@ -526,9 +526,21 @@ cleanup off, when any of the following happens:
 - The model returns empty output, truncated output, or output that
   looks like a chat reply rather than a transcript.
 - The output is much longer than the input, or much shorter and uses
-  words you never said (a reply or summary). A much shorter output made
-  of your own words is kept, so "…, scratch that, hello" can come out as
-  just "Hello."
+  words you never said (a reply or summary).
+- The output drops most of what you said and you said no correction
+  cue. voxtype counts the distinct content words of the take, leaving
+  out fillers, small words such as "the" or "it", and contractions, so
+  dropping "okay, so, you know" or a repeated phrase is not a cut. When
+  the take has four or more content words and the output keeps fewer
+  than 35% of them, voxtype types the raw text, unless the raw take
+  contains a cue: "scratch that" (or "strike", "delete", "cancel",
+  "ignore", "forget" that), "sorry", "I mean", "wait", "actually",
+  "never mind", "rather", "correction", "start over", "let me
+  rephrase", or a "no" followed by another word ("no, the blue one").
+  A "No." that ends a sentence, such as an answer to your own question,
+  is not a cue. So "…, scratch that, hello" can still come out as just
+  "Hello." Spoken number words do not count when the output contains
+  digits.
 - The transcript looks non-English. Either most of its letters are
   non-ASCII (Cyrillic, Greek or Chinese, for example), or, in a take of
   four or more words, at least a quarter are common words of a single

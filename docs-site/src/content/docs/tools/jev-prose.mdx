@@ -1,0 +1,225 @@
+---
+title: "jev-prose — Jev Prose Checks"
+description: >-
+  Check a sentence, paragraph, or short section for narrow editorial patterns
+  with Jev, and get rewrite guidance for each finding.
+---
+
+`jev-prose` checks a short piece of English prose against a versioned bank of
+narrow editorial questions, such as "Does the prose announce that a fact is
+important to note or worth noting before stating it, where deleting that
+announcement would preserve the information?" Each question goes to Jev, a
+decision model that answers with a probability. Questions at or above a threshold become
+findings, each with rewrite guidance.
+
+The CLI only reports. It does not rewrite the text, judge whether a person or a
+model wrote it, or check facts. It never edits the input file.
+
+:::note[Installation]
+`jev-prose` is a separate package in `packages/jev-prose`, not part of the
+`claude-code-tools` package. It has no runtime dependencies and needs
+Python 3.11 or later.
+:::
+
+## Install
+
+It isn't on PyPI yet, so install it from GitHub (or, in a checkout of this
+repository, with `uv tool install ./packages/jev-prose`):
+
+```bash
+uv tool install "git+https://github.com/pchalasani/claude-code-tools#subdirectory=packages/jev-prose"
+jev-prose install-skill --target both
+```
+
+The question bank ships inside the package, so the CLI works from any project.
+The second command is optional. It installs the `jev-prose` writing-loop skill
+globally for Claude Code and Codex, as an alternative to installing the
+[writing plugin](/claude-code-tools/plugins-detail/writing/), which carries the
+same skill.
+
+## Configure a backend
+
+`jev-prose` needs a backend to answer its questions. Set the environment
+variables below in your shell; the CLI never prints their values or writes them
+into reports.
+
+| Backend | How to select it | Credentials |
+|---------|------------------|-------------|
+| Jev on Cloudflare Workers AI (default) | no flag, or `--backend cloudflare` | `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` |
+| TypeSafe API | `--backend typesafe` | `TYPESAFE_API_KEY` |
+| Compatible System One server | `--url https://host/v1/systemone` | `JEV_PROSE_API_KEY` (optional) |
+
+For the Cloudflare default, both values have fallbacks:
+
+- **Account ID.** Without `CLOUDFLARE_ACCOUNT_ID`, the CLI reads `account_id`
+  from the `[cloudflare]` section of the sysone config file,
+  `~/.config/sysone/config.toml` (or the path in `SYSONE_CONFIG`). The ID must be
+  32 hexadecimal characters.
+- **API token.** Without `CLOUDFLARE_API_TOKEN`, the CLI asks an existing
+  Wrangler login for a token (`wrangler auth token`, or `npx wrangler` if it is
+  already installed). It runs Wrangler from an empty temporary directory, so a
+  project's `.env` file or Wrangler config cannot replace the global login.
+
+A `CLOUDFLARE_API_TOKEN` set in the environment always wins over the Wrangler
+login. If it is stale, requests fail with HTTP 401; fix or unset it. Jev on
+Cloudflare uses AI Gateway credit, and HTTP 402 means that balance needs
+attention.
+
+`--model` overrides the model. The default is `typesafe/jev` on Cloudflare and
+`jev-latest` for the other two backends. A `--url` endpoint must be `http://`
+or `https://`; the CLI does not follow redirects, so a redirect fails the check
+instead of sending the prose and key elsewhere. A local compatible server works,
+but its accuracy and probabilities need their own evaluation.
+
+## Check prose
+
+```bash
+jev-prose check paragraph.md > findings.json
+printf '%s\n' 'The worker retries failed requests twice.' | jev-prose check
+jev-prose check draft.txt --profile formal --audience 'API users' --format text
+jev-prose check intro.txt --context outline.txt --voice 'plain, first person'
+```
+
+`check` reads a UTF-8 file, or standard input when the file is omitted or `-`.
+It sends the text, plus any context, audience, and voice, to the backend.
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--profile` | `general` | Question set: `general`, `formal`, or `strict` (see below) |
+| `--context FILE` | none | Surrounding material or the writing task; used as background, not checked |
+| `--audience TEXT` | none | Intended readers |
+| `--voice TEXT` | none | Intended register, which helps avoid false positives |
+| `--threshold N` | `0.9` | Minimum probability for a finding; must be above 0.5 and at most 1 |
+| `--format` | `json` | `json` report, or `text` for a short human-readable summary |
+| `--backend` | `cloudflare` | `cloudflare` or `typesafe` |
+| `--url URL` | none | Explicit compatible `/v1/systemone` endpoint; overrides `--backend` |
+| `--model NAME` | per backend | Model name or version |
+| `--bank FILE` | packaged bank | Alternative JSON question bank |
+| `--batch-size N` | `24` | Questions per request, 1 to 64 |
+| `--workers N` | `4` | Concurrent requests, 1 to 8 |
+| `--timeout SECONDS` | `90` | Per-request timeout, above 0 and at most 300 |
+
+Text is limited to 24,000 characters and context to 8,000. Longer input is an
+error rather than being truncated, so check paragraphs or short sections.
+`--audience` and `--voice` are limited to 1,000 characters each.
+
+### Profiles
+
+The packaged bank has 118 questions:
+
+- `general` (95 questions): shared prose patterns, with exceptions for genre.
+- `formal` (117 questions): the general checks plus technical-prose clarity and
+  register checks. Use it for papers, specifications, and documentation.
+- `strict` (118 questions): the formal checks plus an optional editorial
+  preference, the causal clause-joining use of "so". It is a style preference,
+  not an authorship signal.
+
+The prompt asks the model to ignore code, verbatim quotations, and deliberate
+examples of a pattern. That is a model judgment, not a parser guarantee. An
+isolated sentence cannot show whole-document repetition or structure, so check
+a completed section again.
+
+## Read the result
+
+| Exit code | Meaning |
+|-----------|---------|
+| `0` | The check completed with no findings |
+| `1` | The check completed with findings |
+| `2` | Error: invalid input, configuration, or an incomplete or failed backend response |
+
+An exit code of 1 is a successful check, not a failure. Before trusting any JSON
+report, require `ran` to be `true`, `ok` to be `true`, and `answered` to equal
+`expected`. `ok` means the check succeeded, not that the prose is clean. A
+missing answer, a malformed probability, or a model that changes between
+batches makes the whole check fail with exit 2; questions are never silently
+dropped or retried. Command-line syntax errors come from argparse on standard
+error, also with exit 2, and produce no JSON report.
+
+A JSON report contains:
+
+- `status`: `clean`, `findings`, or `error` (with an `error` message).
+- `findings`: each flagged question with its `id`, `title`, `question`,
+  `guidance`, and `probability`, highest probability first.
+- `judgments`: every selected question's `id`, `probability`, and `flagged`.
+- `expected`, `answered`, and `requests`: question and request counts.
+- Reproducibility fields: `bank_version`, `bank_sha256`, `prompt_version`,
+  `prompt_sha256`, `model`, `profile`, `threshold`, and `text_sha256`.
+- `usage`: the backend's usage data for each request.
+
+The report does not contain the input prose, and the CLI writes no report files
+on its own. `--format text` prints the status line and one entry per finding
+with its guidance.
+
+## Inspect or replace the question bank
+
+```bash
+jev-prose questions > question-bank.json
+jev-prose questions --bank my-bank.json
+```
+
+`questions` prints the bank and its SHA-256 hash without calling a model. Use
+`--bank` with either command to load another bank. Before any inference, the CLI
+checks that the bank has a string `version` and a nonempty `questions` list, and
+that each question has:
+
+- a unique `id` of lowercase letters, digits, and hyphens, starting with a
+  letter;
+- nonempty `title`, `question`, and `guidance` strings;
+- a `scope` of `sentence`, `paragraph`, or `document`;
+- a nonempty `profiles` list drawn from `general`, `formal`, and `strict`;
+- a nonempty `sources` list.
+
+The `formal` profile selects questions tagged `general` or `formal`, and
+`strict` selects all three tags. The provenance of the packaged questions is in
+[`QUESTION-SOURCES.md`][sources].
+
+## Install the skill
+
+```bash
+jev-prose install-skill --target both    # or claude, or codex
+jev-prose install-skill --target codex --force
+```
+
+`install-skill` writes the bundled skill to `skills/jev-prose/SKILL.md` under
+`~/.claude` (or `CLAUDE_CONFIG_DIR`) and `~/.codex` (or `CODEX_HOME`). If a
+different skill already exists at either target, it changes nothing and exits
+2. `--force` replaces it. New sessions discover the installed skill.
+
+## With the writing plugin
+
+The [writing plugin](/claude-code-tools/plugins-detail/writing/) ships the
+same `jev-prose` skill for Claude Code and Codex; install either the plugin or
+the skill above. The skill still needs this CLI and a configured backend.
+
+Ask the agent, for example: "Use jev-prose while writing each paragraph;
+preserve the facts and revise up to three times." The skill then runs a bounded
+loop:
+
+1. Save the draft and run `jev-prose check` with a fixed profile and threshold.
+2. Treat exit 1 as findings. Stop on exit 2, missing output, or an incomplete
+   report, and never call that draft clean.
+3. Weigh each finding against the draft, dismiss flags that do not apply, and
+   revise only the affected prose.
+4. Check again, with at most three revisions and four checks in total. Stop
+   earlier on a clean result, repeated text, or unhelpful feedback.
+
+The skill preserves facts, qualifications, claims, quotations, and the intended
+voice, and it reports any findings that remain. No hook runs it automatically;
+invoke the skill or ask the agent to use it.
+
+## Limitations
+
+- **Editorial flags, not verdicts.** Probabilities are not calibrated
+  measures of bad writing and say nothing about authorship. Review a finding
+  before rewriting.
+- **Missed patterns.** In the recorded smoke test, the checker flagged 8 of 10
+  deliberately problematic passages and 0 of 10 clean ones, with
+  agent-authored labels. It missed some obvious marketing contrasts and
+  assistant chatter. These numbers are not a representative accuracy figure.
+- **Text leaves the machine.** The text and context go to the chosen backend.
+
+See the [package README][readme] and its evaluation notes for the recorded
+results.
+
+[sources]: https://github.com/pchalasani/claude-code-tools/blob/main/packages/jev-prose/QUESTION-SOURCES.md
+[readme]: https://github.com/pchalasani/claude-code-tools/tree/main/packages/jev-prose
