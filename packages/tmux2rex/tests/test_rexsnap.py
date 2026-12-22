@@ -614,5 +614,6 @@ def test_replayed_scrollback_alone_is_not_a_prompt(sandbox):
     # A shell still starting up shows only the replay: not ready.
     assert not wait_ready(sb.rex, "slow", b, None, timeout=3, replayed=2)
     assert not wait_ready(sb.rex, "slow", b, "old two", timeout=2, replayed=2)
+    assert not wait_ready(sb.rex, "slow", b, "$", timeout=2, replayed=2)
     # Without a replay, a steady screen is the prompt.
     assert wait_ready(sb.rex, "slow", b, None, timeout=5, replayed=0)

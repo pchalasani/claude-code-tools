@@ -258,13 +258,16 @@ def _split(
         _split(rex, sess, child, bid, panes, archive, shell, blocks)
 
 
-def _replayed(archive: Path, e: dict) -> int:
-    """How many lines of scrollback ``shell_start`` replays into a pane."""
+def _replayed(archive: Path, e: dict) -> int | None:
+    """How many lines of scrollback ``shell_start`` replays into a pane
+    (none if there is no file), or None if the file cannot be read."""
     tail = archive / "panes" / f"{e['key']}.tail.ansi"
     try:
         return len(strip_ansi(tail.read_text()).rstrip("\n").splitlines())
-    except OSError:
+    except FileNotFoundError:
         return 0
+    except (OSError, UnicodeDecodeError):
+        return None
 
 
 def wait_ready(
@@ -292,7 +295,7 @@ def wait_ready(
         if text is not None:
             new = strip_ansi(text).rstrip("\n").splitlines()[replayed:]
             if pat:
-                if pat.search("\n".join(new[-3:])):
+                if new and pat.search("\n".join(new[-3:])):
                     return True
             else:
                 stable = stable + 1 if text == last and new else 0
@@ -369,7 +372,7 @@ def build_session(
             report["typed"] += 1
             continue
         lines = _replayed(archive, panes[pane_id])
-        if not wait_ready(rex, name, bid, prompt, replayed=lines):
+        if lines is None or not wait_ready(rex, name, bid, prompt, replayed=lines):
             report["prompt_timeouts"].append(panes[pane_id]["key"])
             continue
         rex("send", "-s", name, "-b", bid, quote(cmd))
