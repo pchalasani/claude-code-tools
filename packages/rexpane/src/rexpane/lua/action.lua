@@ -24,7 +24,8 @@ local function rexpane(args)
   for _, a in ipairs(args) do
     argv[#argv + 1] = QUOTE and shell_quote(a) or a
   end
-  local r, err = rex.exec(argv, { timeout = 90 })
+  -- Rex gives an action 30 seconds; stay inside them.
+  local r, err = rex.exec(argv, { timeout = 25 })
   if not r then return nil, err end
   local ok, data = pcall(rex.json.decode, r.stdout or "")
   if not (ok and type(data) == "table" and data.ran == true) then data = nil end
@@ -52,8 +53,9 @@ rex.action{
     if not task then return quiet(why, detail) end
     if task:match("^%s*$") then return end
 
-    -- "--" so a task that starts with a dash isn't read as an option.
-    local res, err = rexpane({ "rank", "--json", "--", task })
+    -- "--" so a task that starts with a dash isn't read as an option. A
+    -- slow model gives way to the words ranker after 15 seconds.
+    local res, err = rexpane({ "rank", "--json", "--deadline", "15", "--", task })
     if not res then error(err, 0) end
 
     local items = {}

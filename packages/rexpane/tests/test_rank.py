@@ -160,3 +160,26 @@ def test_scores_keyed_like_the_listing_are_read() -> None:
 def test_a_top_level_decision_error_is_an_error() -> None:
     with pytest.raises(ValueError):
         sysone_scores({"error": "timeout", "answers": {"p1": {"noul": 0.7}}}, 2)
+
+
+def test_a_stalled_ranker_gives_way_to_words_at_the_deadline():
+    import socket
+    import time
+
+    from rexpane.cli import rank_cards
+
+    # A model endpoint that accepts the request and never answers.
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen()
+    url = f"http://127.0.0.1:{srv.getsockname()[1]}/v1"
+    m = Model(name="test", base_url=url, timeout=120, api_key_env="")
+    cfg = Config(hosts=[Host("moby")], models={"test": m},
+                 ranker=Ranker(kind="llm", model="test"), top=1)
+    t0 = time.monotonic()
+    res, why = rank_cards(cfg, "the hacker news scraper", CARDS, deadline=0.5)
+    assert time.monotonic() - t0 < 5
+    assert res.ranker == "words" and res.matches
+    assert "took over 0.5s" in why
+    assert cfg.ranker.kind == "llm"  # the config itself is left alone
+    srv.close()

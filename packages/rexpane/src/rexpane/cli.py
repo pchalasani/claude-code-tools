@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import math
 import shlex
 import shutil
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -61,17 +63,45 @@ def rank_json(res: Result, error: str | None = None) -> dict:
             "matches": [match_json(m.card, m.score) for m in res.matches]}
 
 
-def rank_cards(cfg: Config, task: str, cards: list[Card]) -> tuple[Result, str | None]:
+def rank_cards(
+    cfg: Config, task: str, cards: list[Card], deadline: float | None = None
+) -> tuple[Result, str | None]:
     """Rank with the configured ranker, falling back to shared words.
 
+    Args:
+        cfg: The config; its ranker is used first.
+        task: What the person needs to do.
+        cards: The cards to rank.
+        deadline: Seconds the configured ranker may take before the words
+            ranker answers instead (none: as long as its own timeouts allow).
+
     Returns:
-        The result and, when the configured ranker failed, why.
+        The result and, when the configured ranker failed or ran out of
+        time, why.
     """
-    try:
+    words = copy.deepcopy(cfg)
+    words.ranker.kind = "words"
+    if cfg.ranker.kind == "words":
         return rank(cfg, task, cards), None
-    except Exception as e:  # noqa: BLE001 - say so, and still answer
-        cfg.ranker.kind = "words"
-        return rank(cfg, task, cards), f"ranker failed, used words: {e}"
+    box: dict[str, object] = {}
+
+    def run() -> None:
+        try:
+            box["result"] = rank(cfg, task, cards)
+        except Exception as e:  # noqa: BLE001 - reported below
+            box["error"] = e
+
+    # A daemon thread: a stalled model request can't keep rexpane running
+    # once the words answer is printed.
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(deadline)
+    if t.is_alive():
+        why = f"ranker took over {deadline:g}s, used words"
+        return rank(words, task, cards), why
+    if "error" in box:
+        return rank(words, task, cards), f"ranker failed, used words: {box['error']}"
+    return box["result"], None  # type: ignore[return-value]
 
 
 def host_named(cfg: Config, host: str) -> rexio.Host:
@@ -132,7 +162,7 @@ def cmd_rank(cfg: Config, args: argparse.Namespace) -> int:
     # setting is gone with it.
     hosts = {h.name for h in cfg.hosts}
     cards = [c for c in store_for(cfg).load().values() if c.host in hosts]
-    res, error = rank_cards(cfg, task, cards)
+    res, error = rank_cards(cfg, task, cards, args.deadline)
     if args.json:
         print(json.dumps(rank_json(res, error)))
         return 0
@@ -213,7 +243,7 @@ def cmd_lua(cfg: Config, args: argparse.Namespace) -> int:
 
 
 def seconds(text: str) -> float:
-    """A positive, finite number of seconds, for ``--watch``."""
+    """A positive, finite number of seconds, for ``--watch`` and ``--deadline``."""
     try:
         v = float(text)
     except ValueError:
@@ -243,6 +273,8 @@ def parser() -> argparse.ArgumentParser:
     k = sub.add_parser("rank", help="the best panes for a task")
     k.add_argument("task", nargs="+")
     k.add_argument("--json", action="store_true")
+    k.add_argument("--deadline", type=seconds, metavar="SECONDS",
+                   help="fall back to the words ranker after SECONDS")
 
     f = sub.add_parser("focus", help="focus the pane of a card")
     f.add_argument("card", help="card id, as rank prints it (host/block:...)")
