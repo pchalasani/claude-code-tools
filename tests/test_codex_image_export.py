@@ -79,4 +79,7 @@ def test_command_image_metadata(tmp_path: Path) -> None:
     records = [{"type": "image", "path": "plot.png"}]
     text, _ = export(tmp_path, type="function_call_output",
                      output=json.dumps({"output": records}))
-    assert text == f"  ⎿  {records}\n\n"
+    assert text == f"  ⎿  {records[0]}\n\n"
+    text, _ = export(tmp_path, type="function_call_output",
+                     output=json.dumps({"output": [*records, IMAGE]}))
+    assert text == f"  ⎿  {records[0]}\n     [Image]\n\n"

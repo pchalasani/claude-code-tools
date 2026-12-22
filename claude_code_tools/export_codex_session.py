@@ -255,15 +255,6 @@ def _render_tool_output(output: object) -> str:
             return output
         if isinstance(envelope, dict):
             output = envelope.get("output", output)
-            # An arbitrary command can print an object with an output list.
-            # Preserve its legacy representation absent image content.
-            if isinstance(output, list) and not any(
-                isinstance(item, dict)
-                and item.get("type") in IMAGE_TYPES
-                and ("image_url" in item or "source" in item or "data" in item)
-                for item in output
-            ):
-                return str(output) if output else ""
     elif isinstance(output, dict):
         output = output.get("output", output)
 
@@ -276,7 +267,10 @@ def _render_tool_output(output: object) -> str:
             parts.append(str(block))
             continue
         kind = block.get("type")
-        if kind in IMAGE_TYPES:
+        # A filename-only record can sit alongside an embedded image.
+        if kind in IMAGE_TYPES and (
+            "image_url" in block or "source" in block or "data" in block
+        ):
             parts.append(IMAGE_PLACEHOLDER)
         elif kind in ("input_text", "output_text", "text") and isinstance(
             block.get("text"), str
