@@ -34,8 +34,10 @@ def read_env_file(path: Path) -> dict[str, str]:
             continue
         name, value = line.removeprefix("export ").split("=", 1)
         value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-            value = value[1:-1]
+        if value[:1] in ("'", '"') and value.find(value[0], 1) > 0:
+            value = value[1:value.find(value[0], 1)]  # a comment may follow
+        else:
+            value = value.split(" #", 1)[0].strip()
         out[name.strip()] = value
     return out
 
@@ -73,7 +75,7 @@ def decide(text: str, questions: dict, key: str, timeout: float = 30.0,
         with urllib.request.urlopen(req, timeout=timeout) as r:
             reply = json.load(r)
     except urllib.error.HTTPError as e:
-        detail = e.read().decode(errors="replace")[:300].replace(key, "***")
+        detail = e.read().decode(errors="replace").replace(key, "***")[:300]
         raise DecisionError(f"Gemini Decisions: HTTP {e.code}: {detail}") from e
     except (OSError, json.JSONDecodeError) as e:
         raise DecisionError(

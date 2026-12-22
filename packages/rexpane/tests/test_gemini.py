@@ -43,6 +43,11 @@ def test_the_key_comes_from_the_environment_or_the_env_file(
     env = tmp_path / ".env"
     env.write_text('# keys\nexport REXPANE_TEST_KEY="from-file"\n')
     assert api_key("REXPANE_TEST_KEY", env) == "from-file"
+    for line in ('REXPANE_TEST_KEY="from-file" # work',
+                 "REXPANE_TEST_KEY=from-file # work",
+                 "REXPANE_TEST_KEY='from-file'"):
+        env.write_text(line + "\n")
+        assert api_key("REXPANE_TEST_KEY", env) == "from-file", line
     monkeypatch.setenv("REXPANE_TEST_KEY", "from-env")
     assert api_key("REXPANE_TEST_KEY", env) == "from-env"
     monkeypatch.delenv("REXPANE_TEST_KEY")
@@ -55,7 +60,8 @@ class _Refuse(http.server.BaseHTTPRequestHandler):
         self.send_response(403)
         self.end_headers()
         # Echo the key back, as some error pages do.
-        self.wfile.write(f"bad key {self.headers['x-goog-api-key']}".encode())
+        pad = "x" * 290  # the key straddles where the message is cut
+        self.wfile.write(f"{pad}{self.headers['x-goog-api-key']}".encode())
 
     def log_message(self, *args: object) -> None:
         pass
@@ -71,7 +77,7 @@ def test_an_http_error_never_shows_the_key(monkeypatch: pytest.MonkeyPatch) -> N
         decide("text", {"p1": {"type": "noul", "instructions": "?"}},
                "secret-key-123", url=url)
     srv.shutdown()
-    assert "HTTP 403" in str(e.value) and "secret-key-123" not in str(e.value)
+    assert "HTTP 403" in str(e.value) and "secret-key" not in str(e.value)
 
 
 CARDS = [
