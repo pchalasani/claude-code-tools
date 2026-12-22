@@ -119,6 +119,13 @@ class TestClaudeTitle:
         claudetitle.check_titles([e])
         assert e["session_id"] == "old" and "error" not in e
 
+    def test_an_older_session_shown_is_not_taken_for_the_recorded(self, tmp_path):
+        _transcript(tmp_path, "old")
+        _transcript(tmp_path, "older", "x", age=-60)
+        e = _claude(tmp_path, "x", name="leantut-1b")
+        claudetitle.check_titles([e])
+        assert e["session_id"] is None and "older session" in e["error"]
+
     def test_a_session_open_in_another_pane_is_not_taken(self, tmp_path):
         _transcript(tmp_path, "old", "lean")
         _transcript(tmp_path, "new", "x")

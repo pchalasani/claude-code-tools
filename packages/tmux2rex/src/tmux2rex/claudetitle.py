@@ -76,8 +76,8 @@ def check_titles(entries: list[dict]) -> None:
     match replaces the recorded id. When the user named the recorded session,
     the title shows another, and there is no single match, the entry becomes
     an error: resuming the recorded session could bring back the wrong one.
-    A title Claude made up changes on its own, so no match there means
-    nothing.
+    A title Claude made up changes on its own, so if no session at all has
+    the new one, the record stands.
 
     Args:
         entries: Pane entries; Claude ones with a ``title`` (set only when
@@ -116,6 +116,12 @@ def check_titles(entries: list[dict]) -> None:
             why = f"{len(found)} sessions are named {title!r}"
         elif chosen:
             why = f"no session here is named {title!r}"
+        elif any(
+            transcript_name(p)[0] in names
+            for p in folder.glob("*.jsonl")
+            if p.stem != sid
+        ):
+            why = f"an older session is named {title!r}"
         else:
             continue
         _reject(e, title, recorded or sid, why)
