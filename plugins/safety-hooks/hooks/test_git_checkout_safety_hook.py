@@ -456,8 +456,12 @@ class TestUncommittedChangesProbeTargetsTheRightRepo(unittest.TestCase):
         # Discarding is blocked (git restore, git checkout -- FILE), so the
         # warning must not offer it; every command it does offer must get
         # past the whole Bash hook (a prompt for approval is fine).
-        self.assertNotIn("git restore", reason)
-        self.assertNotIn("checkout --", reason)
+        options = reason.split("\nOptions:\n", 1)[1]
+        self.assertEqual(options, (
+            "1. Stash changes: git stash\n"
+            "2. Commit changes: git commit -am 'your message'\n"
+            "3. Use 'git switch' instead for safer branch switching\n"
+            "To discard the changes instead, ask the user to do it.\n"))
         hook = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                             "bash_hook.py")
         for command in ("git stash", "git commit -am 'your message'",
@@ -467,7 +471,10 @@ class TestUncommittedChangesProbeTargetsTheRightRepo(unittest.TestCase):
                                   "tool_input": {"command": command}})
             out = subprocess.run([sys.executable, hook], input=payload,
                                  capture_output=True, text=True, check=True)
-            self.assertNotIn('"deny"', out.stdout, command)
+            reply = json.loads(out.stdout)
+            decision = reply.get("decision") or reply.get(
+                "hookSpecificOutput", {}).get("permissionDecision")
+            self.assertIn(decision, ("approve", "allow", "ask"), command)
 
     def test_env_chdir_warns_for_dirty_target_from_clean_caller(self):
         blocked, reason = check_git_checkout_command(
