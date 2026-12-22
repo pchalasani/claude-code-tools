@@ -10,7 +10,9 @@ each candidate thread's messages in its rollout.
 
 from __future__ import annotations
 
+import functools
 import json
+import os
 import re
 from pathlib import Path
 
@@ -18,7 +20,6 @@ TITLE_SEP = " | "
 ELLIPSIS = ("...", "…")
 MIN_LINE = 24  # shorter screen lines are too common to tell threads apart
 MIN_SCORE = 3  # screen lines a thread must contain to be the pane's
-TAIL_BYTES = 4_000_000  # of each rollout read: the recent part is on screen
 # Only the bottom of a pane counts: older scrollback may be another thread
 # the pane showed before.
 SCREEN_LINES = 60
@@ -88,34 +89,49 @@ def norm(text: str) -> str:
     return _SPACE.sub(" ", text).strip().lower()
 
 
-def rollout_text(path: str | Path, limit: int = TAIL_BYTES) -> str:
-    """The user and assistant messages of a rollout's last ``limit`` bytes,
-    normalized and joined with spaces (lines wrap differently on screen)."""
+def rollout_text(path: str | Path) -> str:
+    """The user and assistant messages of a whole rollout, normalized and
+    joined with spaces (lines wrap differently on screen).
+
+    The whole file is read, however much tool output follows the messages
+    on screen; results are cached while the file is unchanged.
+    """
     try:
-        with open(path, "rb") as fh:
-            fh.seek(0, 2)
-            size = fh.tell()
-            fh.seek(max(0, size - limit))
-            raw = fh.read().decode("utf-8", "replace")
+        st = os.stat(path)
     except OSError:
         return ""
+    return _rollout_text(str(path), st.st_mtime_ns, st.st_size)
+
+
+@functools.lru_cache(maxsize=256)
+def _rollout_text(path: str, mtime_ns: int, size: int) -> str:
     parts = []
-    for line in raw.splitlines():
-        if '"message"' not in line:
-            continue
-        try:
-            rec = json.loads(line)
-        except ValueError:
-            continue  # the first line may start mid-record
-        p = rec.get("payload") or {}
-        if rec.get("type") != "response_item" or p.get("type") != "message":
-            continue
-        if p.get("role") not in ("user", "assistant"):
-            continue
-        for c in p.get("content") or []:
-            if isinstance(c, dict) and isinstance(c.get("text"), str):
-                parts.append(norm(c["text"]))
+    try:
+        with open(path, "rb") as fh:
+            for raw in fh:
+                if b'"message"' in raw:
+                    parts += _messages(raw.decode("utf-8", "replace"))
+    except OSError:
+        return ""
     return " ".join(parts)
+
+
+def _messages(line: str) -> list[str]:
+    """The normalized user and assistant texts of one rollout line."""
+    try:
+        rec = json.loads(line)
+    except ValueError:
+        return []  # a line still being written
+    p = rec.get("payload") or {}
+    if rec.get("type") != "response_item" or p.get("type") != "message":
+        return []
+    if p.get("role") not in ("user", "assistant"):
+        return []
+    return [
+        norm(c["text"])
+        for c in p.get("content") or []
+        if isinstance(c, dict) and isinstance(c.get("text"), str)
+    ]
 
 
 def screen_lines(lines: list[str]) -> set[str]:

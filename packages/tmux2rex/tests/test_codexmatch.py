@@ -243,3 +243,13 @@ def test_two_cut_titles_the_screen_decides(tmp_path):
     shows = _pane(2, "migration... | repo", ["› " + AUTOCON[0], *_wrap(AUTOCON[1])])
     agents.assign_daemon_threads([blank, shows], procs, threads)
     assert shows["session_id"] == "a1" and blank["session_id"] is None
+
+
+def test_messages_before_a_lot_of_tool_output_still_count(tmp_path):
+    a = _thread(tmp_path, "a1", "/repo", "", AUTOCON)
+    with open(a["rollout"], "a") as fh:
+        out = {"type": "response_item", "payload": {"type": "function_call_output",
+                                                    "output": "x" * 1_000_000}}
+        fh.writelines(json.dumps(out) + "\n" for _ in range(5))
+    screen = ["› " + AUTOCON[0], *_wrap(AUTOCON[1])]
+    assert codexmatch.text_scores(screen, [a]) == {"a1": 3}

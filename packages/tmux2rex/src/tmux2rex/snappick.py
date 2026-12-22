@@ -132,6 +132,8 @@ def resolve(rex: Rex, ref: str) -> Path:
     Raises:
         RuntimeError: If ``ref`` names no snapshot, or more than one.
     """
+    if not ref.isdigit() and Path(ref).expanduser().is_file():
+        return Path(ref).expanduser()
     found = entries(rex)
     if ref.isdigit():  # a number from the list, even if a file has that name
         n = int(ref)
@@ -140,8 +142,6 @@ def resolve(rex: Rex, ref: str) -> Path:
                 f"no snapshot {n}: rexsnap list shows 1 to {len(found)}"
             )
         return found[n - 1].path
-    if Path(ref).expanduser().is_file():
-        return Path(ref).expanduser()
     hits = [p for e in found for p in e.paths if ref in p.name]
     if not hits:
         raise RuntimeError(f"no snapshot of this server matches {ref!r}")

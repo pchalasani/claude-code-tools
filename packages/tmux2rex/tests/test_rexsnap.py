@@ -558,3 +558,12 @@ def test_a_range_across_midnight_shows_both_dates():
     assert "Dec 21 23:55-Dec 22 00:05 (2 saves)" in table([(1, e)])[1]
     e.last = "2026-12-21T23:59:00-0500"
     assert "Dec 21 23:55-23:59 (2 saves)" in table([(1, e)])[1]
+
+
+def test_a_snapshot_path_needs_no_state_folder(tmp_path):
+    from tmux2rex.snappick import resolve
+
+    f = tmp_path / "backup.json"
+    f.write_text("{}")
+    # Resolved without asking any server or reading the state folder.
+    assert resolve(Rex(server="unix:///nonexistent"), str(f)) == f
