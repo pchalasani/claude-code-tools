@@ -185,8 +185,10 @@ is blocked. Recovery applies only when:
   `git checkout` has nothing (no branch, commit or
   option) between `checkout` and `--`
 - each name is a plain tracked file: no pathspec
-  magic or wildcards, no directory, no
+  magic or wildcards, no `..`, no directory, no
   intent-to-add, skip-worktree or conflicted entry
+  (so run recovery from the repository root, with
+  paths from there)
 - a file that still exists is a regular file whose
   content and executable bit match the index
 

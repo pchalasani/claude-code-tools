@@ -619,16 +619,19 @@ The fork can then see that file's servers, but it still needs permission to
 call their tools. In the default `dontAsk` permission mode, a tool that is not
 on the allow list is refused. Add the server's tools to `[claude]
 allowed_tools` (for example `mcp__docs` for a server named `docs`). That list
-replaces the per-handle preset for every handle, so include the preset tools
-you still want, such as `"Read", "Grep", "Glob"`.
+replaces the preset of the **read**, **write** and **bash** handles in chat
+forks, so include the preset tools you still want, such as `"Read", "Grep",
+"Glob"`. HTTP forks always use the read preset, and **all** forks use no
+tool lists at all.
 
 HTTP forks never get a named server: the daemon drops `--mcp-config`,
 `--settings` and the other permission flags from the extra arguments for
 those forks.
 
-tmux windows record the launch policy they started with. When it no longer
-matches (after an access change or a daemon restart), the next turn relaunches
-the window, so a warm window cannot keep wider tools.
+Restricted tmux windows record the launch policy they started with. When it
+no longer matches (after an access change or a daemon restart), the next turn
+relaunches the window, so a warm window cannot keep wider tools. Full-access
+chat windows are not rechecked.
 
 ## Other settings
 
@@ -639,7 +642,7 @@ above. All are optional.
 | --- | --- | --- |
 | `[limits] max_concurrent` | `2` | Most turns answered at once, across all front-ends; further questions wait. |
 | `[limits] answer_timeout_s` | `600.0` | Seconds a turn may take before it fails with a timeout. |
-| `[limits] launch_timeout_s` | `90.0` | tmux only: seconds a fork window may take to become ready. |
+| `[limits] launch_timeout_s` | `90.0` | tmux only: seconds to wait for a fork window launched without a first prompt to settle. |
 | `[limits] max_inline_chars` | `5500` | Chat answers longer than this are posted as an `answer.md` attachment with a short preview. |
 | `[discord] respond_to_dms` | `false` | Answer direct messages to the bot. With it on, Discord runs even with no `channel_ids`. |
 | `[claude] permission_mode` | `"dontAsk"` | `--permission-mode` for restricted forks. HTTP forks always use `dontAsk`; **all** forks skip it. A looser mode such as `bypassPermissions` widens chat forks. |

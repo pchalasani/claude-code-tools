@@ -192,10 +192,12 @@ read the history follow the whole chain, so search
 info, trim, smart-trim, rollover, port, copy, clone,
 delete and move-account all see the complete session.
 If a link in the chain is missing or inconsistent,
-the command fails with an error naming the file
-instead of reading a partial history. `aichat delete`
-is the one exception: it warns, shows what the base
-file holds, and still deletes the session.
+a command that reads the session fails with an error
+naming the file instead of reading a partial history.
+Session listings skip such a session with a warning,
+and the search index records it as failed and goes
+on. `aichat delete` warns, shows what the base file
+holds, and still deletes the session.
 
 The exception is `aichat move`, which refuses
 paginated sessions (see the

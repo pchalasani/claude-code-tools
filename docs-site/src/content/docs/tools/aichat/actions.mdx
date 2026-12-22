@@ -111,12 +111,14 @@ You can replace this with any question, such as:
 
 The **Export to text file** action converts the JSONL
 session into a human-readable `.txt` file. By default,
-exports go to:
+the action menu exports to:
 
 ```
 <project>/exported-sessions/<date>-<agent>-session-<id>.txt
 ```
 
+and `aichat export` without a path writes
+`<project>/exported-sessions/<agent>/<session-file>.txt`,
 where `<agent>` is `claude` or `codex`. You can
 specify a custom destination path when prompted.
 
