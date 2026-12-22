@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import shlex
 import shutil
@@ -282,7 +283,8 @@ def _setup(sb: Sandbox) -> tuple[str, str, str]:
             "--focus=false", "--json",
         ).stdout
     )["block_ids"][0]
-    marker = f"sleep {int(time.time()) % 1000 + 5001}"  # unique command line
+    # A command line no other test has, also when tests run side by side.
+    marker = f"sleep {random.randrange(10**6, 10**8)}"
     assert _wait(lambda: sb.foreground("snap", a) in ("sh", "zsh", "bash"))
     sb.run("send", "-s", "snap", "-b", a, marker + "\r")
     assert _wait(lambda: sb.foreground("snap", a) == "sleep")
@@ -591,7 +593,10 @@ def test_block_screen_is_the_visible_rows_only(sandbox):
     sb = sandbox
     a, b, marker = _setup(sb)
     sb.run("send", "-s", "snap", "-b", b, "seq 1 500\r")
-    assert _wait(lambda: "500" in sb.run("capture", "-s", "snap", "-b", b).stdout)
+    # The output line, not the 500 in the typed command.
+    assert _wait(
+        lambda: "500" in sb.run("capture", "-s", "snap", "-b", b).stdout.split("\n")
+    )
     rows = json.loads(sb.run("block", "call", "-s", "snap", "-b", b, "size").stdout)
     screen = block_screen(sb.rex, "snap", b)
     assert len(screen) == rows["rows"]

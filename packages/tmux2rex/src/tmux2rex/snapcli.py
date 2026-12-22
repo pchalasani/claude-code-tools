@@ -177,7 +177,7 @@ def main(argv: list[str] | None = None) -> int:
     first = p.add_mutually_exclusive_group()
     first.add_argument(
         "--prompt",
-        help="first message for each resumed Claude Code / Codex session "
+        help="first message for each resumed Claude Code / Codex / Pi session "
         "(default: restore_prompt in the config, else one asking it to "
         "restart its background work)",
     )

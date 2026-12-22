@@ -15,10 +15,11 @@ from tmux2rex.build import pending_command
 
 CSS = """
 :root { --bg:#ffffff; --card:#f4f4f6; --fg:#1d1d22; --dim:#6b6b76; --line:#dcdce2;
-  --claude:#c2410c; --codex:#1d4ed8; --other:#15803d; --shell:#6b7280;
+  --claude:#c2410c; --codex:#1d4ed8; --pi:#7e22ce; --other:#15803d; --shell:#6b7280;
   --warn:#b91c1c; --pre:#fafafa; }
 @media (prefers-color-scheme: dark) { :root { --bg:#1e1e2e; --card:#262637;
   --fg:#cdd6f4; --dim:#9399b2; --line:#3a3a50; --claude:#fab387; --codex:#89b4fa;
+  --pi:#cba6f7;
   --other:#a6e3a1; --shell:#9399b2; --warn:#f38ba8; --pre:#11111b; } }
 body { background:var(--bg); color:var(--fg); margin:0 auto; max-width:1200px;
   padding:16px; font:14px/1.45 -apple-system, system-ui, sans-serif; }
@@ -32,6 +33,7 @@ code, pre { font:12px/1.35 ui-monospace, Menlo, monospace; }
 .tag { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px;
   color:var(--bg); font-weight:600; }
 .claude { background:var(--claude); } .codex { background:var(--codex); }
+.pi { background:var(--pi); }
 .other { background:var(--other); } .shell { background:var(--shell); }
 .queued { color:var(--claude); word-break:break-all; } .warn { color:var(--warn); }
 pre { background:var(--pre); padding:8px; border-radius:6px; overflow-x:auto;

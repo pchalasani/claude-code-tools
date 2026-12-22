@@ -110,14 +110,18 @@ def _rollout_text(path: str, mtime_ns: int, size: int) -> str:
 
 
 def _messages(line: str) -> list[str]:
-    """The normalized user and assistant texts of one rollout line."""
+    """The normalized user and assistant texts of one line of a Codex
+    rollout or a Pi session file."""
     try:
         rec = json.loads(line)
     except ValueError:
         return []  # a line still being written
-    p = rec.get("payload") or {}
-    if rec.get("type") != "response_item" or p.get("type") != "message":
-        return []
+    if rec.get("type") == "message":  # Pi
+        p = rec.get("message") or {}
+    else:
+        p = rec.get("payload") or {}
+        if rec.get("type") != "response_item" or p.get("type") != "message":
+            return []
     if p.get("role") not in ("user", "assistant"):
         return []
     # Line by line, as the screen is: each list item loses its own bullet.

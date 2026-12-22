@@ -4,7 +4,7 @@ Everything has a default, so the file is only needed for accounts that
 are resumed with a wrapper command::
 
     tail_lines = 100                 # scrollback lines replayed per pane
-    # First message for each Claude Code / Codex session rexsnap resumes;
+    # First message for each Claude Code / Codex / Pi session rexsnap resumes;
     # "" sends none.
     restore_prompt = "You were resumed after a crash. ..."
 
@@ -45,7 +45,7 @@ class Config:
         accounts: Agent home directory (absolute) -> command to resume with.
         scrollback: Agent ("claude" or "codex") -> command used for resume
             hints printed in a pane's scrollback by an exited session.
-        restore_prompt: First message for each Claude Code or Codex session
+        restore_prompt: First message for each Claude Code, Codex or Pi session
             that ``rexsnap restore`` resumes; empty sends none.
     """
 
