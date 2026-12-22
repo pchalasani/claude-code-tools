@@ -72,3 +72,11 @@ def test_preserve_literal_tool_output(tmp_path: Path, kind: str, output: str) ->
     """Preserve command output that exceeds JSON decoder limits."""
     text, _ = export(tmp_path, type=kind, output=output)
     assert text == f"  ⎿  {output}\n\n"
+
+
+def test_command_image_metadata(tmp_path: Path) -> None:
+    """Keep filenames in JSON output that contains no image content."""
+    records = [{"type": "image", "path": "plot.png"}]
+    text, _ = export(tmp_path, type="function_call_output",
+                     output=json.dumps({"output": records}))
+    assert text == f"  ⎿  {records}\n\n"

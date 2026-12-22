@@ -255,6 +255,15 @@ def _render_tool_output(output: object) -> str:
             return output
         if isinstance(envelope, dict):
             output = envelope.get("output", output)
+            # An arbitrary command can print an object with an output list.
+            # Preserve its legacy representation absent image content.
+            if isinstance(output, list) and not any(
+                isinstance(item, dict)
+                and item.get("type") in IMAGE_TYPES
+                and ("image_url" in item or "source" in item or "data" in item)
+                for item in output
+            ):
+                return str(output) if output else ""
     elif isinstance(output, dict):
         output = output.get("output", output)
 
