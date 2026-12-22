@@ -205,11 +205,12 @@ def assign_daemon_threads(
 
     From the TUI's command line: ``resume ID`` is that thread; ``fork ID``
     is the one open thread forked from ID. A bare ``resume`` (or none) is,
-    in this order: the one unclaimed thread named in the pane's title
-    (``e["title"]``, which Codex sets to ``<name> | <folder>``); the one
-    whose current cwd is the pane's, else the one whose folder the TUI's
-    status line shows; the one whose messages the screen clearly shows.
-    Anything else stays an error.
+    in this order: the thread named in the pane's title (``e["title"]``,
+    which Codex sets to ``<name> | <folder>``); the one whose messages the
+    screen clearly shows; the one unclaimed thread whose current cwd is the
+    pane's, else the one whose folder the TUI's status line shows. A pane
+    whose title or screen points at a thread another pane holds, and
+    anything else, stays an error.
 
     Args:
         entries: Scanned panes; Codex ones without a session are updated.
@@ -257,18 +258,42 @@ def assign_daemon_threads(
             e["error"] = f"resume {arg}: thread not open"
         else:
             later.append(e)
-    # The title names the thread outright, so it goes before the guesses.
+    # The title names the thread outright, so it goes before the guesses,
+    # and is matched against every thread: a pane whose named thread another
+    # pane already holds stays unplaced rather than taking a different one.
     rest = []
     for e in later:
-        free = [t for t in threads if t["session_id"] not in claimed]
-        named = codexmatch.by_title(e.get("title"), free)
-        if len(named) == 1:
+        named = codexmatch.by_title(e.get("title"), threads)
+        if len(named) == 1 and named[0]["session_id"] in claimed:
+            e["error"] = f"thread {named[0]['name']!r} in its title is in another pane"
+        elif len(named) == 1:
             take(e, named[0], "server: thread name in pane title")
         else:
             rest.append(e)
-    unplaced = []
-    for e in rest:
-        free = [t for t in threads if t["session_id"] not in claimed]
+
+    def fits(e: dict, t: dict) -> bool:
+        """Not ruled out by the title: a thread with another known name."""
+        return codexmatch.title_allows(e.get("title"), t)
+
+    # Next, the screen text: stronger than the folder guesses below. Each
+    # pane picks its best thread against all of them (claimed ones too, so a
+    # weaker match never stands in for a taken one); the clearest matches
+    # claim first, and a pane whose best thread is taken stays an error.
+    picks, guess = [], []
+    for i, e in enumerate(rest):
+        lines = e.get("tail_plain") or []
+        best = codexmatch.best_by_text(lines, [t for t in threads if fits(e, t)])
+        if best:
+            picks.append((best[1], i, e, best[0]))
+        else:
+            guess.append(e)
+    for _, _, e, t in sorted(picks, key=lambda x: (-x[0], x[1])):
+        if t["session_id"] in claimed:
+            e["error"] = "its screen shows a thread that is in another pane"
+        else:
+            take(e, t, "server: screen shows this thread's messages")
+    for e in guess:
+        free = [t for t in threads if t["session_id"] not in claimed and fits(e, t)]
         same = [t for t in free if t["cwd"] == e["pane_current_path"]]
         status = "\n".join(e.get("tail_plain", [])[-5:])
         shown = [
@@ -288,19 +313,6 @@ def assign_daemon_threads(
                 f"{len(same)} open threads in pane cwd, "
                 f"{len(shown)} shown in status line"
             )
-            unplaced.append(e)
-    # Last, the screen text. Each pane picks its best thread against all the
-    # unclaimed ones; the clearest matches claim first, and a pane whose best
-    # thread is taken stays an error rather than falling back to its second.
-    free = [t for t in threads if t["session_id"] not in claimed]
-    picks = [
-        (best[1], i, e, best[0])
-        for i, e in enumerate(unplaced)
-        if (best := codexmatch.best_by_text(e.get("tail_plain") or [], free))
-    ]
-    for _, _, e, t in sorted(picks, key=lambda x: (-x[0], x[1])):
-        if t["session_id"] not in claimed:
-            take(e, t, "server: screen shows this thread's messages")
 
 
 def kept_flags(kind: str, argv: str | list[str]) -> list[str]:

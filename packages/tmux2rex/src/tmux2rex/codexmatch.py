@@ -65,6 +65,18 @@ def by_title(title: str | None, threads: list[dict]) -> list[dict]:
     ]
 
 
+def title_allows(title: str | None, thread: dict) -> bool:
+    """False if the title names a thread and ``thread`` has another name.
+
+    A thread without a known name is not ruled out: the title may simply
+    show the name Codex has not written to its index yet.
+    """
+    found = title_name(title)
+    if found is None or not thread.get("name"):
+        return True
+    return bool(by_title(title, [thread]))
+
+
 def norm(text: str) -> str:
     """Text as both the screen and a rollout show it: no markup, bullets,
     case or repeated spaces."""

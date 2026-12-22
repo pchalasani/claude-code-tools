@@ -532,3 +532,16 @@ def test_restore_menu_in_a_real_terminal(sandbox):
     sb.run("send", "-s", "snap", "-b", b, "y\r")
     assert _wait(lambda: marker in sb.run("capture", "-s", "snap", "-b", a).stdout)
     assert _wait(lambda: "queued snap/" in screen()), screen()
+
+
+@e2e
+def test_restore_starts_only_the_approved_panes(sandbox):
+    sb = sandbox
+    a, b, marker = _setup(sb)
+    _, snap = save(sb.rex, Config(), sb.dir / "snap.json")
+    sb.crash()
+    sb.start()
+    res = restore(sb.rex, snap, Config(), panes=set())
+    assert not res["started"]
+    assert res["skipped"][0]["why"] == "not in the plan you approved"
+    assert sb.foreground("snap", a) in ("sh", "zsh", "bash")

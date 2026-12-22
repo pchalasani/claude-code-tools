@@ -408,6 +408,7 @@ def restore(
     dry_run: bool = False,
     queue: bool = False,
     prompt: str | None = None,
+    panes: set[str] | None = None,
 ) -> dict:
     """Resume the saved agents and programs, rebuilding missing sessions.
 
@@ -423,6 +424,8 @@ def restore(
             the first message, which a queued line leaves out).
         prompt: First message for each resumed agent session; None uses
             ``cfg.restore_prompt``, empty sends none.
+        panes: Start nothing outside these panes (``started`` keys of an
+            approved dry run); None for no limit.
 
     Returns:
         ``{"ran": True, "started", "skipped", "rebuilt", "notes", "prompt"}``;
@@ -465,14 +468,14 @@ def restore(
         lock.close()
         raise RuntimeError("another rexsnap restore is running") from None
     try:
-        return _restore(rex, snap, cfg, only or [], dry_run, queue, typed)
+        return _restore(rex, snap, cfg, only or [], dry_run, queue, typed, panes)
     finally:
         lock.close()
 
 
 def _restore(
     rex: Rex, snap: dict, cfg: Config, only: list[str], dry_run: bool,
-    queue: bool, typed: str,
+    queue: bool, typed: str, panes: set[str] | None = None,
 ) -> dict:
     """``restore`` itself, run under its lock."""
     here, _ = server_info(rex)
@@ -534,7 +537,9 @@ def _restore(
             bid = mapping.get(b["block_id"])
             refs = {b["session_id"]} if b.get("session_id") else _session_refs(b)
             proc = found.get(bid) if bid else None
-            if not b.get("exact") and not queue:
+            if panes is not None and b["key"] not in panes:
+                why = "not in the plan you approved"
+            elif not b.get("exact") and not queue:
                 why = "its exact command is unknown; run it by hand"
             elif bid is None or proc is None:
                 why = "its pane is gone"

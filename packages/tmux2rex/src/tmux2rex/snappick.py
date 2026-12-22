@@ -60,18 +60,27 @@ def _blocks(snap: dict) -> list[dict]:
     return [b for s in snap.get("sessions", []) for b in s.get("blocks", [])]
 
 
-def _fingerprint(snap: dict) -> tuple:
-    """What a restore of ``snap`` would do; equal ones are repeats."""
-    return (
-        snap.get("instance"),
-        tuple(sorted(s.get("label") or "" for s in snap.get("sessions", []))),
-        tuple(
-            sorted(
-                (b.get("block_id") or "", b.get("command") or "", bool(b.get("exact")))
-                for b in _blocks(snap)
-                if b.get("command")
-            )
-        ),
+def _fingerprint(snap: dict) -> str:
+    """What a restore of ``snap`` would do, layouts included; equal ones are
+    repeats."""
+    return json.dumps(
+        [
+            snap.get("instance"),
+            [
+                [
+                    s.get("session_id"),
+                    s.get("label"),
+                    s.get("windows"),
+                    [
+                        [b.get(k) for k in ("block_id", "window_id", "label",
+                                            "pane_current_path", "command", "exact")]
+                        for b in s.get("blocks", [])
+                    ],
+                ]
+                for s in snap.get("sessions", [])
+            ],
+        ],
+        sort_keys=True,
     )
 
 

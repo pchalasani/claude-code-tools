@@ -83,13 +83,17 @@ def cmd_restore(a: argparse.Namespace, rex: Rex) -> int:
         # Show what would happen, and type nothing until the user agrees.
         plan = restore(rex, snap, cfg, only, True, a.queue, prompt)
         _report(plan, path, snap, True, a.queue)
-        if not plan["started"]:
+        if not plan["started"] and not plan["rebuilt"]:
             return 0
         sys.stdout.write("go ahead? [y/N] ")
         sys.stdout.flush()
         if sys.stdin.readline().strip().lower() not in ("y", "yes"):
             return 0
-    res = restore(rex, snap, cfg, only, a.dry_run, a.queue, prompt)
+        # Only what the user saw: a pane that became idle meanwhile waits.
+        approved = {x["pane"] for x in plan["started"]}
+    else:
+        approved = None
+    res = restore(rex, snap, cfg, only, a.dry_run, a.queue, prompt, approved)
     res["snapshot"] = str(path)
     if a.json:
         print(json.dumps(res, indent=1))

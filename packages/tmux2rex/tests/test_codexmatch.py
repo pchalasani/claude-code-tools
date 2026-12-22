@@ -114,7 +114,7 @@ class TestAssign:
         panes = [
             _pane(1, "elastic-gcp-prod | farchat"),
             _pane(2, "~[farchat]", AUTOCON[1:]),  # no name: its screen decides
-            _pane(3, "~[farchat]"),  # nothing to go on
+            _pane(3, "~[farchat]"),  # nothing to go on but what is left
         ]
         # AUTOCON[1] is one long line: wrap it as the TUI does.
         text = AUTOCON[1]
@@ -125,7 +125,19 @@ class TestAssign:
         assert panes[0]["match"] == "server: thread name in pane title"
         assert panes[1]["session_id"] == "a1"
         assert panes[1]["match"].startswith("server: screen")
-        assert panes[2]["session_id"] is None and "error" in panes[2]
+        # Once the others are placed, the one thread left in its folder.
+        assert panes[2]["session_id"] == "c1"
+        assert panes[2]["match"] == "server: only open thread in pane cwd"
+
+    def test_nothing_to_go_on_stays_unplaced(self, tmp_path):
+        threads = [
+            _thread(tmp_path, "a1", "/repo", "", AUTOCON),
+            _thread(tmp_path, "b1", "/repo", "", ELASTIC),
+        ]
+        procs = ProcessTable({}, {1: "codex"}, {})
+        pane = _pane(1, "~[farchat]")
+        agents.assign_daemon_threads([pane], procs, threads)
+        assert pane["session_id"] is None and "2 open threads" in pane["error"]
 
     def test_a_name_two_threads_share_falls_back(self, tmp_path):
         threads = [
@@ -136,3 +148,43 @@ class TestAssign:
         pane = _pane(1, "same | farchat")
         agents.assign_daemon_threads([pane], procs, threads)
         assert pane["session_id"] is None and "error" in pane
+
+
+class TestFailClosed:
+    def test_a_title_whose_thread_is_taken_takes_no_other(self, tmp_path):
+        threads = [
+            _thread(tmp_path, "a1", "/repo", "migration api", []),
+            _thread(tmp_path, "b1", "/repo", "migration db", []),
+        ]
+        procs = ProcessTable({}, {1: "codex", 2: "codex"}, {})
+        panes = [_pane(1, "migration api | repo"), _pane(2, "migration api | repo")]
+        agents.assign_daemon_threads(panes, procs, threads)
+        assert panes[0]["session_id"] == "a1"
+        assert panes[1]["session_id"] is None and "another pane" in panes[1]["error"]
+
+    def test_a_title_rules_out_threads_with_other_names(self, tmp_path):
+        threads = [_thread(tmp_path, "b1", "/repo", "migration db", [])]
+        procs = ProcessTable({}, {1: "codex"}, {})
+        pane = _pane(1, "migration api | repo")  # its thread is not open
+        agents.assign_daemon_threads([pane], procs, threads)
+        assert pane["session_id"] is None
+
+    def test_screen_text_never_settles_for_a_weaker_thread(self, tmp_path):
+        strong = AUTOCON + [
+            "Then rotate the reviewer tokens and post the summary to the channel.",
+            "Rotated both reviewer tokens; the summary is posted in the channel.",
+        ]
+        threads = [
+            _thread(tmp_path, "a1", "/repo", "", strong),
+            _thread(tmp_path, "b1", "/repo", "", strong[:2] + ["Other work here."]),
+        ]
+        procs = ProcessTable({}, {1: "codex", 2: "codex"}, {})
+        # Pane 1 holds a1 by its title; pane 2's screen shows a1's messages
+        # best, so it must not fall back to b1, which shares only some.
+        first = _pane(1)
+        first["title"] = "x | repo"
+        threads[0]["name"] = "x"
+        second = _pane(2, "", ["› " + strong[0], strong[2], strong[3]])
+        agents.assign_daemon_threads([first, second], procs, threads)
+        assert first["session_id"] == "a1"
+        assert second["session_id"] is None
