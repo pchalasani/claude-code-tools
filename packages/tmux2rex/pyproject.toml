@@ -1,6 +1,6 @@
 [project]
 name = "tmux2rex"
-version = "0.1.0"
+version = "0.1.1"
 description = "Move tmux sessions into Rex: same layout, recent scrollback, and resume commands for Claude Code and Codex queued at each prompt"
 readme = "README.md"
 license = { file = "LICENSE" }

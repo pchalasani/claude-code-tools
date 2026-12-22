@@ -2583,7 +2583,7 @@ wheels = [
 
 [[package]]
 name = "tmux2rex"
-version = "0.1.0"
+version = "0.1.1"
 source = { editable = "packages/tmux2rex" }
 
 [package.dev-dependencies]
