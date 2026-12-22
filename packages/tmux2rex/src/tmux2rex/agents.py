@@ -273,10 +273,12 @@ def assign_daemon_threads(
     picks, guess = [], []
     for i, e in enumerate(later):
         # What the pane shows now; scrollback above may be an earlier
-        # program's. Without a screen capture, the bottom of the text.
-        bottom = (e.get("tail_plain") or [])[-codexmatch.SCREEN_LINES :]
-        screen = e.get("screen") or bottom
-        best = codexmatch.best_by_text(screen, threads)
+        # program's. With no capture taken, the bottom of the text; with a
+        # capture that failed (empty), no screen evidence at all.
+        screen = e.get("screen")
+        if screen is None:
+            screen = (e.get("tail_plain") or [])[-codexmatch.SCREEN_LINES :]
+        best = codexmatch.best_by_text(screen, threads) if screen else None
         named = codexmatch.by_title(e.get("title"), threads)
         if best:
             how = "server: screen shows this thread's messages"

@@ -120,8 +120,9 @@ def _messages(line: str) -> list[str]:
         return []
     if p.get("role") not in ("user", "assistant"):
         return []
+    # Line by line, as the screen is: each list item loses its own bullet.
     return [
-        norm(c["text"])
+        " ".join(filter(None, map(norm, c["text"].splitlines())))
         for c in p.get("content") or []
         if isinstance(c, dict) and isinstance(c.get("text"), str)
     ]

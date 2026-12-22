@@ -309,3 +309,22 @@ def test_a_narrow_pane_is_read_across_its_wrapped_rows(tmp_path):
     rows += [""] + ["• " + x for x in textwrap.wrap(AUTOCON[1].replace("**", ""), 30)]
     assert all(len(r) <= 32 for r in rows)
     assert codexmatch.best_by_text(rows, [a, b])[0] is a
+
+
+def test_list_items_read_the_same_in_rollout_and_on_screen(tmp_path):
+    items = ["check the worker logs", "restart the queue workers",
+             "verify the dead letter queues", "notify the support channel"]
+    said = ["Plan for tonight?", "\n".join("- " + x for x in items)]
+    a = _thread(tmp_path, "a1", "/repo", "", said)
+    screen = ["• " + x for x in items]
+    assert codexmatch.text_scores(screen, [a]) == {"a1": 4}
+
+
+def test_a_failed_screen_capture_is_no_evidence(tmp_path):
+    a = _thread(tmp_path, "a1", "/repo", "a name", [])
+    b = _thread(tmp_path, "b1", "/repo", "", AUTOCON)
+    procs = ProcessTable({}, {1: "codex"}, {})
+    pane = _pane(1, "a name | repo", ["› " + AUTOCON[0], *_wrap(AUTOCON[1])])
+    pane["screen"] = []  # the capture failed: old text must not decide
+    agents.assign_daemon_threads([pane], procs, [a, b])
+    assert pane["session_id"] == "a1"
