@@ -103,12 +103,13 @@ def expand_alias(command: str) -> str:
         >>> expand_alias("gco -f")
         'git checkout -f'
     """
-    parts = command.split(None, 1)  # Split into [first_token, rest]
-    if not parts:
+    # What follows the first word is kept as written. A newline there ends the
+    # command, and `ls\nrm file` must not become `ls -G rm file`.
+    split = re.match(r"\s*(\S+)(.*)", command, re.DOTALL)
+    if not split:
         return command
 
-    first_token = parts[0]
-    rest = parts[1] if len(parts) > 1 else ""
+    first_token, rest = split.groups()
 
     # Skip if already a known command or path
     if first_token in ('git', 'rm', 'cat', 'less', 'nano', 'vim') or '/' in first_token:
@@ -118,7 +119,7 @@ def expand_alias(command: str) -> str:
     alias_cache = _load_alias_cache()
     if first_token in alias_cache:
         expansion = alias_cache[first_token]
-        return f"{expansion} {rest}".strip()
+        return f"{expansion}{rest}".strip()
 
     return command
 
@@ -155,12 +156,13 @@ def expand_command_aliases(command: str) -> str:
     # This regex captures the operators as well as the commands.
     # Multi-character operators (&&, ||) must come before single-character
     # variants ([;&|]) to prevent partial matching.
-    parts = re.split(r'(\s*(?:&&|\|\||[;&|])\s*)', command)
+    # The & of a redirection (2>&1, <&3, &>file) is not an operator.
+    parts = re.split(r'(\s*(?:&&|\|\||[;|]|(?<![<>])&(?!>))\s*)', command)
 
     result = []
     for part in parts:
         # Check if this part is an operator
-        if re.match(r'\s*(?:&&|\|\||[;&|])\s*', part):
+        if re.fullmatch(r'\s*(?:&&|\|\||[;&|])\s*', part):
             result.append(part)
         elif part.strip():
             # It's a command, expand its alias

@@ -20,6 +20,7 @@ else:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 # Import check functions from other hooks
+from command_in_variable_block_hook import check_command_in_variable_command
 from git_add_block_hook import check_git_add_command
 from git_checkout_safety_hook import check_git_checkout_command
 from git_commit_block_hook import check_git_commit_command
@@ -64,6 +65,7 @@ def main():
 
     # Run all checks
     checks = [
+        check_command_in_variable_command,
         check_rm_command,
         check_git_add_command,
         check_git_checkout_command,
