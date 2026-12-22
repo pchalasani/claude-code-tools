@@ -908,3 +908,28 @@ def extract_all_commands(command: str) -> list[str]:
         all_commands.extend(extract_all_commands(subcmd))
 
     return all_commands
+
+
+# Anything that could run a document's text, now or after it is saved. A git
+# subcommand that is not known to read text can be an alias that runs its input.
+_CAN_RUN_TEXT = re.compile(
+    r"""(?<![\w-])(?:\w*sh|shell|eval|source|xargs|parallel|chmod|at|batch
+    |exec|sudo|su|make|python[\d.]*|perl|ruby|node)(?![\w-])
+    |(?:^|[\s;&|(])\.{1,2}[\s/]
+    |\bgit\s+(?:-[cC]\s+\S+\s+|-(?![cC]\s)\S+\s+)*
+     (?!(?:commit|commit-tree|tag|notes|apply|hash-object|interpret-trailers)\s)[a-z][\w-]*[^\n;|&]*<<
+    """, re.IGNORECASE | re.VERBOSE)
+
+
+def without_documents(command: str) -> str:
+    """Blank heredoc bodies that are only text, such as a commit message.
+
+    Returns the command unchanged when a body has expansions the shell runs, or
+    when anything outside the bodies could run the text.
+    """
+    if "<<" not in command:
+        return command
+    stripped, expanded = strip_heredoc_bodies(command)
+    if expanded or _CAN_RUN_TEXT.search(stripped):
+        return command
+    return stripped
