@@ -29,7 +29,6 @@ from urllib.parse import unquote
 
 from tmux2rex.build import (
     Rex,
-    _csh_history,
     exact_command,
     pending_command,
     quote,
@@ -416,14 +415,14 @@ def restore(
 
     Raises:
         RuntimeError: If the server is not on this machine.
-        ValueError: If the prompt holds control characters, or ``!`` under
-            csh/tcsh (which expand it even inside quotes).
+        ValueError: If the prompt holds control characters, or ``!`` (which
+            a csh/tcsh pane expands even inside quotes).
     """
     prompt = cfg.restore_prompt if prompt is None else prompt
-    if CONTROL.search(prompt) or _csh_history(prompt):
+    if CONTROL.search(prompt) or "!" in prompt:
         raise ValueError(
-            "the restore prompt must be one line of text"
-            + (" without '!' (csh/tcsh expand it)" if "!" in prompt else "")
+            "the restore prompt must be one line of text without '!' "
+            "(a csh/tcsh pane expands it even inside quotes)"
         )
     prompt = prompt.strip()
     # A queued line is meant to run once its outer quotes are deleted, which

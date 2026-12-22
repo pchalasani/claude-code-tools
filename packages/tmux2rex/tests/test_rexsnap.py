@@ -171,6 +171,8 @@ class TestPrompt:
             restore(Rex(server="unix:///nonexistent"), {}, Config(), prompt="a\nb")
         with pytest.raises(ValueError, match="one line"):
             restore(Rex(server="unix:///nonexistent"), {}, Config(), prompt="\n")
+        with pytest.raises(ValueError, match="'!'"):
+            restore(Rex(server="unix:///nonexistent"), {}, Config(), prompt="hi!")
 
 
 def _rex_bin() -> str | None:

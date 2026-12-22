@@ -141,7 +141,7 @@ that Rex restored the pane after a crash or restart, and asks the agent to
 restart any background processes, monitors or GitHub watches it had
 running, say what it restarted, then wait. Set your own with
 `restore_prompt = "..."` near the top of `~/.config/tmux2rex/config.toml`,
-before any `[table]` (one line; `""` sends none), or for one run with `--prompt "..."` or `--no-prompt`.
+before any `[table]` (one line, no `!`; `""` sends none), or for one run with `--prompt "..."` or `--no-prompt`.
 
 To check each command in place first, `rexsnap restore --queue` types it in
 quotes at its pane's prompt without running it (commands whose exact form
