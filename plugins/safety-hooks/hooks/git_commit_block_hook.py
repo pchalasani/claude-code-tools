@@ -4,6 +4,7 @@ Git commit hook that asks for user permission before allowing commits.
 Uses the "ask" decision type to prompt user in the UI.
 """
 from __future__ import annotations
+from command_utils import without_documents  # noqa: E402
 import json
 import os
 import re
@@ -542,7 +543,7 @@ def check_git_commit_command(
     decision is one of: "allow", "ask", "block"
     """
     # Check each subcommand in compound commands
-    for subcmd in _split_shell_commands(command):
+    for subcmd in _split_shell_commands(without_documents(command)):
         if git_subcommand(subcmd) in COMMIT_SUBCOMMANDS:
             if commit_allowed(session_id):
                 return "allow", None
