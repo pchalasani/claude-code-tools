@@ -9,9 +9,10 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -134,33 +135,72 @@ def test_focus_says_when_the_app_is_not_connected(
 
 
 APP_FOR = """
-local function check(client, session)
-  local ok, got = pcall(app_for, { client_id = client }, session)
-  return { ok = ok, got = got }
-end
-local me = rex.call("client.list", {}).clients
-local app
-for _, c in ipairs(me) do
-  if (c.info or {}).kind == "app" and c.info.label then app = c end
-end
-print(rex.json.encode({ ran = true, label = app and app.info.label,
-  here = check(app and app.client_id, HERE),
-  away = check(app and app.client_id, "session:elsewhere"),
-  unknown = check(nil, "session:elsewhere") }))
+rex.action{ name = "check", title = "Check",
+  args = { clients = "array", here = "string" },
+  run = function(ctx, args)
+    local out = {}
+    local function check(client, session)
+      local ok, got = pcall(app_for, client, session)
+      out[#out + 1] = { ok = ok, got = got }
+    end
+    for _, c in ipairs(args.clients) do check(c, "session:elsewhere") end
+    check(args.clients[1], args.here)
+    check(nil, "session:elsewhere")
+    return out
+  end }
 """
 
 
+@pytest.fixture
+def own_server() -> Iterator[Callable]:
+    """A throwaway Rex server whose config is the text it is given."""
+    # Socket paths are limited to about 104 bytes.
+    base = Path(tempfile.mkdtemp(prefix="rxp", dir="/tmp")).resolve()
+    server = f"unix://{base}/rex.sock"
+
+    def call(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run([REX, "-S", server, "--autostart=false", *args],
+                              capture_output=True, text=True, check=False)
+
+    def begin(config: str) -> Callable:
+        (base / "init.lua").write_text(config)
+        r = subprocess.run([REX, "-S", server, "server", "start", "--state-dir",
+                            str(base / "state"), "--restore=false"],
+                           env={**os.environ, "REX_CONFIG": str(base / "init.lua")},
+                           capture_output=True, text=True, check=False)
+        assert r.returncode == 0, r.stderr
+        return call
+
+    yield begin
+    call("server", "stop", "--discard", "--state-dir", str(base / "state"))
+    shutil.rmtree(base, ignore_errors=True)
+
+
+@pytest.mark.parametrize("front", ["this machine", "another host"])
 def test_only_a_session_on_another_machine_needs_the_app_name(
-        session: dict) -> None:
+        session: dict, own_server: Callable, front: str) -> None:
+    """The action asks the default local server, whatever session is in front."""
+    clients = rexio.run_lua(Host("local"), "print(rex.json.encode({ ran = true, "
+                            "all = rex.call('client.list', {}).clients }))")["all"]
+    apps = [c for c in clients if (c.get("info") or {}).get("kind") == "app"
+            and c["principal"].get("pid")]
+    if not apps:
+        pytest.skip("no Rex app is connected on this machine")
+    pid, label = apps[0]["principal"]["pid"], apps[0]["info"]["label"]
+    same = [c["client_id"] for c in clients if c["principal"].get("pid") == pid]
     text = rexio.lua_source("action")
-    start = text.index("local function app_for")
-    func = text[start:text.index("\nend\n", start) + 5]
-    here = rexio.lua_string(session["session_id"])
-    got = rexio.run_lua(Host("local"), func + f"local HERE = {here}\n" + APP_FOR)
-    assert got["here"] == {"ok": True}
-    assert not got["unknown"]["ok"]
-    if got.get("label"):  # a Rex app is connected here
-        assert got["away"] == {"ok": True, "got": got["label"]}
+    func = text[text.index("local LOCAL = [["):text.index('rex.action{\n')]
+    call = own_server(func + APP_FOR)
+    ask = {"action": "check", "origin": "key",
+           "args": {"clients": same, "here": session["session_id"]}}
+    if front == "another host":
+        ask |= {"servers": [{"name": "far", "id": "far"}], "server": "far"}
+    r = call("api", "call", "client.action", json.dumps(ask))
+    assert r.returncode == 0, r.stderr
+    *away, here, unknown = json.loads(r.stdout)["result"]
+    assert away == [{"ok": True, "got": label}] * len(same)
+    assert here == {"ok": True}
+    assert not unknown["ok"]
 
 
 def test_an_unreachable_host_is_reported(tmp_path: Path,

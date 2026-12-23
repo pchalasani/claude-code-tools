@@ -42,20 +42,47 @@ local function quiet(why, detail)
     .. tostring(detail or ""), 0)
 end
 
+-- Asks this machine's own Rex server, through its CLI: while a session of
+-- another host is in front, rex.call goes to that host instead.
+local LOCAL = [[
+unset REX_SERVER REX_SESSION REX_BLOCK REX_CLIENT
+PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin"
+PATH="$PATH:$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current"
+exec rex --autostart=false do -e '
+local c, cerr = rex.call("client.list", {})
+if not c then error(cerr, 0) end
+local s, serr = rex.call("session.list", {})
+if not s then error(serr, 0) end
+print(rex.json.encode({ clients = c.clients, sessions = s.sessions }))'
+]]
+
 -- The name of the app that ran the action, if the session is on another
 -- machine; nil if it is on this one. Rex's session.select only finds sessions
 -- of this machine, so the session's own host has to switch the app.
-local function app_for(ctx, session_id)
-  local here, err = rex.call("session.list", {})
-  if not here then error("rexpane: " .. tostring(err), 0) end
+local function app_for(client_id, session_id)
+  local r, err = rex.exec({ "/bin/sh", "-c", LOCAL }, { timeout = 8 })
+  if not (r and r.ok) then
+    error("rexpane: couldn't ask this machine's Rex: "
+      .. tostring(err or r.stderr):sub(1, 300), 0)
+  end
+  local here = rex.json.decode(r.stdout)
   for _, s in ipairs(here.sessions or {}) do
     if s.session_id == session_id then return nil end
   end
-  local got = ctx.client_id
-    and rex.call("client.inspect", { client_id = ctx.client_id })
-  local label = got and got.client and (got.client.info or {}).label
-  if not label then error("rexpane: can't tell which Rex app this is", 0) end
-  return label
+  -- An app has several connections; only one of them carries its name.
+  local pid
+  for _, c in ipairs(here.clients or {}) do
+    if c.client_id == client_id then pid = (c.principal or {}).pid end
+  end
+  for _, c in ipairs(here.clients or {}) do
+    local info = c.info or {}
+    if info.kind == "app" and info.label
+        and (c.client_id == client_id
+             or (pid and (c.principal or {}).pid == pid)) then
+      return info.label
+    end
+  end
+  error("rexpane: can't tell which Rex app this is", 0)
 end
 
 rex.action{
@@ -108,7 +135,7 @@ rex.action{
 
     local app
     for _, m in ipairs(res.matches or {}) do
-      if m.id == choice then app = app_for(ctx, m.session_id) end
+      if m.id == choice then app = app_for(ctx.client_id, m.session_id) end
     end
     local args = { "focus", "--json", choice }
     if app then args[#args + 1] = "--app=" .. app end
