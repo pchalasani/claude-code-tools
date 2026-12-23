@@ -91,7 +91,7 @@ tmux-cli list_panes
 
 Show your current tmux location and all panes in the
 window; `*` marks the active pane. In remote mode it
-prints only the name of the managed session.
+says so and prints the name of the managed session.
 
 ```bash
 tmux-cli status

@@ -112,7 +112,9 @@ Derived sessions get up to two kinds of lineage text:
 
 A chronological listing of all ancestor sessions is
 injected into the first user message of a rolled-over
-or trimmed session. This gives the agent immediate visibility
+or trimmed session. (The first trim of an original
+session has only one ancestor, so it gets no listing.)
+This gives the agent immediate visibility
 into the full history chain:
 
 - Which sessions came before
@@ -124,7 +126,10 @@ into the full history chain:
 When using **trim** or **smart-trim** (rather than
 rollover), each truncated message carries a pointer to
 its line in the parent session file. This means full
-details can always be looked up if needed. A truncated
+details can always be looked up if needed. For a
+[paginated Codex session](../#paginated-codex-sessions)
+the line counts through the whole chain of files, not
+within one of them. A truncated
 tool result ends like this:
 
 ```text

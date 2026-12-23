@@ -43,7 +43,7 @@ The other pages cover:
 - [Session Actions](./actions/) -- the action menu, plus export and
   moving a session to another project.
 - [Agent Access](./agent-access/) -- how agents search past sessions, and the
-  full list of subcommands.
+  list of subcommands.
 
 ## Example Commands
 
@@ -157,7 +157,8 @@ and inject two types of *lineage*:
 
 - *Session-lineage* is injected into the first user
   message: a chronological listing of sessions from which
-  the current session was derived.
+  the current session was derived. The first trim of an
+  original session gets none.
 - Each truncated message also carries a pointer to the
   specific line in the parent session file so full
   details can always be looked up.

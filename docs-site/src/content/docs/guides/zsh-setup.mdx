@@ -263,7 +263,7 @@ alias gspop="git stash pop"
 alias gsl="git stash list"
 
 # Add tracked changes to the last commit and
-# force-push it to main
+# force-push main (use it on main only)
 function gcpq() {
   git add -u
   git commit --amend --no-edit

@@ -8,7 +8,7 @@ description: >
 This guide is for maintainers of the `claude-code-tools` repository. It explains
 how to release its Python packages to PyPI and its Rust programs to crates.io.
 
-The commands that bump a version run only from a clean `main` that matches
+The commands that push a release run only from a clean `main` that matches
 `origin/main`, and stop otherwise.
 
 ## Python Packages (PyPI)
