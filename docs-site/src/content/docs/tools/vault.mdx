@@ -1,18 +1,21 @@
 ---
 title: "vault — Encrypted .env Backup"
 description: >
-  Centralized encrypted backup manager for .env files
-  using SOPS with GPG encryption.
+  A command that keeps encrypted backups of your
+  projects' .env files in one directory, using SOPS
+  and GPG.
 ---
 
 import { Tabs, TabItem, Steps, Card, CardGrid } from
   "@astrojs/starlight/components";
 
-`vault` is a centralized encrypted backup manager for
-`.env` files across all your projects. It uses
-**SOPS** (Secrets OPerationS) with **GPG** encryption
-to securely store environment variables in a central
-location at `~/Git/dotenvs/`.
+`vault` is a command that keeps encrypted backups of
+the `.env` files from all your projects in one
+directory, `~/Git/dotenvs/`. Use it to restore a
+project's `.env` after a fresh clone, or to carry it to
+another machine. It encrypts with
+[SOPS](https://github.com/getsops/sops) (Secrets
+OPerationS) and your **GPG** key.
 
 :::note[Installation]
 Part of the `claude-code-tools` package.
@@ -28,8 +31,9 @@ See [Quick Start](../../getting-started/) for installation.
    (e.g., `myproject.env.encrypt`)
 3. **GPG Encryption** -- Uses your GPG key to
    encrypt and decrypt files
-4. **Smart Sync** -- Automatically detects which
-   version is newer and syncs accordingly
+4. **Sync** -- Compares file modification times, not
+   contents, and copies the newer version over the
+   older one
 5. **Safety First** -- Always creates timestamped
    backups before overwriting
 
@@ -46,21 +50,24 @@ Before using `vault`, ensure you have:
   <TabItem label="sync">
     ### vault sync
 
-    Smart synchronization that automatically detects
-    the sync direction:
+    Copies in whichever direction is needed. Running
+    `vault` with no command does the same:
 
     - If only local `.env` exists, encrypts to vault
     - If only vault backup exists, decrypts to local
     - If local is newer, encrypts to vault
       (with confirmation)
-    - If vault is newer, decrypts to local
-      (with confirmation)
+    - If vault is newer, decrypts to local, after
+      saving a timestamped backup of the local `.env`
 
     ```bash
     vault sync           # Auto-detect direction
     vault sync --push    # Force local -> vault
     vault sync --pull    # Force vault -> local
     ```
+
+    Forcing against the newer version asks for
+    confirmation.
   </TabItem>
 
   <TabItem label="encrypt">
@@ -96,8 +103,7 @@ Before using `vault`, ensure you have:
     - Creates a timestamped backup of the current
       `.env` before overwriting
     - Warns if the local `.env` is newer than
-      the backup
-    - Requires confirmation in case of conflicts
+      the backup, and asks for confirmation
   </TabItem>
 
   <TabItem label="list">
@@ -178,10 +184,14 @@ Before using `vault`, ensure you have:
    vault sync  # Automatically encrypts to vault
    ```
 
-2. On a different machine, pull the latest:
+2. On a different machine, first bring over the latest
+   `~/Git/dotenvs/` yourself, for example with a private
+   git repository. `vault` does not copy files between
+   machines, and that machine needs your GPG private
+   key. Then, in the project directory:
 
    ```bash
-   vault sync  # Automatically decrypts newer version
+   vault sync  # Decrypts if the vault copy is newer
    ```
 </Steps>
 
@@ -246,7 +256,7 @@ Install SOPS for your platform:
 
   <TabItem label="Linux">
     Download the latest release from the
-    [SOPS releases page](https://github.com/mozilla/sops/releases).
+    [SOPS releases page](https://github.com/getsops/sops/releases).
   </TabItem>
 </Tabs>
 

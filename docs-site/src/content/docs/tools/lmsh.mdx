@@ -1,32 +1,43 @@
 ---
 title: "lmsh — Natural Language Shell"
+description: >
+  A command-line tool that turns plain-English requests
+  into shell commands you can edit before running, using
+  Claude Code or Codex.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-`lmsh` is a fast, minimal natural language shell
-interface that translates conversational commands into
-editable shell commands. Type what you want in plain
-English, review the generated command, and execute it.
+`lmsh` is a command-line tool that turns a request in
+plain English into a shell command, using Claude Code or
+Codex. You review or edit the command before it runs. Use
+it when you know what you want but not the exact command.
 
-:::note[Installation]
-Part of the `claude-code-tools` package.
-See [Quick Start](../../getting-started/) for
-installation.
-:::
+It is a separate Rust program, not part of the
+`claude-code-tools` Python package.
 
 ## What It Does
 
 ```
 $ lmsh
-> show me all python files modified today
-find . -name "*.py" -mtime 0
-# ^ Editable command — press Enter to run
+lmsh> show me all python files modified today
+cmd> find . -name "*.py" -mtime 0
 ```
 
-You type natural language, `lmsh` translates it into a
-shell command using an AI agent, presents the command for
-review/editing, and executes it on confirmation.
+The text after `cmd>` is the generated command. Edit it if
+needed, then press Enter to run it. Type `exit` or `quit`
+to leave.
+
+## Requirements
+
+- At least one of the following CLI tools:
+
+  - **Claude Code CLI** (`claude`) -- for the default
+    Claude agent
+  - **Codex CLI** (`codex`) -- for the Codex agent
+
+- Each translation takes about 2--3 seconds, because it
+  waits for the AI model.
 
 ## Installation
 
@@ -40,12 +51,13 @@ review/editing, and executes it on confirmation.
   </TabItem>
   <TabItem label="From source">
     ```bash
-    cd lmsh/
+    git clone https://github.com/pchalasani/claude-code-tools
+    cd claude-code-tools/lmsh
     cargo build --release
     cp target/release/lmsh ~/.cargo/bin/
     ```
 
-    Or use the convenience target:
+    Or, from the repository root:
 
     ```bash
     make lmsh-install
@@ -78,11 +90,12 @@ lmsh --version
 
 - **Editable commands** -- Review and modify before
   execution.
-- **Fast startup** -- Optimized Rust binary (~1ms).
+- **Small binary** -- Written in Rust with few
+  dependencies.
 - **Multiple AI agents** -- Choose between Claude
   (default) or Codex for command translation.
-- **Shell preservation** -- Maintains your shell
-  environment and aliases.
+- **Your own shell** -- Commands run in one login shell,
+  so your environment and aliases are available.
 - **Clean output** -- PTY-based execution with proper
   echo suppression (no garbled prompts or ANSI codes).
 
@@ -90,27 +103,18 @@ lmsh --version
 
 ### Claude (default)
 
-- **Model**: Haiku (fast and efficient)
-- **Command**: `claude -p "<prompt>" --model haiku`
+- **Model**: Haiku
+- **Command**: `claude -p "<prompt>" --model haiku`, plus a
+  system prompt
 - **Requirement**: Claude Code CLI must be installed
 - **Best for**: General shell command translation with
   fast response times
 
 ### Codex
 
-- **Model**: GPT-5 (advanced reasoning)
+- **Model**: the default model in your Codex
+  configuration
 - **Command**: `codex exec "<prompt>"`
 - **Requirement**: Codex CLI must be installed
-- **Best for**: Complex command construction requiring
-  advanced reasoning
-
-## Requirements
-
-- At least one of the following CLI tools:
-
-  - **Claude Code CLI** (`claude`) -- for the default
-    Claude agent
-  - **Codex CLI** (`codex`) -- for the Codex agent
-
-- The translation step adds ~2--3s latency due to AI
-  model inference time.
+- **Best for**: Complex command construction that needs
+  more reasoning

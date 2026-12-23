@@ -1,8 +1,8 @@
 ---
 title: "Langroid Plugin"
 description: >
-  Design pattern knowledge for the Langroid
-  multi-agent LLM framework.
+  A Claude Code plugin that gives the agent design
+  patterns for the Langroid multi-agent LLM framework.
 ---
 
 import { Tabs, TabItem, Steps, Card, CardGrid } from
@@ -15,28 +15,28 @@ import { Tabs, TabItem, Steps, Card, CardGrid } from
   }
 `}</style>
 
-The `langroid` plugin gives the agent a curated
-library of design patterns for the
-[Langroid](https://github.com/langroid/langroid)
-multi-agent LLM framework. The agent looks up
-best practices for agent configuration, tool usage,
-task control, and MCP integration -- and records
-newly discovered patterns for future reference.
+`langroid` is a Claude Code plugin that gives your coding
+agent a library of design patterns for
+[Langroid](https://github.com/langroid/langroid), a Python
+framework for building multi-agent LLM applications. Use
+it when you write Langroid code with an agent. The agent
+looks up how to configure agents, use tools, control tasks
+and connect MCP servers, and can record new patterns.
+Its two skills also work in other coding agents.
 
-:::note[Installation]
-Part of the `claude-code-tools` package.
-See [Quick Start](../../getting-started/) for installation.
-:::
+## Install
 
-Install the two skills into any agent with the skills CLI:
+Install the two skills into any agent with the skills CLI,
+which needs Node.js 22.20 or newer:
 
 ```bash
 npx skills add pchalasani/claude-code-tools -s patterns -s add-pattern
 ```
 
-Or via the Claude Code marketplace:
+Or install the plugin from the Claude Code marketplace:
 
 ```bash
+claude plugin marketplace add pchalasani/claude-code-tools
 claude plugin install langroid@cctools-plugins
 ```
 
@@ -85,9 +85,9 @@ working, ask the agent to record it:
 
 The agent uses the `langroid:add-pattern` skill to
 add an entry to the pattern index and create a
-reference document with code examples. Over time
-this builds a project-local knowledge base that the
-agent can draw on in future sessions.
+reference document with code examples. Both are saved
+in the installed `patterns` skill, so the agent can use
+them in future sessions.
 
 ### Pattern categories
 
@@ -108,7 +108,7 @@ The pattern index is organized by category:
 is a Python framework for building multi-agent LLM
 applications. It provides:
 
-- A clean agent abstraction with configurable LLMs
+- An agent abstraction with configurable LLMs
 - Built-in tool/function-calling support
 - Multi-agent task orchestration
 - MCP server integration

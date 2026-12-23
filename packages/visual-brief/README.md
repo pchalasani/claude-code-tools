@@ -1,8 +1,13 @@
 # visual-brief
 
-`visual-brief` turns structured session reports into self-contained local HTML
-briefings. One loopback-only daemon serves every active run and a dashboard for
-finding sessions that need an answer.
+`visual-brief` is a command-line tool that turns a Claude Code or Codex agent's
+report into a page you read in your browser. The page is served from your own
+machine. A skill teaches the agent to use the tool, so you normally just ask for
+a briefing.
+
+Each session's briefings form a run, stored as a self-contained HTML page. One
+local server, reachable only from your machine, serves every active run and a
+dashboard for finding sessions that need an answer.
 
 Use it for substantial implementation results, investigations, reviews, and
 design reports. Routine status messages and trivial fixes do not need a visual

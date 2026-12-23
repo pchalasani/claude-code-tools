@@ -1,20 +1,20 @@
 ---
 title: "Make Commands"
 description: >
-  All available Make commands for building, testing,
-  and publishing claude-code-tools.
+  Make commands for building, testing, and publishing
+  claude-code-tools and its companion packages.
 ---
 
-## Overview
-
-Run `make help` for the full list of available
-commands. Below they are grouped by category.
+This page lists the `make` commands for developing
+`claude-code-tools`, grouped by category. Run them from
+the root of a [checkout of the repository](../).
+`make help` prints a shorter list.
 
 ## Installation
 
 | Command | Description |
 |---------|-------------|
-| `make install` | Install Python in editable mode (for development) |
+| `make install` | Install Python in editable mode (for development), plus `lmsh` if Cargo is present |
 | `make install-gdocs` | Install with Google Docs extras |
 | `make dev-install` | Install with dev dependencies (includes commitizen) |
 | `make node-ui-deps` | Install `node_ui/` npm packages (needed by aichat's menus) |
@@ -35,7 +35,9 @@ package, but do **not** push or publish:
 
 These commands do everything needed to prepare a
 PyPI release: bump version, push to GitHub, create
-a GitHub release, and build the package.
+a GitHub release, and build the package. Every command
+on this page that pushes a release needs a clean `main`
+that matches `origin/main`.
 
 | Command | Description |
 |---------|-------------|
@@ -57,8 +59,8 @@ Linked worktrees automatically use the primary checkout's `.env`. Set
 
 ## Standalone Python Packages
 
-Voxtype and Visual Brief have independent versions, git tags, builds, and PyPI
-distributions. See [Publishing](../publishing/) for the complete release flow.
+Voxtype, tmux2rex and Visual Brief have independent versions, git tags, builds,
+and PyPI distributions. See [Publishing](../publishing/) for the complete release flow.
 
 ### Voxtype
 
@@ -72,6 +74,19 @@ distributions. See [Publishing](../publishing/) for the complete release flow.
 - `make voxtype-all BUMP=patch`: release and publish in one invocation.
 - `make voxtype-all-patch`: prepare a patch release. The `-minor` and `-major`
   forms select those version parts.
+
+### tmux2rex
+
+The `tmux2rex-*` commands mirror the Voxtype ones: `make tmux2rex-version`,
+`-test`, `-install`, `-build`, `-release BUMP=patch`, `-publish`,
+`-all BUMP=patch`, and `-all-patch` (or `-minor`, `-major`).
+
+### rexpane
+
+- `make rexpane-version`: print the current version.
+- `make rexpane-test`: run the package tests.
+- `make rexpane-install`: install the package in editable mode.
+- `make rexpane-build`: build the wheel and source distribution.
 
 ### Visual Brief
 

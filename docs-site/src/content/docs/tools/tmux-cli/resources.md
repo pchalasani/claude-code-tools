@@ -1,9 +1,12 @@
 ---
-title: "Resources"
+title: "tmux and Claude Code Resources"
+description: >
+  Articles, videos and tools by other people about using tmux with Claude Code.
 ---
 
-A curated collection of articles, videos, and tools
-for advanced tmux + Claude Code integration.
+This page is a reading list of articles, videos and tools
+by other people about using tmux with Claude Code. For
+this project's own tool, see [`tmux-cli`](../).
 
 ## Official Documentation & Team Insights
 
@@ -32,7 +35,7 @@ and Claude Code"** -- Nuttakit Kundum (July 2025)
 <br/>
 https://nuttakitkundum.medium.com/vibe-coding-anytime-anywhere-with-tmux-tailscale-and-claude-code-fda01f3c5cd2
 <br/>
-Sophisticated session persistence workflows: maintain
+Session persistence workflows: maintain
 Claude Code sessions across devices using tmux. Covers
 mobile development, SSH workflows, and tmux pane
 management for remote coding.
@@ -42,7 +45,7 @@ Worktrees and Tmux"** -- DEV Community
 <br/>
 https://dev.to/skeptrune/llm-codegen-go-brrr-parallelization-with-git-worktrees-and-tmux-2gop
 <br/>
-Comprehensive guide on advanced parallelization using
+Guide to running agents in parallel using
 Git worktrees and tmux to manage multiple Claude Code
 instances simultaneously.
 
@@ -51,7 +54,7 @@ Code"** -- Takuya/Devas (June 2025)
 <br/>
 https://www.devas.life/how-to-automate-development-journaling-with-claude-code/
 <br/>
-In-depth integration guide combining Claude Code with
+Integration guide combining Claude Code with
 tmux and neovim, including MCP integration and automated
 workflows.
 
@@ -95,14 +98,13 @@ Japanese tutorial demonstrating advanced AI organization
 with hierarchical agent structures (President -> Manager
 -> Worker) using tmux session management.
 
-## Production-Ready Tools
+## Tools
 
 ### Claude Squad
 
 https://github.com/smtg-ai/claude-squad
 <br/>
-The most mature solution for managing multiple Claude
-Code agents. Uses tmux for isolated terminal sessions
+Manages multiple Claude Code agents. Uses tmux for isolated terminal sessions
 with git worktrees for separate codebases. Features a
 TUI interface, auto-accept mode, and support for
 multiple AI agents (Claude Code, Aider, Codex).
@@ -121,7 +123,7 @@ creating new sessions.
 
 https://gist.github.com/worksfornow/df0cb6c4f6fd4966cd17133bc711fd20
 <br/>
-Sophisticated Claude Code slash command for parallel
+Claude Code slash command for parallel
 task delegation. Creates multiple worktrees and launches
 Claude agents in tmux sessions with automated status
 tracking and branch management.

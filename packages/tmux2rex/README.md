@@ -1,7 +1,15 @@
 # tmux2rex
 
-Move your tmux sessions into [Rex](https://www.superlogical.com/rex), the
-Superlogical terminal multiplexer, without losing your place:
+`tmux2rex` is a command-line tool for users of
+[Rex](https://www.superlogical.com/rex), the terminal app from Superlogical: it
+rebuilds your tmux sessions in Rex. Use it when you are switching from tmux to
+Rex and have work open, especially Claude Code, Codex or Pi sessions.
+
+The package has a second command for Rex users, `rexsnap`. It records which
+agent runs in each Rex pane and resumes them after a Rex server restart or
+crash. You can use it even if you never used tmux.
+
+`tmux2rex` recreates in Rex:
 
 - the same sessions, windows (tabs), pane layout, proportions and folders;
 - each pane's recent scrollback replayed (100 lines by default);
@@ -19,9 +27,13 @@ queued commands once the tmux copies have exited.
 uv tool install tmux2rex      # or: pipx install tmux2rex
 ```
 
-Needs Python 3.11+, tmux, `lsof`, and the `rex` CLI on your PATH.
+It needs Rex with its `rex` command on your PATH, Python 3.11+, `lsof`, and,
+for moving tmux sessions, tmux.
 
 ## Use
+
+`scan` saves your tmux sessions to a folder, the archive, and prints its path.
+Use that path as `ARCHIVE` in the other commands:
 
 ```bash
 tmux2rex scan --sessions work,docs   # read-only; writes ./tmux2rex-<time>/
@@ -33,9 +45,8 @@ tmux2rex start ARCHIVE work          # later: run them (skips what still runs)
 
 The archive holds scrollback, which can contain secrets. Keep it local.
 
-`rexsnap`, installed alongside, resumes your agents in their panes after a
-Rex server restart or crash: `rexsnap save` before (or regularly), then
-`rexsnap restore`.
+To get your agents back after a Rex server restart or crash, run
+`rexsnap save` before it (or on a schedule), then `rexsnap restore`.
 
 To have a coding agent do it for you, install the `tmux2rex` skill
 (`npx skills add pchalasani/claude-code-tools -s tmux2rex`, or the

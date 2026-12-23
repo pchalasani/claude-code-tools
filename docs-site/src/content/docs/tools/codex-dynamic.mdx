@@ -1,14 +1,33 @@
 ---
-title: "codex-dynamic — Callback-ready Codex"
+title: "codex-dynamic — Launch Codex with workflow callbacks"
 description: >-
-  Launch Codex through its shared app server without managing another terminal.
+  A command that starts Codex so that background workflows can report back to
+  your session when they finish.
 ---
 
 import { Aside, Steps } from "@astrojs/starlight/components";
 
-`codex-dynamic` starts a normal Codex TUI that can receive dynamic-workflow
-completion callbacks while you keep chatting. It replaces the manual
-two-terminal app-server setup with one command.
+`codex-dynamic` is a command that starts the Codex CLI in a way that lets a
+background workflow message your session when it finishes. Use it in place of
+`codex` when you want to keep chatting while a workflow runs. It does not run
+workflows itself: that is the job of the
+[`dynamic-workflow` plugin][dynamic-workflow], whose page is the reference for
+the workflow API, runner and limits. If you are new to all this, read the
+[Codex Dynamic Workflows guide][guide] first: it covers installing the plugin
+and running a first workflow.
+
+A dynamic workflow is a small JavaScript program that coordinates several
+Codex agents. The message sent at the end is called a completion callback. It
+travels through Codex's app server, a local background process that the Codex
+terminal interface (TUI) connects to. `codex-dynamic` starts that server and
+the TUI with one command, instead of two terminals.
+[Visual Brief](/claude-code-tools/plugins-detail/visual-brief/) uses the same
+route to deliver questions from its browser page to Codex.
+
+This page also covers two companion commands from the same package:
+[`codex-workflows`](#monitor-workflows-with-codex-workflows), which lists and
+watches runs, and [`codex-server`](#server-controls), which inspects and stops
+the app server.
 
 <Aside type="tip" title="The Claude Code-style experience">
   Launch a dynamic workflow in the background, then continue ordinary turns in
@@ -38,11 +57,12 @@ main Codex session ──launch──> detached workflow
 codex-dynamic
 ```
 
-The command quietly ensures that the right generation of Codex's local app
-server is running, then replaces itself with `codex --remote` connected to that
-generation's Unix socket. Because it uses process replacement, Codex keeps
-direct control of the terminal, keyboard, signals, window resizing, and exit
-status.
+The command makes sure a matching app server is running, then replaces itself
+with `codex --remote` connected to that server's Unix socket. Each server
+started for a given Codex version and plugin setup is called a
+[generation](#plugin-updates-and-server-generations). Because it uses process
+replacement, Codex keeps direct control of the terminal, keyboard, signals,
+window resizing, and exit status.
 
 ## Install
 
@@ -52,7 +72,7 @@ The launcher is part of the Python CLI package, not the Codex plugin:
 uv tool install claude-code-tools
 ```
 
-If the package is already installed, refresh it when this command is released:
+If the package is already installed, upgrade it with:
 
 ```bash
 uv tool install --force claude-code-tools
@@ -200,7 +220,7 @@ temporary cache, such as `UV_CACHE_DIR=/tmp/uv-cache`.
   a batch count that exceeds `maxItems`.
 </Aside>
 
-### Import Claude Code Data
+## Import Claude Code data
 
 Codex disables `/import` in a remote TUI, including a TUI started by
 `codex-dynamic`. Run the import from an ordinary local Codex session:
@@ -237,6 +257,8 @@ requires a native process identity and the creation time of the exact state file
 being read. The current Linux implementation cannot obtain that file evidence,
 so it reports the retained process groups for manual inspection. This
 limitation does not affect servers started by 1.16.2 or later.
+
+## Workflow launches and callbacks
 
 Every workflow `run` or `resume` needs host execution for that exact reviewed
 supervisor command. This lets the supervisor write durable state and launch
@@ -761,3 +783,5 @@ plugin installation state because each one owns a verified runner snapshot.
 </Aside>
 
 [codex-app-server]: https://developers.openai.com/codex/app-server
+[dynamic-workflow]: /claude-code-tools/plugins-detail/dynamic-workflow/
+[guide]: /claude-code-tools/guides/claude-to-codex/

@@ -1,17 +1,21 @@
 ---
 title: "Move Account"
+description: >-
+  aichat move-account moves a Claude Code or Codex session between two config
+  directories of the same agent, such as personal and work accounts.
 ---
 
-`aichat move-account` moves a session between two **accounts** of the same
-agent — where an account is a config directory such as `~/.claude` vs
-`~/.claude-rja`, or `~/.codex` vs `~/.codex-rja` (the directories normally
-selected via `CLAUDE_CONFIG_DIR` / `CODEX_HOME` or a shell alias). Useful
-when you started a session under your personal account that belongs in your
-work account, or vice versa.
+`aichat move-account` is a command that moves a Claude Code or Codex session
+between two **accounts** of the same agent. Use it when you started a session
+under your personal account that belongs in your work account, or vice versa.
+
+An account here is a config directory, such as `~/.claude` vs `~/.claude-rja`,
+or `~/.codex` vs `~/.codex-rja`. You normally select one with
+`CLAUDE_CONFIG_DIR` / `CODEX_HOME` or a shell alias.
 
 The session stays in the **same project**: nothing inside the transcript is
 rewritten, only its storage location changes. (To move a session to a
-different *project* instead, see `aichat move`.)
+different *project* instead, see [`aichat move`](../actions/#move-action).)
 
 :::note[Installation]
 Part of the `claude-code-tools` package.
@@ -31,8 +35,9 @@ aichat move-account <session> --to <config-dir> [options]
 - a **Codex thread name**
 - an exact **session file path** inside an eligible source home
 
-Resolution uses the shared tiers: exact id, exact name, id prefix, id
-substring, filename substring, then name substring. The winning tier is
+Resolution uses the [shared match tiers](../resolve/#match-precedence): exact
+id, exact name, id prefix, id substring, filename substring, then name
+substring. The winning tier is
 chosen across all searched source accounts, so a weaker match in one account
 cannot compete with an exact name in another.
 

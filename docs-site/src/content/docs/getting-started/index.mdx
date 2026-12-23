@@ -1,8 +1,8 @@
 ---
 title: "Installation & Setup"
 description: >-
-  Quick start guide for installing claude-code-tools
-  and the aichat-search engine.
+  Install the claude-code-tools commands, the aichat-search
+  engine, and the skills and plugins that go with them.
 ---
 
 import { Steps } from "@astrojs/starlight/components";
@@ -18,11 +18,18 @@ import { Steps } from "@astrojs/starlight/components";
   }
 `}</style>
 
+`claude-code-tools` is a set of command-line tools, skills and plugins for people
+who work with Claude Code, Codex and other coding agents in the terminal. This
+guide installs the commands, then the optional search engine, skills and plugins.
+[What You Get](#what-you-get) lists the commands.
+
 ## Prerequisites
 
 - **Python 3.11+**
-- **Node.js 18+** (required for action menus; 22.20+ to install skills
-  with `npx skills add`)
+- **uv**, the Python package installer
+  ([install it](https://docs.astral.sh/uv/getting-started/installation/))
+- **Node.js 18+** (required for the `aichat` action menus; 22.20+ to install
+  skills with `npx skills add`)
 
 ## Installation
 
@@ -55,8 +62,10 @@ import { Steps } from "@astrojs/starlight/components";
 
 2. **Install the Rust-based search engine**
 
-   `aichat-search` powers both the human TUI and
-   agent search. Choose **one** method:
+   `aichat` finds and continues past agent sessions.
+   Its search, for you and for your agents, needs the
+   separate `aichat-search` program. Choose **one**
+   method:
 
    - **Homebrew** (macOS / Linux):
      `brew install pchalasani/tap/aichat-search`
@@ -77,8 +86,9 @@ import { Steps } from "@astrojs/starlight/components";
    The skills in this repo install with one command
    (`-s` picks one skill, `-g` installs for every
    project; it needs Node.js 22.20 or newer, newer
-   than the Node 18 the tools above need). Most work in any agent; a few are
-   Claude Code and Codex only, as the
+   than the Node 18 the tools above need). Most work
+   in any agent; a few are Claude Code and Codex
+   only, as the
    **[Plugins](./plugins/)** page notes:
 
    ```bash

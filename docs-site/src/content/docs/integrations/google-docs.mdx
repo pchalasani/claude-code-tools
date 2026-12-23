@@ -12,19 +12,19 @@ import {
   Steps,
 } from '@astrojs/starlight/components';
 
-## Overview
+`md2gdoc`, `gdoc2md` and `gdoc2docx` are commands that
+move documents between your machine and Google Docs:
 
-When working with CLI agents like Claude Code on
-writing projects, the most natural generation format
-is Markdown. But iterating on those docs via Google
-Docs is painful -- uploading a Markdown file to
-Google Drive with proper formatting requires multiple
-manual steps.
+- `md2gdoc` uploads a Markdown file as a native Google
+  Doc
+- `gdoc2md` downloads a Google Doc as Markdown
+- `gdoc2docx` downloads a Google Doc as a Word (.docx)
+  file
 
-`md2gdoc` reduces this to one command.
-`gdoc2md` does the reverse.
-`gdoc2docx` downloads Google Docs as Word (.docx)
-files.
+They help when a coding agent such as Claude Code
+writes in Markdown but you review in Google Docs.
+Uploading Markdown by hand with proper formatting
+takes several steps; `md2gdoc` does it in one command.
 
 ## Installation
 
@@ -41,7 +41,9 @@ uv tool install 'claude-code-tools[gdocs]'
 This setup is shared by all Google tools
 (`md2gdoc`, `gdoc2md`, `gdoc2docx`, `csv2gsheet`,
 `gsheet2csv`).
-You only need to do it once per GCP project.
+You create the Google Cloud project and its client
+file once, and can reuse the file in other
+directories.
 :::
 
 <Steps>
@@ -80,10 +82,12 @@ You only need to do it once per GCP project.
    file
 
 6. Save it as `.gdoc-credentials.json` in your
-   project directory
+   project directory, where you run the commands
 
-7. First run will open a browser for OAuth consent
-   (one-time per project)
+7. The first run opens a browser for OAuth consent and
+   saves the result as `.gdoc-token.json` in the same
+   directory. It skips this if it finds a login that is
+   still valid, such as one saved for all projects
 
 </Steps>
 
@@ -91,7 +95,11 @@ You only need to do it once per GCP project.
 Credentials are project-specific
 (`.gdoc-credentials.json` and `.gdoc-token.json` in
 the current directory), so different projects can use
-different Google accounts.
+different Google accounts. Keep both files out of git.
+
+To use one client file everywhere, save it as
+`~/.config/md2gdoc/credentials.json` instead. The
+commands use it when the current directory has none.
 :::
 
 ## Usage

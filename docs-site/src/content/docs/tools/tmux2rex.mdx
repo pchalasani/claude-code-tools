@@ -1,27 +1,34 @@
 ---
 title: "tmux2rex — Move tmux sessions into Rex"
 description: >
-  Rebuild tmux sessions in Rex with the same layout and
-  folders, each pane's recent scrollback, and every
-  Claude Code / Codex session's resume command waiting
-  at its prompt. tmux is only read, never changed.
+  A command-line tool for users of the Rex terminal app: it rebuilds your tmux
+  sessions in Rex, with each coding agent's resume command waiting at its
+  prompt. Includes rexsnap, which resumes agents after a Rex server restart.
 ---
 
-`tmux2rex` moves your tmux sessions into
-[Rex](https://www.superlogical.com/rex), the Superlogical terminal
-multiplexer, without losing your place. It recreates each session with the
-same windows, pane layout, proportions and folders, replays each pane's
-recent scrollback, and types each agent's resume command at its prompt
-**in single quotes, without running it**. You resume each agent when it
-suits you, at a quiet point, or let `tmux2rex start` do it once the tmux
-copies have exited.
+`tmux2rex` is a command-line tool for users of
+[Rex](https://www.superlogical.com/rex), the terminal app from Superlogical: it
+rebuilds your tmux sessions in Rex. Use it when you are switching from tmux to
+Rex and have work open, especially Claude Code, Codex or Pi sessions.
+
+The package has a second command for Rex users, `rexsnap`. It records which
+agent runs in each Rex pane and resumes them after a Rex server restart or
+crash. You can use it even if you never used tmux:
+[go to rexsnap](#after-a-rex-server-restart-or-crash-rexsnap).
+
+`tmux2rex` recreates each session with the same windows, pane layout,
+proportions and folders, and replays each pane's recent scrollback. It types
+each agent's resume command at its prompt **in single quotes, without running
+it**. You resume each agent when it suits you, at a quiet point, or let
+`tmux2rex start` do it once the tmux copies have exited.
 
 tmux is only read. Your tmux sessions keep running, so going back costs
 nothing.
 
 :::note[Standalone package]
 `tmux2rex` is its own package with no dependencies beyond the standard
-library. It needs Python 3.11+, tmux, `lsof`, and the `rex` CLI.
+library. It needs Rex with its `rex` command, Python 3.11+, `lsof`, and, for
+moving tmux sessions, tmux.
 :::
 
 ## Install
@@ -38,6 +45,9 @@ ln -s "$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions
 ```
 
 ## Quick start
+
+`scan` saves your tmux sessions to a folder, the archive, and prints its path.
+Use that path as `ARCHIVE` in the other commands:
 
 ```bash
 tmux2rex scan --sessions work        # read-only; writes ./tmux2rex-<time>/
@@ -84,8 +94,9 @@ quotes of its own (a folder with spaces, say) shows them escaped, so use
 - **Pi** sessions: `pi --session <id>`, found by matching the pane's screen
   against the messages of the sessions saved for its folder. A session too
   short to recognize is reported, not guessed. Pi also hides which session
-  it runs, so none is resumed while another Pi is running in its folder. Only the default `~/.pi/agent` folder is read, and Pi hides
-  its arguments, so options it was started with are not carried over.
+  it runs, so none is resumed while another Pi is running in its folder. Only
+  the default `~/.pi/agent` folder is read, and Pi hides its arguments, so
+  options it was started with are not carried over.
 - Permission flags carry over: `--dangerously-skip-permissions`,
   `--permission-mode`, `--yolo`, `-s`, `-a`, `--full-auto`.
 - **Exited sessions**: when an idle pane's scrollback ends with "Resume
@@ -129,7 +140,8 @@ refuses a remote `--server`.
 
 ## After a Rex server restart or crash: rexsnap
 
-The package also installs `rexsnap`. Rex brings its sessions back after a
+`rexsnap` is the package's second command, for anyone who runs agents in Rex.
+Rex brings its sessions back after a
 server restart or crash (tabs, splits, names, folders), but every terminal
 comes back as a fresh shell, so running agents are gone. `rexsnap` records
 which agent runs in each pane and resumes it in the same pane:
@@ -158,7 +170,8 @@ that Rex restored the pane after a crash or restart, and asks the agent to
 restart any background processes, monitors or GitHub watches it had
 running, say what it restarted, then wait. Set your own with
 `restore_prompt = "..."` near the top of `~/.config/tmux2rex/config.toml`,
-before any `[table]` (one line, no `!`; `""` sends none), or for one run with `--prompt "..."` or `--no-prompt`.
+before any `[table]` (one line, no `!`; `""` sends none), or for one run with
+`--prompt "..."` or `--no-prompt`.
 
 To check each command in place first, `rexsnap restore --queue` types it in
 quotes at its pane's prompt without running it (commands whose exact form
@@ -199,7 +212,8 @@ and pruning keeps that snapshot however many saves follow.
 ## Trying herdr: rex2herdr
 
 The package also installs `rex2herdr`, which recreates this machine's Rex
-sessions in a running [herdr](https://herdr.dev) server: each Rex session
+sessions in a running server of [herdr](https://herdr.dev), another terminal
+app: each Rex session
 becomes a herdr workspace, each tab a tab, each pane a pane with the same
 split sizes, folder and name. Like `tmux2rex build`, it launches nothing:
 each agent's resume command waits in quotes at its pane's prompt. To run one,

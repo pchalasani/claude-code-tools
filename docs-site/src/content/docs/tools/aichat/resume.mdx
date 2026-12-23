@@ -1,5 +1,8 @@
 ---
 title: "Resume"
+description: >-
+  aichat resume continues a Claude Code or Codex session as is, as a clone,
+  trimmed, or rolled over into a fresh session.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
@@ -15,13 +18,17 @@ import { Tabs, TabItem } from '@astrojs/starlight/components';
   }
 `}</style>
 
-`aichat resume` lets you continue sessions with
-lineage-based chaining for better control than
-compaction alone. Compaction preserves full history on
-disk but reduces the active API context to a lossy
-summary. With `aichat resume`, you get a fresh session
-that links back to every ancestor with explicit lineage
-pointers and tools to recover any detail on demand.
+`aichat resume` is a command that continues a Claude
+Code or Codex session, with a choice of ways to free up
+context first. Use it when a session is close to filling
+its context window, or to pick up an older one.
+
+It is an alternative to compaction, the agent's built-in
+way to free context. Compaction keeps the full history on
+disk but reduces the active context to a lossy summary.
+A session you trim or roll over with `aichat` instead
+carries its *lineage*: links back to every session it
+came from, so the agent can look up any detail.
 
 :::note[Installation]
 Part of the `claude-code-tools` package.
@@ -42,15 +49,15 @@ strategies:
 
 | Strategy | What it does | When to use |
 |----------|--------------|-------------|
-| **Resume as-is** | Open the session directly with `claude --resume` | Still have context headroom |
+| **Resume as-is** | Open the session directly with `claude --resume` or `codex resume` | Still have context headroom |
 | **Clone** | Copy session file, resume the clone | Want a safety copy first |
-| **Trim** | Truncate bloated tool outputs and early messages | Quick fix, frees 30-50% |
+| **Trim** | Truncate bloated tool outputs and early messages | Quick fix |
 | **Smart trim** | AI decides what is safe to cut | Surgical precision needed |
 | **Rollover** | Fresh session with lineage pointers | Clean slate, full history preserved |
 
 **Rollover** is the most frequently used strategy.
 See [Rollover Details](../rollover-details/) for a
-deep dive on how it works.
+closer look at how it works.
 
 ## Three ways to access the resume options
 
@@ -107,7 +114,9 @@ deep dive on how it works.
 
 The **Trim** strategy above spins up a *new* trimmed session.
 To slim down the session you are *already in* — keeping its
-same ID — type `>trim`.
+same ID — type `>trim`. This needs the `aichat`
+[plugin](../../../getting-started/plugins/) and works in
+Claude Code only.
 
 ### The typical workflow
 
@@ -130,8 +139,8 @@ Claude Code loads the transcript into context once, at session
 start, and never re-reads the file mid-session. So a trim only
 takes effect on the **next resume** — at **any** utilization
 level. Your only in-session levers are `/compact` (a lossy
-summary) or `/clear` (drops everything); `>trim` + resume is the
-lossless equivalent.
+summary) or `/clear` (drops everything). `>trim` + resume
+shortens long content but keeps the full original in a backup.
 :::
 
 So run `>trim` **before** you hit the wall. Once Claude Code
@@ -207,6 +216,7 @@ aichat trim-in-place <session> --json       # machine-readable result
 
 Flags: `-l/--len` threshold (default 500), `-a/--trim-assistant`
 (positive N trims first N, negative N keeps last N),
+`-k/--keep-last` (keep the last N user turns untrimmed),
 `-t/--tools` (comma-separated), `-n/--dry-run`, `--json`,
 `--claude-home`.
 
@@ -254,8 +264,8 @@ session happens to record.
 
 ## Rollover options
 
-The `rollover` subcommand gives direct access to
-rollover with more control:
+The `rollover` subcommand goes straight to
+rollover. `--quick` and `-p` need a session argument:
 
 ```bash
 # Interactive rollover (shows lineage, pick options)
@@ -312,8 +322,8 @@ session file when you need old details? A few reasons:
 
 ## How lineage works
 
-Every resumed session carries metadata linking it back
-to its parent:
+Every rolled-over session carries metadata linking it
+back to its parent:
 
 ```json
 {
@@ -325,6 +335,7 @@ to its parent:
 }
 ```
 
-This creates a linked chain that the agent can traverse
-to recover any prior context. For the full technical
+A trimmed session carries a similar `trim_metadata`
+record. Together these form a linked chain that the agent
+can follow to recover any prior context. For the full technical
 details, see [Rollover Details](../rollover-details/).

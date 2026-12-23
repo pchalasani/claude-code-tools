@@ -14,6 +14,6 @@
   </defs>
   <rect width="200" height="100" rx="8" fill="url(#bg)"/>
   <text x="100" y="37" font-family="monospace" font-size="21" font-weight="bold" fill="#fb923c" text-anchor="middle" filter="url(#glow)">rexpane</text>
-  <text x="100" y="60" font-family="monospace" font-size="14" fill="#fed7aa" text-anchor="middle">Say the task, jump</text>
-  <text x="100" y="75" font-family="monospace" font-size="14" fill="#fed7aa" text-anchor="middle">to the agent on it</text>
+  <text x="100" y="60" font-family="monospace" font-size="14" fill="#fed7aa" text-anchor="middle">In Rex: jump to the</text>
+  <text x="100" y="75" font-family="monospace" font-size="14" fill="#fed7aa" text-anchor="middle">agent on your task</text>
 </svg>

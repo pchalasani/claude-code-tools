@@ -1,13 +1,19 @@
 ---
 title: "Session Actions"
+description: >-
+  The aichat action menu for a Claude Code or Codex session: show its path,
+  copy, export, query or resume it. Also covers aichat move.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-When you select a session -- either from the
-[search TUI](../search/) or via `aichat menu` --
-an action menu appears with operations you can
-perform on that session.
+The `aichat` action menu lists what you can do with one
+Claude Code or Codex session: show its path, copy it,
+export it, ask a question about it, or resume it. You
+reach it with `aichat menu <session>`, or by picking a session in
+the [search TUI](../search/). This page also covers
+[`aichat move`](#move-action), a command that is not in
+the menu.
 
 :::note[Installation]
 Part of the `claude-code-tools` package.
@@ -16,6 +22,12 @@ installation.
 :::
 
 ## Available actions
+
+These are the actions in `aichat menu`. The search TUI
+shows one flat menu instead: the same actions, with the
+resume options listed directly, plus **View full
+session**, **Copy session ID to clipboard** and
+**Delete session**.
 
 ### Non-launch actions
 
@@ -50,11 +62,11 @@ appears with these options:
 
 | Option | Description |
 |--------|-------------|
-| **Resume as-is** | Open the session with `claude --resume` |
+| **Resume as-is** | Open the session with `claude --resume` or `codex resume` |
 | **Clone session and resume clone** | Copy the file first, then resume the copy |
 | **Trim + resume** | Truncate large tool outputs and optionally assistant messages, then resume |
 | **Smart trim + resume** | Use an AI agent to decide what to trim, then resume |
-| **Rollover** | Hand off work to a fresh session with lineage |
+| **Rollover** | Hand off work to a fresh session with lineage (links back to the earlier sessions) |
 
 See the [Resume](../resume/) page for details on each
 strategy.

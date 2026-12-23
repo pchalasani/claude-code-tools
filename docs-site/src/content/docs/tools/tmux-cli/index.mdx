@@ -1,31 +1,40 @@
 ---
 title: "tmux-cli — Terminal Automation"
+description: >
+  A command that lets Claude Code, or any other command-line agent, start,
+  type into, read and stop programs in tmux panes.
 ---
 
 import { Steps } from '@astrojs/starlight/components';
 
-`tmux-cli` is a command-line tool for controlling CLI
-applications running in tmux panes and windows. It
-automatically detects whether you are inside or outside
-tmux and uses the appropriate mode.
+`tmux-cli` is a command that lets Claude Code, or any
+other command-line agent, control programs running in
+[tmux](https://github.com/tmux/tmux/wiki) panes and
+windows. Use it when an agent needs to work with
+something interactive, such as a debugger, a Python
+prompt, a dev server or another coding agent. You need
+tmux installed.
 
 :::note[Installation]
 Part of the `claude-code-tools` package.
-See [Quick Start](../../../getting-started/) for
-installation.
+See [Quick Start](../../getting-started/) for
+installation. To teach Claude Code when and how to use
+the command, also install the
+[tmux-cli plugin](../../getting-started/plugins/#tmux-cli-plugin).
 :::
 
 ![tmux-cli demo](/claude-code-tools/assets/tmux-cli-demo-short.gif)
 
 ## What It Does
 
-`tmux-cli` gives Claude Code (or any CLI agent) the
-ability to **launch**, **send input to**, **capture output
-from**, and **kill** programs running in tmux panes. This
-enables powerful multi-pane workflows where an agent can
-orchestrate several terminal applications simultaneously.
+With `tmux-cli` an agent can **launch**, **send input
+to**, **capture output from**, and **kill** programs
+running in tmux panes, several at a time if needed.
 
-### Auto-Detection
+### Local and remote mode
+
+`tmux-cli` checks whether it is running inside tmux and
+picks one of two modes:
 
 - **Inside tmux (Local Mode)** -- Manages panes in your
   current tmux window.
@@ -45,7 +54,6 @@ orchestrate several terminal applications simultaneously.
 - Wait for a pane to become idle before proceeding
 - Execute a command and get its exit code as JSON
 - Interrupt (`Ctrl+C`) or send `Escape` to any pane
-- Safety guard: cannot kill your own pane
 
 ## Quick Start
 
@@ -59,6 +67,9 @@ orchestrate several terminal applications simultaneously.
    ```bash
    tmux-cli launch "zsh"   # remote: window target; local: pane identifier
    ```
+
+   In local mode it returns a pane identifier such as
+   `myapp:1.2`; use that for `--pane` instead.
 
 2. **Run commands** in the shell window (remote example):
 

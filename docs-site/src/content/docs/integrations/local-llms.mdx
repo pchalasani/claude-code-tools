@@ -1,8 +1,8 @@
 ---
 title: "Local LLMs"
 description: >
-  Run Claude Code and Codex CLI with local models
-  via llama.cpp server for fully offline usage.
+  How to run Claude Code and Codex CLI on local models
+  served by llama.cpp.
 ---
 
 import {
@@ -12,10 +12,13 @@ import {
   Badge,
 } from '@astrojs/starlight/components';
 
-:::note[Installation]
-Part of the `claude-code-tools` package.
-See [Quick Start](../../getting-started/) for installation.
-:::
+This guide shows how to run Claude Code and Codex CLI
+on models hosted on your own machine, using the
+`llama-server` program from
+[llama.cpp](https://github.com/ggml-org/llama.cpp). It
+covers the agent settings, then the server command for
+each model. You do not need the `claude-code-tools`
+package, except for the optional `aichat port` step.
 
 ## When to Use Local Models
 
@@ -210,13 +213,22 @@ prompt). All models served via `llama-server`.
 | Qwen3.5-35B-A3B | 3B | ~12 |
 | Qwen3-Next-80B-A3B | 3B | ~3--5 |
 
+In a name such as `35B-A3B`, the model has 35 billion
+parameters and uses 3 billion of them (the active
+ones) for each token. This design is called mixture of
+experts (MoE).
+
 tg = token generation (output speed). Models without
 benchmarks are omitted. Speeds vary with prompt
 length, quantization, and system load.
 
 ## Model Commands
 
-### GPT-OSS-20B -- Fast, Good Baseline
+Each command starts one model on its own port. "Quant"
+in the tables below is short for quantization: a
+smaller one needs less memory and loses some quality.
+
+### GPT-OSS-20B -- Good Baseline
 
 Uses the built-in preset with optimized settings:
 
@@ -256,9 +268,9 @@ Downloads
 `ggml-org/Qwen3-Coder-30B-A3B-Instruct-Q8_0-GGUF`
 automatically on first run.
 
-### Qwen3-Coder-Next-80B-A3B -- Newest SOTA Coder
+### Qwen3-Coder-Next-80B-A3B -- Large Coding Model
 
-The latest and most capable coding model from Qwen.
+A coding model from Qwen.
 80B MoE with only 3B active parameters.
 Requires ~46 GB RAM.
 
@@ -317,7 +329,7 @@ llama-server \
 | `--chat-template-kwargs ...` | Disables thinking mode -- avoids wasted tokens on reasoning, recommended for agentic workflows |
 | `--swa-full` | Expands SWA cache to full context, enabling prompt caching (uses more RAM) |
 | `--no-context-shift` | Required -- context shift is incompatible with SWA |
-| `--cache-type-k/v q8_0` | "Basically free" quality-wise, boosts throughput |
+| `--cache-type-k/v q8_0` | Saves RAM with little quality loss, but slows generation; see the KV cache caution under Qwen3.6-35B-A3B |
 | `--keep 1024` | Keeps system prompt prefix in cache |
 | `--mlock --no-mmap` | macOS memory optimization |
 

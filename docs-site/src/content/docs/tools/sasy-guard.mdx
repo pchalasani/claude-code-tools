@@ -1,20 +1,26 @@
 ---
 title: "sasy-guard — Policy-compiled security for Claude Code"
 description: >
-  A deterministic security guard for Claude Code, built on
-  policy-compiler ideas: compiled Datalog rules reasoning over a
-  dependency graph rebuilt from the session.
+  A security guard for Claude Code that checks every tool call
+  against compiled policy rules, using the whole session's history.
 ---
 
-`sasy-guard` is a security guard for Claude Code, built on
-**policy-compiler** ideas. It compiles your policy into **Soufflé
-Datalog** rules and reasons over a **dependency graph rebuilt from the
-whole session**, so every tool call is judged by a fast, deterministic
-engine running outside the model.
+`sasy-guard` is a security guard for Claude Code. It checks every tool
+call the agent makes against your security policy, taking into account
+what happened earlier in the session.
 
 That catches multi-step attacks a single-command check misses: a secret
 that is read and later leaves the machine, a `git push` with no clean
 secret scan, a large unreviewed change about to ship.
+
+It works by compiling your policy into rules in **Datalog**, a logic
+language, run by the [Soufflé](https://souffle-lang.github.io/) engine.
+The rules reason over a **dependency graph rebuilt from the whole
+session**: a record of how the session's steps depend on one another.
+The engine is deterministic and runs outside the model.
+
+`sasy-guard` is installed separately from the `claude-code-tools`
+package.
 
 ## Install
 

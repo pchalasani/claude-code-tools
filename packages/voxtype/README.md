@@ -1,8 +1,10 @@
 # voxtype — local voice dictation that types where your cursor is
 
-`voxtype` turns speech into text in whatever app has focus — your editor,
-browser, terminal, or a coding agent's prompt box. Everything runs on your
-machine: no cloud, no accounts, no audio leaving your Mac.
+`voxtype` is a macOS command-line tool for voice dictation: you speak, and it
+types the text in whatever app has focus, such as your editor, browser,
+terminal, or a coding agent's prompt box. Speech recognition runs on your Mac,
+with no account, and your audio never leaves it. One optional cleanup setting,
+off by default, sends the transcribed text to a cloud service.
 
 > **macOS only (Intel and Apple Silicon).** voxtype relies on macOS APIs
 > for typing (accessibility), hotkey suppression (the CGEvent tap), and its

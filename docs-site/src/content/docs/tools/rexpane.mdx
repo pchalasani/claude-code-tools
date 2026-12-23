@@ -1,63 +1,85 @@
 ---
-title: "rexpane"
-description: Say what you need to do; jump to the Rex agent pane already on it.
+title: "rexpane — Find the right agent pane in Rex"
+description: >
+  An add-on for the Rex terminal: say what you need to do and jump to the
+  coding agent pane already working on it.
 ---
 
-With a dozen coding agents spread over a few machines, the hard part is
-remembering which pane is already working on what. `rexpane` answers that.
-Press a key in [Rex](https://www.superlogical.com/rex), type the task, and
-pick from the two or three agent panes best placed to do it. Rex then jumps
-to that pane, on whichever machine it runs. When nothing fits, the list offers
-a new session instead.
+`rexpane` is an add-on for [Rex](https://www.superlogical.com/rex), the terminal
+app from Superlogical. It finds the Rex pane where a coding agent is already
+working on what you need, and jumps to it. You need Rex to use it.
 
-It works from what Rex already knows. Claude Code, Codex and Pi report their
-state to Rex, and rexpane reads those reports and the end of each agent's
-screen. It needs no hooks in your agents and no changes to your sessions.
+Press a key in Rex, type what you want to do, and pick from the two or three
+closest agent panes. Rex goes straight to that pane, even when it runs on
+another machine. If nothing fits, the list offers a new session instead.
 
-## How it works
+It is for people who run many Claude Code, Codex or Pi sessions in Rex and lose
+track of which pane is doing what. Those agents already report their state to
+Rex; rexpane reads those reports and the end of each agent's screen. It needs no
+hooks in your agents and no changes to your sessions.
 
-1. **Cards.** `rexpane refresh` asks each Rex server for its agent panes. A
-   pane whose agent has finished a turn since the last look gets a new card,
-   built from the end of its screen. A model can condense that into a few
-   lines (optional). Without one, the trimmed screen text is the card. A
-   pane seen for the first time, or taken over by another agent, gets a card
-   at once; otherwise a mid-turn pane waits for its turn to end, and an
-   unchanged pane costs nothing.
-2. **Ranking.** `rexpane rank TASK` scores every card against the task and
-   keeps the best few. It also says whether the best one is a good fit.
-3. **Jumping.** The Rex action shows those matches in the command palette.
-   Choosing one focuses the pane and switches the app to its session. It can
-   also type the task into the pane's prompt, without pressing Return.
+## Quick start
 
-## Install
+You need Rex and [uv](https://docs.astral.sh/uv/). You don't need a config file,
+an API key or a model.
 
-```bash
-uv tool install rexpane
-```
+1. Install it:
 
-## Set up
+   ```bash
+   uv tool install rexpane
+   ```
 
-Run with no config file, rexpane watches the Rex server on this machine and
-ranks by shared words, so it works with no model at all. To watch more
-machines or use a model, write `~/.config/rexpane/config.toml`:
+2. Leave this running in a Rex pane. It keeps the list of agent panes fresh:
+
+   ```bash
+   rexpane refresh --watch 60
+   ```
+
+3. Add the key to Rex:
+
+   ```bash
+   rexpane lua --install --key cmd+shift+j   # writes ~/.config/rex/rexpane.lua
+   echo 'require("rexpane")' >> ~/.config/rex/init.lua
+   rex config reload
+   ```
+
+Now press Cmd+Shift+J in Rex and type what you want to do.
+
+This finds panes by the words they share with what you typed. Everything below
+is optional.
+
+## Optional: better matches with Gemini
+
+With a Gemini API key, Google's Gemini Decision 1 model picks the panes instead.
+In our test on 25 real panes it put the right one first 12 times out of 12;
+shared words managed 7.
+
+1. Get a key from [Google AI Studio](https://aistudio.google.com/apikey) and put
+   the line `GEMINI_API_KEY=...` in a file only you can read.
+2. Create `~/.config/rexpane/config.toml`:
+
+   ```toml
+   [ranker]
+   kind = "gemini"
+   env_file = "/Users/me/.config/rexpane/gemini.env"
+   ```
+
+If the key is missing or Gemini doesn't answer, rexpane goes back to shared words
+and says why. This sends shortened screen text from your agent panes to Google;
+see [Privacy](#privacy).
+
+## Optional: more than one machine
+
+Run the refresh on one machine that is always on, and list every machine in its
+`~/.config/rexpane/config.toml`:
 
 ```toml
-summarizer = "local"          # model profile that writes cards (optional)
-
-[ranker]
-kind = "llm"                  # words (default), llm, sysone, gemini
-model = "local"
-
-[models.local]                # any OpenAI-compatible endpoint
-base_url = "http://gpu-box:8080/v1"
-extra_body = { reasoning_effort = "low" }   # keeps a reasoning model quick
+[[hosts]]
+name = "studio"               # this machine
 
 [[hosts]]
-name = "laptop"               # this machine
-
-[[hosts]]
-name = "studio"
-ssh = "studio"                # run rex there over SSH
+name = "laptop"
+ssh = "laptop"                # run rex there over SSH
 rex = "/Users/me/.local/bin/rex"
 
 [[hosts]]
@@ -66,7 +88,91 @@ ssh = "work-mini"
 private = true                # never send this machine's screens to a model
 ```
 
-Every setting:
+If you use the Rex app on a different machine from that one, install the key there
+like this, so that Rex runs rexpane over SSH. Keep paths in the command free of
+spaces:
+
+```bash
+rexpane lua --install --command "ssh studio /Users/me/.local/bin/rexpane"
+```
+
+To jump to a pane on another machine, the Rex app must be connected to that machine
+(`rex hosts`) and have Settings → General → Client Info → Remote Control on.
+
+## Optional: refresh in the background
+
+On a Mac, launchd can run the refresh for you, so you don't need a pane for it.
+Save this as `~/Library/LaunchAgents/rexpane-refresh.plist`, with your own home
+folder in it:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>rexpane-refresh</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/me/.local/bin/rexpane</string>
+    <string>refresh</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/Users/me/.local/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>StartInterval</key><integer>60</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StandardErrorPath</key>
+  <string>/Users/me/Library/Logs/rexpane-refresh.log</string>
+</dict>
+</plist>
+```
+
+Then start it:
+
+```bash
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/rexpane-refresh.plist
+```
+
+## Optional: your own model
+
+A model you run yourself, or any other OpenAI-compatible server, can rank the
+panes. It can also shorten each card, which is what `summarizer` turns on. You
+don't need a summarizer: without one, a card is the end of the pane's screen.
+
+```toml
+summarizer = "local"          # optional: this model shortens the cards
+
+[ranker]
+kind = "llm"                  # and this one ranks them
+model = "local"
+
+[models.local]
+base_url = "http://gpu-box:8080/v1"
+extra_body = { reasoning_effort = "low" }   # keeps a reasoning model quick
+```
+
+A top-level key such as `summarizer` goes above every `[section]` in the file.
+
+## How it works
+
+1. **Cards.** A card is rexpane's note on one agent pane. `rexpane refresh`
+   asks each Rex server for its agent panes and writes a card for each, from the
+   end of its screen. A model can shorten that to a few lines (optional). When
+   an agent finishes a turn, its card is rewritten. A pane in the middle of a
+   turn waits until the turn ends, unless it is new or another agent has taken
+   it over. An unchanged pane costs nothing.
+2. **Ranking.** `rexpane rank TASK` scores every card against the task and
+   keeps the best few. It also says whether the best one is a good fit.
+3. **Jumping.** The Rex action shows those matches in the command palette.
+   Choosing one focuses the pane and switches the app to its session. It can
+   also type the task into the pane's prompt, without pressing Return.
+
+## Settings
+
+All of these go in `~/.config/rexpane/config.toml`, and all have defaults:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -80,31 +186,6 @@ Every setting:
 | `min_score` | 0.5 | 0 to 1; below this the list leads with "Start a new session". |
 | `state_dir` | `~/.local/state/rexpane` | Where the cards live. |
 
-Keep the cards fresh with a long-running refresh, for example in a Rex pane
-or a launchd job on an always-on machine:
-
-```bash
-rexpane refresh --watch 60
-```
-
-Then add the key binding to Rex on the machine whose Rex app you use (for Rex
-for Mac, that is the Mac itself):
-
-```bash
-rexpane lua --install --key cmd+shift+j     # writes ~/.config/rex/rexpane.lua
-echo 'require("rexpane")' >> ~/.config/rex/init.lua
-rex config reload
-```
-
-If the cards live on another machine, have Rex run rexpane there:
-`rexpane lua --install --command "ssh studio /Users/me/.local/bin/rexpane"`.
-The words of an ssh command reach the remote shell as they are, so keep paths
-in it free of spaces.
-Add `--type-task` to type the task into the chosen pane.
-
-To jump to a pane on another machine, the app must be connected to that machine
-(`rex hosts`) and have Settings → General → Client Info → Remote Control on.
-
 ## Commands
 
 | Command | What it does |
@@ -113,7 +194,7 @@ To jump to a pane on another machine, the app must be connected to that machine
 | `rexpane cards` | List the cards. |
 | `rexpane rank TASK` | The best panes for a task. |
 | `rexpane focus CARD [--type TEXT] [--app LABEL]` | Focus a card's pane (and type into it, and switch that Rex app to it). |
-| `rexpane lua [--install]` | Print or install the Rex action and key. |
+| `rexpane lua [--install] [--type-task]` | Print or install the Rex action and key. `--type-task` also types the task into the chosen pane. |
 
 `refresh`, `rank` and `focus` take `--json`. Every JSON answer carries
 `"ran": true`, and `refresh` reports each host's `ok` and `error` separately,

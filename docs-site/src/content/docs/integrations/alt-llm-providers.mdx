@@ -1,25 +1,23 @@
 ---
 title: "Alternative LLM Providers"
 description: >
-  Use Claude Code with alternative LLMs via
-  Anthropic-compatible API providers like Kimi K2,
-  GLM-4.5, DeepSeek, and MiniMax M4 / M3.1 Flash / M3.
+  Shell functions that run Claude Code on other
+  providers' models: Kimi K2, GLM-4.5, DeepSeek, and
+  MiniMax M4 / M3.1 Flash / M3.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-:::note[Installation]
-Part of the `claude-code-tools` package.
-See [Quick Start](../../getting-started/) for installation.
-:::
+This guide gives you shell functions that run Claude
+Code on models from other providers: Kimi, GLM,
+DeepSeek and MiniMax. Use them when you want Claude
+Code's interface with a different model.
 
-## Overview
-
-You can use Claude Code with alternative LLMs served
-via Anthropic-compatible APIs. Each provider exposes
-an endpoint that speaks the Anthropic `/v1/messages`
-format, so Claude Code works without any code changes
--- you just set a few environment variables.
+Each provider has an API endpoint that speaks the
+Anthropic `/v1/messages` format, so Claude Code works
+with it once you set a few environment variables. You
+need Claude Code and an API key from the provider. You
+do not need the `claude-code-tools` package.
 
 The shell functions below use **subshells** `( ... )`
 so the environment variables do not leak into your

@@ -1,33 +1,37 @@
 ---
 title: "Workflow Plugin"
 description: >
-  Work logging, code walk-throughs, issue specs,
-  and browser-based UI testing for Claude Code.
+  A Claude Code plugin with skills for work logs, code
+  walk-throughs, issue specs and quizzes, and an agent
+  for browser-based UI testing.
 ---
 
 import { Tabs, TabItem, Steps, Card, CardGrid } from
   "@astrojs/starlight/components";
 
-The `workflow` plugin provides a collection of
-skills and agents to support everyday development
-workflows in Claude Code -- from logging your
-progress to walking through code changes and
-testing your UI in a real browser.
+`workflow` is a Claude Code plugin with four skills and
+one agent for everyday development tasks: logging your
+work, walking through code, writing issue specs, quizzing
+you on a topic, and testing a UI in a real browser. The
+four skills also work in other coding agents, such as
+Codex. It is unrelated to the
+[`dynamic-workflow`](/claude-code-tools/plugins-detail/dynamic-workflow/)
+plugin, which runs multi-agent workflows in Codex.
 
-:::note[Installation]
-Part of the `claude-code-tools` package.
-See [Quick Start](../../getting-started/) for installation.
-:::
+## Install
 
-The skills install into any agent with the skills CLI:
+The skills install into any agent with the skills CLI,
+which needs Node.js 22.20 or newer:
 
 ```bash
 npx skills add pchalasani/claude-code-tools -s code-walk-thru -s log-work -s make-issue-spec -s socratic-quiz
 ```
 
-The `ui-tester` agent needs the Claude Code marketplace:
+The `ui-tester` agent comes only with the Claude Code
+plugin, which also includes the skills:
 
 ```bash
+claude plugin marketplace add pchalasani/claude-code-tools
 claude plugin install workflow@cctools-plugins
 ```
 
@@ -52,8 +56,9 @@ or demonstrate changes. Useful for:
 - Reviewing what changed in a feature branch
 - Creating guided tours of complex logic
 
-Simply invoke the skill and describe which files
-or changes you want to walk through:
+Invoke the skill and describe which files or changes
+you want to walk through. It opens them in your editor
+one at a time, and waits for you before moving on:
 
 ```
 /code-walk-thru walk me through the auth module
@@ -62,10 +67,9 @@ or changes you want to walk through:
 ### /log-work
 
 Logs your work progress to a daily file at
-`WORKLOG/YYYYMMDD.md`. This creates a structured
-record of what you accomplished, making it easy
-to write status updates, standup notes, or
-retrospectives.
+`WORKLOG/YYYYMMDD.md`. Entries are short and point to
+the files involved, so you can use them for status
+updates, standup notes, or retrospectives.
 
 ```
 /log-work implemented user auth and wrote tests
@@ -85,9 +89,9 @@ consistent format.
 /make-issue-spec add pagination to the users API
 ```
 
-The generated spec includes sections for the
-problem description, proposed solution, acceptance
-criteria, and implementation notes.
+The spec describes what is needed and gives a concise
+implementation plan. The agent asks you about anything
+that is unclear or underspecified.
 
 ### /socratic-quiz
 

@@ -1,10 +1,13 @@
 ---
 title: "amux — Agents Tmux Dashboard"
+description: >
+  A command that lists the Claude Code and Codex agents running in your tmux
+  panes, shows which are waiting on you, and jumps to the one you pick.
 ---
 
-`amux` finds the coding agents running across your tmux panes and lets you
-jump to one. Its job is to answer the question that gets hard once you have
-more than a handful of sessions: **which agent is waiting on me?**
+`amux` is a command that lists the Claude Code and Codex agents running in your
+tmux panes and jumps to the one you pick. Use it when you have more than a
+handful of sessions and need to know **which agent is waiting on you**.
 
 :::note[Installation]
 Part of the `claude-code-tools` package.
@@ -82,8 +85,8 @@ input, and **ACTIVITY**, independently of the current state:
 
 Use `--dormant-hours` to change the threshold. `--sort oldest` puts known
 oldest input first and unknown ages last. Both options work in the picker;
-refresh preserves them. With the usual tmux shortcut, type `dormant` to
-filter the displayed rows, or open the dedicated dormant picker above.
+refresh preserves them. In the picker you can also type `dormant` to filter
+the displayed rows.
 
 Input timestamps come from the harness's submitted-input history, not file
 modification times, terminal output, or the clock in a status footer. Hooks,
@@ -108,7 +111,12 @@ sasy:1.8   input  codex   4.2d dormant certify-main  observability@main
 └─ pane    state  harness age  activity session name repo@branch
 ```
 
-- **pane** — the tmux target; jump to it manually with `tmux switch-client`
+- **pane** — the tmux target (`session:window.pane`); jump to it manually with
+  `tmux switch-client`
+- **state** — one of the four [agent states](#agent-states)
+- **harness** — the agent program: `claude` or `codex`
+- **age**, **activity** — see
+  [Finding dormant sessions](#finding-dormant-sessions)
 - **name** — the live Claude registry name when available, otherwise `--resume`/`--name`
   argument, the tmux pane title, or an on-screen banner
 - **repo@branch** — read directly from `.git/HEAD`, so git worktrees resolve
@@ -119,7 +127,7 @@ sasy:1.8   input  codex   4.2d dormant certify-main  observability@main
 
 Two questions, answered from two different places.
 
-**Which harness is this?** From the process, not the screen.
+**Which harness (agent program) is this?** From the process, not the screen.
 `pane_current_command` is useless here: Claude Code reports a bare version
 string like `2.1.220` because it runs a versioned binary, and Codex reports
 `node`. `amux` inspects the executable of each process beneath the pane's
@@ -141,8 +149,8 @@ working. Expect occasional misses and false alarms there.
 Pane captures run concurrently, and each account history is read once per scan.
 The additional history lookup is bounded to keep refresh work predictable.
 
-The picker opens on cached rows and refreshes in the background, so it feels
-instant regardless of how many panes you have. `--max-age` controls how long
+When a recent scan is cached, the picker opens on those rows and refreshes in
+the background, so you do not wait for a scan. `--max-age` controls how long
 a cached scan stays usable (default 30s); `amux scan` refreshes it explicitly,
 which is useful from cron or a tmux hook.
 
