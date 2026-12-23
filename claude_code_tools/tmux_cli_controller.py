@@ -129,7 +129,13 @@ class TmuxCLIController:
         return output if code == 0 else None
     
     def get_current_pane(self) -> Optional[str]:
-        """Get the ID of the current tmux pane."""
+        """Get the ID of the pane this process runs in.
+
+        Outside a pane, fall back to the active pane of the attached client.
+        """
+        own_pane = os.environ.get('TMUX_PANE')
+        if own_pane:
+            return own_pane
         output, code = self._run_tmux_command(['display-message', '-p', '#{pane_id}'])
         return output if code == 0 else None
     
@@ -173,10 +179,10 @@ class TmuxCLIController:
         - session:window.pane: mysession:1.2
         - Just pane index: 2 (for current window)
         """
-        if not identifier:
+        if identifier is None or identifier == "":
             return None
         
-        # Convert to string if it's a number
+        # Convert to string if it's a number (0 is a pane)
         identifier = str(identifier)
             
         # If it's already a pane ID (%123), return as is
@@ -547,6 +553,12 @@ class TmuxCLIController:
         # If using target_pane (a pane we created), it should be safe to kill
         if pane_id is not None:  # Only check when pane_id was explicitly provided
             current_pane = self.get_current_pane()
+            # Ask tmux which pane it means: it reads %01 and %+1 as %1.
+            meant, code = self._run_tmux_command(
+                ['display-message', '-t', target, '-p', '#{pane_id}'])
+            if code != 0 or not meant:
+                raise ValueError(f"Could not find pane: {target}")
+            target = meant
             if current_pane and target == current_pane:
                 raise ValueError("Error: Cannot kill own pane! This would terminate your session.")
         
@@ -803,7 +815,7 @@ class CLI:
         """
         if self.mode == 'local':
             # Local mode - resolve pane identifier
-            if pane:
+            if pane is not None:  # 0 is a pane
                 resolved_pane = self.controller.resolve_pane_identifier(pane)
                 if resolved_pane:
                     self.controller.select_pane(pane_id=resolved_pane)
@@ -820,7 +832,7 @@ class CLI:
         """Capture and print pane content."""
         if self.mode == 'local':
             # Local mode - resolve pane identifier
-            if pane:
+            if pane is not None:  # 0 is a pane
                 resolved_pane = self.controller.resolve_pane_identifier(pane)
                 if resolved_pane:
                     self.controller.select_pane(pane_id=resolved_pane)
@@ -843,7 +855,7 @@ class CLI:
         """
         if self.mode == 'local':
             # Local mode - resolve pane identifier
-            if pane:
+            if pane is not None:  # 0 is a pane
                 resolved_pane = self.controller.resolve_pane_identifier(pane)
                 if not resolved_pane:
                     print(f"Could not resolve pane identifier: {pane}")
@@ -864,7 +876,7 @@ class CLI:
         """Send Ctrl+C to a pane."""
         if self.mode == 'local':
             # Local mode - resolve pane identifier
-            if pane:
+            if pane is not None:  # 0 is a pane
                 resolved_pane = self.controller.resolve_pane_identifier(pane)
                 if resolved_pane:
                     self.controller.select_pane(pane_id=resolved_pane)
@@ -882,7 +894,7 @@ class CLI:
         """Send Escape key to a pane."""
         if self.mode == 'local':
             # Local mode - resolve pane identifier
-            if pane:
+            if pane is not None:  # 0 is a pane
                 resolved_pane = self.controller.resolve_pane_identifier(pane)
                 if resolved_pane:
                     self.controller.select_pane(pane_id=resolved_pane)
@@ -900,18 +912,18 @@ class CLI:
         """Kill a pane/window."""
         if self.mode == 'local':
             # Local mode - kill pane
-            if pane:
+            if pane is not None:  # 0 is a pane
                 resolved_pane = self.controller.resolve_pane_identifier(pane)
-                if resolved_pane:
-                    self.controller.select_pane(pane_id=resolved_pane)
-                else:
-                    print(f"Could not resolve pane identifier: {pane}")
-                    return
+                if not resolved_pane:
+                    raise SystemExit(f"Could not resolve pane identifier: {pane}")
+            else:
+                resolved_pane = None
             try:
-                self.controller.kill_pane()
+                # Passed by ID so that kill_pane refuses the caller's own pane.
+                self.controller.kill_pane(resolved_pane)
                 print("Pane killed")
             except ValueError as e:
-                print(str(e))
+                raise SystemExit(str(e)) from e
         else:
             # Remote mode - kill window
             self.controller.kill_window(window_id=pane)
@@ -922,7 +934,7 @@ class CLI:
         """Wait for pane to become idle (no output changes)."""
         if self.mode == 'local':
             # Local mode - resolve pane identifier
-            if pane:
+            if pane is not None:  # 0 is a pane
                 resolved_pane = self.controller.resolve_pane_identifier(pane)
                 if resolved_pane:
                     self.controller.select_pane(pane_id=resolved_pane)
