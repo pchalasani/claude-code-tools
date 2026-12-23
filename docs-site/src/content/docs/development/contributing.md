@@ -1,13 +1,15 @@
 ---
 title: "Contributing"
 description: >
-  How to contribute to claude-code-tools.
+  How to propose a change to claude-code-tools with a
+  fork and a pull request.
 ---
 
-## Contributing
+This guide explains how to propose a change to the
+`claude-code-tools` repository: fork it, make and test
+the change, and open a pull request (PR).
 
-Contributions are welcome! Follow the standard
-fork-and-PR workflow below.
+## Steps
 
 1. **Fork** the repository on GitHub
 

@@ -1,8 +1,8 @@
 ---
 title: "Development"
 description: >
-  Architecture overview, prerequisites, and setup
-  for developing claude-code-tools.
+  How to set up a checkout of claude-code-tools for
+  development, and how its parts fit together.
 ---
 
 import {
@@ -11,9 +11,17 @@ import {
   CardGrid,
 } from '@astrojs/starlight/components';
 
+This guide is for people who want to change
+`claude-code-tools` itself. It explains how the code is
+laid out, how to set up a checkout, and how to work on
+these docs. To only use the tools, see
+[Installation & Setup](../getting-started/).
+
 ## Architecture
 
-The `aichat` command has three layers:
+Most commands are plain Python. The largest one,
+`aichat`, which finds, resumes and trims past agent
+sessions, has three layers:
 
 - **Python** (`claude_code_tools/`) -- CLI entry
   points, backend logic, session parsing
@@ -112,6 +120,9 @@ to main via `.github/workflows/deploy-docs.yml`.
 To work on the docs locally:
 
 ```bash
+# Install the site's npm packages (first time only)
+npm --prefix docs-site ci
+
 # Start dev server with hot reload
 make docs-dev
 

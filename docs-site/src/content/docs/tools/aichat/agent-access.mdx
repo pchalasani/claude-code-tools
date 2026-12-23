@@ -1,18 +1,23 @@
 ---
 title: "Agent Access"
+description: >-
+  How coding agents and scripts use aichat to search past Claude Code and Codex
+  sessions, plus the full list of aichat subcommands.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-Agents (Claude Code sub-agents, Codex CLI, or any
-script) can use `aichat` programmatically to search
-session history and recover prior context without
-human interaction.
+Coding agents and scripts can use the `aichat` command
+to search past Claude Code and Codex sessions and
+recover earlier context, without human interaction.
+This page covers the JSON output, the ready-made
+sub-agent and skill, and the full list of subcommands.
 
 :::note[Installation]
 Part of the `claude-code-tools` package.
 See [Quick Start](../../../getting-started/) for
-installation.
+installation. Searching also needs the separate
+[search engine](../search/#install-the-search-engine).
 :::
 
 ## The `--json` flag
@@ -50,8 +55,10 @@ Each line contains these fields:
 | `first_msg` | First user message (preview) |
 | `last_msg` | Last message (preview) |
 | `file_path` | Full path to the JSONL session file |
-| `derivation_type` | `null`, `trimmed`, or `continued` |
+| `derivation_type` | `trimmed`, `continued` (rolled over), or empty for an original session |
 | `is_sidechain` | Whether this is a sub-agent session |
+| `is_exec_run` | Whether this is a headless `codex exec` run |
+| `custom_title` | Session title, if it has one |
 | `snippet` | Matching text snippet |
 
 ## Session-searcher sub-agent
@@ -110,6 +117,76 @@ consume tokens in your main conversation.
 
 The full list of `aichat` subcommands:
 
+<Tabs>
+  <TabItem label="Session management">
+
+    | Command | Description |
+    |---------|-------------|
+    | `aichat` | Action menu for latest session(s) |
+    | `aichat <session>` | Action-menu shortcut by name, ID, filename, or path |
+    | `aichat resume [session]` | Resume with strategy options |
+    | `aichat rollover [session]` | Rollover to fresh session |
+    | `aichat trim [session]` | Trim session content |
+    | `aichat trim-in-place <session>` | Trim a Claude session in place |
+    | `aichat smart-trim [session]` | AI-guided trim of session content |
+    | `aichat clone [session]` | Clone a session file |
+    | `aichat menu <session>` | Interactive action menu |
+    | `aichat lineage [session]` | Show parent lineage chain |
+    | `aichat query [session]` | Query a session with AI |
+    | `aichat port <session>` | Port a session to the other agent |
+
+  </TabItem>
+  <TabItem label="Search & index">
+
+    | Command | Description |
+    |---------|-------------|
+    | `aichat search [query]` | Full-text search (TUI or `--json`) |
+    | `aichat resolve <query>` | Resolve a name/id to one session (`--json`) |
+    | `aichat build-index` | Build or update the search index |
+    | `aichat clear-index` | Delete the index for fresh rebuild |
+    | `aichat index-stats` | Show index statistics |
+
+  </TabItem>
+  <TabItem label="Export & info">
+
+    | Command | Description |
+    |---------|-------------|
+    | `aichat info [session]` | Show session metadata |
+    | `aichat export [session]` | Export session to text |
+    | `aichat export-claude [session]` | Export a Claude session to text |
+    | `aichat export-codex [session]` | Export a Codex session to text |
+    | `aichat copy [session]` | Copy session file |
+    | `aichat move <session> <new-project>` | Move session to another project |
+    | `aichat delete <session>` | Delete a session |
+    | `aichat move-account <session> --to <dir>` | Move a session between accounts |
+
+  </TabItem>
+  <TabItem label="Find (legacy)">
+
+    | Command | Description |
+    |---------|-------------|
+    | `aichat find` | Find sessions (all agents) |
+    | `aichat find-claude` | Find Claude sessions |
+    | `aichat find-codex` | Find Codex sessions |
+    | `aichat find-original <session>` | Find original from derived |
+    | `aichat find-derived <session>` | Find trimmed sessions derived from an original |
+
+    :::note
+    The `find` commands are legacy. Prefer
+    `aichat search` for all discovery tasks.
+    :::
+
+  </TabItem>
+</Tabs>
+
+For help on any subcommand:
+
+```bash
+aichat <subcommand> --help
+```
+
+### How commands find a session
+
 Session-taking commands share one lookup. They accept a full or partial ID, a
 session name, a rollout filename fragment, or a session file path across both
 agents. See [Resolve](../resolve/) for the exact precedence.
@@ -149,71 +226,3 @@ Every picker sorts candidates newest first. Selecting a number continues with
 that session. Entering `q`, pressing Ctrl-C, or sending end-of-input cancels
 before the command changes anything. Piped and other non-terminal input lists
 the candidates and exits nonzero.
-
-<Tabs>
-  <TabItem label="Session management">
-
-    | Command | Description |
-    |---------|-------------|
-    | `aichat` | Action menu for latest session(s) |
-    | `aichat <session>` | Action-menu shortcut by name, ID, filename, or path |
-    | `aichat resume [session]` | Resume with strategy options |
-    | `aichat rollover [session]` | Rollover to fresh session |
-    | `aichat trim [session]` | Trim session content |
-    | `aichat trim-in-place <session>` | Trim a Claude session in place |
-    | `aichat smart-trim [session]` | AI-guided trim of session content |
-    | `aichat clone [session]` | Clone a session file |
-    | `aichat menu <session>` | Interactive action menu |
-    | `aichat lineage [session]` | Show parent lineage chain |
-    | `aichat query [session]` | Query a session with AI |
-    | `aichat port <session>` | Port a session to the other agent |
-
-  </TabItem>
-  <TabItem label="Search & index">
-
-    | Command | Description |
-    |---------|-------------|
-    | `aichat search [query]` | Full-text search (TUI or `--json`) |
-    | `aichat resolve <query>` | Resolve a name/id to one session (`--json`) |
-    | `aichat build-index` | Rebuild the Tantivy index |
-    | `aichat clear-index` | Delete the index for fresh rebuild |
-    | `aichat index-stats` | Show index statistics |
-
-  </TabItem>
-  <TabItem label="Export & info">
-
-    | Command | Description |
-    |---------|-------------|
-    | `aichat info [session]` | Show session metadata |
-    | `aichat export [session]` | Export session to text |
-    | `aichat export-claude [session]` | Export a Claude session to text |
-    | `aichat export-codex [session]` | Export a Codex session to text |
-    | `aichat copy [session]` | Copy session file |
-    | `aichat move <session> <new-project>` | Move session to another project |
-    | `aichat delete <session>` | Delete a session |
-    | `aichat move-account <session>` | Move a session between accounts |
-
-  </TabItem>
-  <TabItem label="Find (legacy)">
-
-    | Command | Description |
-    |---------|-------------|
-    | `aichat find` | Find sessions (all agents) |
-    | `aichat find-claude` | Find Claude sessions |
-    | `aichat find-codex` | Find Codex sessions |
-    | `aichat find-original <session>` | Find original from derived |
-    | `aichat find-derived <session>` | Find derived from original |
-
-    :::note
-    The `find` commands are legacy. Prefer
-    `aichat search` for all discovery tasks.
-    :::
-
-  </TabItem>
-</Tabs>
-
-For help on any subcommand:
-
-```bash
-aichat <subcommand> --help
-```

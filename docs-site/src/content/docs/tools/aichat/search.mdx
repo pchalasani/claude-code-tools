@@ -1,30 +1,37 @@
 ---
 title: "Search"
+description: >-
+  aichat search is a full-text search over your Claude Code and Codex sessions,
+  with a terminal UI for people and JSON output for agents.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-`aichat search` provides super-fast full-text search
-across all your Claude Code and Codex CLI sessions,
-powered by a Rust/Tantivy search engine. It offers a
-pleasant TUI for interactive browsing and a `--json`
-mode for agent consumption.
+`aichat search` is a command that does full-text search
+over your Claude Code and Codex CLI sessions. Use it to
+find past work and resume it. It has a terminal UI (TUI)
+for interactive browsing and a `--json` mode for agents.
+It searches the current project by default; add `-g` to
+search all projects.
 
 :::note[Installation]
 Part of the `claude-code-tools` package.
 See [Quick Start](../../../getting-started/) for
-installation.
+installation. Search also needs a
+[separate search engine](#install-the-search-engine).
 :::
 
 ## Why not grep?
 
-Session chains get long. You might have 50+ sessions
-in a lineage, each with thousands of lines. Grepping
-through JSONL files does not scale. `aichat-search`
-uses [Tantivy](https://github.com/quickwit-oss/tantivy)
+Session histories get long. One piece of work, continued
+from session to session, can span 50+ sessions, each with
+thousands of lines. Grepping through JSONL files does not
+scale. The search engine, `aichat-search`, uses
+[Tantivy](https://github.com/quickwit-oss/tantivy)
 (the engine behind Quickwit) to index sessions on first
 run, then returns results in milliseconds. The index
-updates incrementally on every `aichat` command.
+updates incrementally when you run most `aichat`
+commands.
 
 ## Install the search engine
 
@@ -92,7 +99,10 @@ no effect. Check with `which -a aichat-search`.
     `session_id`, `agent`, `project`, `branch`,
     `cwd`, `lines`, `created`, `modified`,
     `first_msg`, `last_msg`, `file_path`,
-    `derivation_type`, `is_sidechain`, `snippet`.
+    `derivation_type`, `is_sidechain`, `is_exec_run`,
+    `custom_title`, `snippet`. See
+    [Agent Access](../agent-access/#jsonl-fields) for
+    what each one means.
   </TabItem>
 </Tabs>
 
@@ -110,7 +120,7 @@ no effect. Check with `which -a aichat-search`.
 | `--min-lines N` | Only sessions with at least N lines |
 | `--no-original` | Exclude original sessions |
 | `--no-trimmed` | Exclude trimmed sessions |
-| `--no-rollover` | Exclude rollover sessions |
+| `--no-rollover` | Exclude [rollover](../rollover-details/) sessions |
 | `--sub-agent` | Include sub-agent sessions (hidden by default) |
 | `--exec-runs` | Include headless `codex exec` runs (hidden by default) |
 | `--live` | Show only currently running sessions |

@@ -1,19 +1,19 @@
 ---
 title: "env-safe — Safe .env Inspection"
 description: >
-  Safely inspect .env files without exposing
-  sensitive values. The approved alternative when
-  safety-hooks blocks direct .env access.
+  A command that shows which keys a .env file defines
+  without showing their values, for use by Claude Code
+  and other coding agents.
 ---
 
 import { Tabs, TabItem, Steps, Card, CardGrid } from
   "@astrojs/starlight/components";
 
-`env-safe` lets you inspect `.env` files without
-ever exposing the actual values of your environment
-variables. It is designed for Claude Code and other
-automated tools that need to work with environment
-files without accidentally leaking secrets.
+`env-safe` is a command that reports which keys a
+`.env` file defines, and whether each has a value,
+without printing the values. It is for Claude Code and
+other coding agents that need to know what is
+configured without seeing your secrets.
 
 :::note[Installation]
 Part of the `claude-code-tools` package.
@@ -23,15 +23,15 @@ See [Quick Start](../../getting-started/) for installation.
 ## Why env-safe Exists
 
 The [safety-hooks](../../plugins-detail/safety-hooks/)
-plugin blocks Claude Code from directly accessing
-`.env` files -- no reading, writing, or editing is
-allowed. This prevents both accidental exposure of
-API keys and unintended modifications.
+plugin blocks Claude Code from opening `.env` files
+with its Read tool or with shell commands such as
+`cat` and `sed`. This helps prevent accidental
+exposure of API keys and unintended changes.
 
-`env-safe` is the **only approved way** for Claude
-Code to inspect environment configuration safely.
-Any modifications to `.env` files must be done
-manually, outside of Claude Code.
+`env-safe` is the approved way for Claude Code to
+inspect a `.env` file when that plugin is installed.
+Make any changes to `.env` files yourself, outside of
+Claude Code.
 
 :::tip
 If you see Claude Code being blocked from reading
@@ -40,6 +40,13 @@ The safety hooks automatically suggest this.
 :::
 
 ## Commands
+
+Each command reads `.env` in the current directory. For
+another file, put `--file` before the command name:
+
+```bash
+env-safe --file .env.local list
+```
 
 <Tabs>
   <TabItem label="list">
@@ -55,10 +62,10 @@ The safety hooks automatically suggest this.
     Example output:
 
     ```
-    DATABASE_URL
     API_KEY
-    SECRET_TOKEN
+    DATABASE_URL
     DEBUG_MODE
+    SECRET_TOKEN
     ```
 
     Add the `--status` flag to see whether each
@@ -71,10 +78,12 @@ The safety hooks automatically suggest this.
     Example output:
 
     ```
-    DATABASE_URL: defined
-    API_KEY: defined
-    SECRET_TOKEN: empty
-    DEBUG_MODE: defined
+    KEY                            STATUS
+    ----------------------------------------
+    API_KEY                        defined
+    DATABASE_URL                   defined
+    DEBUG_MODE                     defined
+    SECRET_TOKEN                   empty
     ```
   </TabItem>
 
@@ -105,9 +114,9 @@ The safety hooks automatically suggest this.
     Example output:
 
     ```
-    Total: 12
-    Defined: 10
-    Empty: 2
+    Total variables: 12
+      With values: 10
+      Empty: 2
     ```
   </TabItem>
 
@@ -131,14 +140,13 @@ The safety hooks automatically suggest this.
 
 <CardGrid>
   <Card title="No Value Exposure">
-    Never displays actual environment variable
-    values. Only key names and
-    defined/empty status are shown.
+    Shows only key names and defined/empty status.
+    A line it cannot read is reported by number only.
   </Card>
 
   <Card title="Safe Inspection">
     Check which keys exist and whether they have
-    values, all without any security risk.
+    values, without opening the file.
   </Card>
 
   <Card title="Syntax Validation">
@@ -147,9 +155,8 @@ The safety hooks automatically suggest this.
   </Card>
 
   <Card title="Claude Code Integration">
-    Works hand-in-hand with the safety-hooks plugin
-    to provide a safe alternative to direct
-    `.env` access.
+    The safety-hooks plugin suggests `env-safe` when
+    it blocks direct `.env` access.
   </Card>
 </CardGrid>
 

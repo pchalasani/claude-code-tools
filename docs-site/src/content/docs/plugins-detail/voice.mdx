@@ -1,56 +1,34 @@
 ---
 title: "Voice Plugin"
 description: >
-  Spoken audio feedback when Claude Code completes
-  a task, using pocket-tts for text-to-speech.
+  A Claude Code plugin that speaks a short summary when
+  Claude finishes a task, using pocket-tts for
+  text-to-speech.
 ---
 
 import { Tabs, TabItem, Steps, Card, CardGrid } from
   "@astrojs/starlight/components";
 
-The Voice plugin gives you **spoken audio feedback**
-when Claude Code completes a task. The agent
-automatically speaks a 1--2 sentence summary before
-stopping, so you can multitask while Claude works
-and hear when it needs your attention.
-
-:::note[Installation]
-Part of the `claude-code-tools` package.
-See [Quick Start](../../getting-started/) for installation.
-:::
+The Voice plugin is a Claude Code plugin that **speaks a
+short summary aloud** each time Claude finishes a
+response. Use it to work on something else and hear when
+Claude is done or needs your attention.
 
 ## Prerequisites
 
+- **[uv](https://docs.astral.sh/uv/)** -- the plugin runs
+  its text-to-speech server with `uvx`.
+- **An audio player** -- `afplay` (built into macOS), or
+  `aplay` or `paplay` on Linux.
 - **FFmpeg** (recommended) -- Enables streaming
   audio for lower latency.
   Install via `brew install ffmpeg` (macOS) or
   `sudo apt install ffmpeg` (Linux).
 
-## How It Works
-
-The plugin uses
-[pocket-tts](https://github.com/kyutai-labs/pocket-tts),
-a lightweight text-to-speech library. On first use,
-it automatically:
-
-1. Starts a pocket-tts server
-   (via `uvx pocket-tts serve`)
-2. Downloads the voice model (~100MB, one-time)
-
-The server persists in the background (via `nohup`)
-so subsequent requests are instant. Server logs
-are written to `/tmp/pocket-tts-server.log`.
-
-To stop the server manually:
-
-```bash
-pkill -f "pocket-tts serve"
-```
-
 ## Installation
 
-Install the plugin, not just the skill: `voice-update` calls the plugin's
-bundled `scripts/say`, which `npx skills add` does not copy.
+Install the plugin, not just its `voice-update` skill: the skill calls the
+plugin's bundled `scripts/say`, which `npx skills add` does not copy.
 
 <Steps>
 1. Add the marketplace (if not already added):
@@ -67,17 +45,39 @@ bundled `scripts/say`, which `npx skills add` does not copy.
 
 </Steps>
 
+## How It Works
+
+The plugin uses
+[pocket-tts](https://github.com/kyutai-labs/pocket-tts),
+a lightweight text-to-speech library. On first use,
+it automatically:
+
+1. Starts a pocket-tts server
+   (via `uvx pocket-tts serve`)
+2. Downloads the voice model (~100MB, one-time)
+
+The server persists in the background (via `nohup`)
+so later requests do not wait for it to start. Server logs
+are written to `/tmp/pocket-tts-server.log`.
+
+To stop the server manually:
+
+```bash
+pkill -f "pocket-tts serve"
+```
+
 ## Usage
 
 Once installed, the plugin works automatically --
-when the agent finishes a task, it speaks a 1--2
-sentence summary before stopping. No action
-required on your part.
+each time Claude finishes a response, you hear a 1--2
+sentence summary. A response of 25 words or fewer is
+read aloud as is.
 
 ## Configuration
 
-Use the `/voice:speak` command to control the
-plugin.
+Use the `/voice:speak` command inside Claude Code to
+control the plugin. Settings are saved in
+`~/.claude/voice.local.md`.
 
 <Tabs>
   <TabItem label="Enable / Disable">
@@ -123,20 +123,22 @@ plugin.
 
 ## Recommended: Speech-to-Text Companion
 
-For a complete voice workflow, pair this TTS plugin
-with a speech-to-text app:
+To talk to Claude as well as listen, pair this
+text-to-speech plugin with a speech-to-text app:
 
+- **[voxtype](../../tools/voxtype/)** (macOS only) — the
+  dictation tool from this repository, which uses the
+  same **Parakeet V3** speech model by default.
 - **[Hex](https://github.com/kitlangton/Hex)**
   with **Parakeet V3** (macOS only, open-source) —
-  stunningly fast transcription with no stuttering.
-  Highly recommended.
+  fast transcription with no stuttering.
 - **[Handy](https://github.com/cjpais/Handy)**
   with **Parakeet V3** (cross-platform,
-  open-source) — very fast transcription, though
+  open-source) — fast transcription, though
   may occasionally stutter.
 
 :::tip
-The slight accuracy drop compared to larger STT
+The slight accuracy drop compared to larger speech-to-text
 models is immaterial when talking to an AI. Ask
 the agent to restate what it understood -- this
 confirms understanding and helps keep the CLI
@@ -145,14 +147,14 @@ agent on track.
 
 ## Architecture
 
-The plugin uses a **multi-hook strategy** for fast,
-reliable voice summaries:
+The plugin uses three Claude Code hooks (scripts that
+Claude Code runs at set points in a session):
 
 <CardGrid>
   <Card title="UserPromptSubmit Hook">
     Silently injects voice instructions each turn,
     telling Claude to end longer responses with a
-    spoken summary marker.
+    summary line that starts with the 📢 marker.
   </Card>
 
   <Card title="PostToolUse Hook">
@@ -162,8 +164,7 @@ reliable voice summaries:
   </Card>
 
   <Card title="Stop Hook">
-    Extracts the summary marker instantly (no API
-    call), or falls back to headless Claude
+    Speaks the 📢 summary line (no API call), or falls back to headless Claude
     summarization if the agent forgot.
   </Card>
 </CardGrid>
@@ -178,10 +179,10 @@ This design ensures:
   `additionalContext` for noise-free injection
 - **Tone matching** -- Summaries match the user's
   conversational style (casual, formal, etc.)
-- **Non-blocking** -- Audio plays in the background
-  (the stop hook returns immediately via
-  `subprocess.Popen`), so it never delays the
-  next prompt
+- **Background playback** -- The stop hook starts the
+  audio with `subprocess.Popen` and does not wait for it
+  to finish. The headless Claude fallback does run inside
+  the hook, so it can take up to about 30 seconds
 - **Streaming** -- When `ffplay` is available, audio
   is piped directly from the TTS server to the
   player with no temp file, reducing latency. Falls
@@ -198,8 +199,7 @@ This design ensures:
   this, the agent would keep producing markers from
   old instructions, and the stop hook would keep
   speaking them -- an infinite loop
-- **Session state tracking** -- Per-session state
-  files (`/tmp/voice-{id}-running`, `-done`,
-  `-failed`) let the stop hook know whether audio
-  playback is still in progress, completed, or
-  errored
+- **Session state files** -- The `say` script writes
+  `/tmp/voice-{id}-running`, `-done`, or `-failed` for
+  each session, showing whether audio playback is in
+  progress, completed, or errored

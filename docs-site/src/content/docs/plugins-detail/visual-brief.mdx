@@ -1,15 +1,19 @@
 ---
 title: "Visual Brief"
 description: >-
-  Concise local browser briefings for long-running Claude Code and Codex work.
+  A command-line tool that turns Claude Code and Codex reports into pages in
+  your local browser.
 ---
 
 import { Tabs, TabItem } from "@astrojs/starlight/components";
 
-Visual Brief makes substantial Claude Code or Codex work easier to comprehend.
-Instead of another wall of terminal text, it constrains the agent's update to a
-concise structure built around **progressive disclosure**: the essential
-summary stays visible, while lanes, items, nested details, and evidence expand
+`visual-brief` is a command-line tool that turns a Claude Code or Codex agent's
+report into a page you read in your browser. The page is served from your own
+machine. A skill teaches the agent to use the tool, so you normally just ask for
+a briefing.
+
+Each briefing has a short summary, then sections called lanes, each holding a
+few items. The summary stays visible. Lanes, items, details and evidence expand
 only when you need them.
 
 Each update is quick to scan during the session and easy to recover after time
@@ -35,24 +39,19 @@ agent conversation.
 
 ## Status
 
-Visual Brief 0.1.0 is the initial public release. Its workflows and interfaces
-may change as the product is used in real long-running sessions.
+Visual Brief is an early 0.1.x release. Its workflows and interfaces may change
+as it is used in real long-running sessions.
 
 ## Install It
 
-Install the provider-neutral CLI once:
+Install the command-line tool once, whichever agent you use:
 
 ```bash
 uv tool install visual-brief
 ```
 
-For the normal agent-driven workflow, also install the Visual Brief plugin for
-the coding agent you use:
-
-The `visual-brief` skill alone installs with
-`npx skills add pchalasani/claude-code-tools -s visual-brief`; it works in
-Claude Code and Codex, the two agents its question watcher supports. The plugin
-adds the milestone-reminder hook:
+Then install the Visual Brief plugin for your coding agent. It contains the
+skill, plus a hook that reminds the agent to publish at milestones:
 
 <Tabs>
   <TabItem label="Claude Code">
@@ -73,6 +72,11 @@ adds the milestone-reminder hook:
     before enabling it.
   </TabItem>
 </Tabs>
+
+To install the skill without the reminder hook, run
+`npx skills add pchalasani/claude-code-tools -s visual-brief` instead. It works
+in Claude Code and Codex, the two agents that can receive questions from the
+page.
 
 If the marketplace was added before Visual Brief was published, refresh it
 before installing:
@@ -96,11 +100,11 @@ Ask for Visual Brief as part of an ordinary Claude Code or Codex conversation:
 > Use Visual Brief for this task. Periodically publish a new briefing after
 > each meaningful milestone.
 
-The agent invokes the Visual Brief skill, creates a run, starts or reuses the
-loopback server, publishes the briefing, and gives you its browser URL. You do
-not need to run the CLI, start a server, or assemble the structured payload.
-You can also ask for a single briefing at any point with “Give me a visual
-brief.”
+The agent invokes the Visual Brief skill, creates a run (the page for one
+session's briefings), starts or reuses the local server, publishes the briefing,
+and gives you its browser URL. You do not need to run the CLI, start a server,
+or assemble the structured payload. You can also ask for a single briefing at
+any point with “Give me a visual brief.”
 
 If you want to reply from the browser in Codex, launch the session with
 [`codex-dynamic`](/claude-code-tools/tools/codex-dynamic/) instead of plain
@@ -114,15 +118,14 @@ process so this implementation detail stays out of the normal user workflow.
 
 ## Read and Reply in the Browser
 
-Visual Brief runs a loopback-only local server and stores its runs on your
-machine. The briefing page is a local browser page, not a hosted
-project-management dashboard or a persistent project-state system. It gives an
-agent a clearer way to present updates that would otherwise scroll past in the
-terminal.
+Visual Brief runs a loopback-only server, which only your own machine can reach,
+and stores its runs on that machine. The briefing page is a local browser page,
+not a hosted project-management dashboard or a persistent project-state system.
+It gives an agent a clearer way to present updates that would otherwise scroll
+past in the terminal.
 
 The page is keyboard-first. Its visible shortcut bar documents navigation,
-folding, and conversation controls, so the experience stays fast and
-terminal-like without hiding the controls behind a mouse-only interface.
+folding, and conversation controls.
 
 ### Ask About Any Part of a Briefing
 
@@ -182,9 +185,10 @@ run ID printed by `new`.
 
 ## How Page Questions Reach the Agent
 
-The skill also arms a watcher before sharing the URL, so questions from the
-page return to the same running agent session. The provider-specific mechanism
-is shown below for troubleshooting and manual setups.
+The skill also starts a watcher, a process that passes on questions from the
+page, before sharing the URL. This way, questions from the page return to the
+same running agent session. The provider-specific mechanism is shown below for
+troubleshooting and manual setups.
 
 <Tabs>
   <TabItem label="Claude Code">

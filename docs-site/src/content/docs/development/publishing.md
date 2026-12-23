@@ -1,15 +1,21 @@
 ---
 title: "Publishing"
 description: >
-  How to publish Python packages to PyPI and Rust
-  binaries to crates.io.
+  How to publish the claude-code-tools Python packages
+  to PyPI and its Rust binaries to crates.io.
 ---
+
+This guide is for maintainers of the `claude-code-tools` repository. It explains
+how to release its Python packages to PyPI and its Rust programs to crates.io.
+
+The commands that bump a version run only from a clean `main` that matches
+`origin/main`, and stop otherwise.
 
 ## Python Packages (PyPI)
 
-The repository publishes three independent Python distributions. The root
-package is `claude-code-tools`; `voxtype` and `visual-brief` have their own
-versions, tags, build artifacts, and PyPI releases.
+The repository publishes five independent Python distributions. The root
+package is `claude-code-tools`; `voxtype`, `tmux2rex`, `rexpane` and
+`visual-brief` have their own versions, tags, build artifacts, and PyPI releases.
 
 All publish commands load `PYPI_TOKEN` from the primary Git checkout's `.env`
 without printing it. Linked worktrees share that file. To load another dotenv
@@ -66,6 +72,15 @@ make voxtype-all BUMP=patch   # or minor, major
 
 Use `make voxtype-version` to print the current package version.
 
+### tmux2rex
+
+The steps are the same as for Voxtype, with a `tmux2rex-vX.Y.Z` tag:
+
+```bash
+make tmux2rex-all-patch   # or tmux2rex-all-minor, tmux2rex-all-major
+make tmux2rex-publish
+```
+
 ### Visual Brief
 
 Prepare a patch release, then publish its wheel and source distribution:
@@ -98,6 +113,7 @@ Pass another dotenv file to any publish target when needed:
 ```bash
 make publish PYPI_ENV_FILE=~/.config/claude-code-tools/pypi.env
 make voxtype-publish PYPI_ENV_FILE=~/.config/claude-code-tools/pypi.env
+make tmux2rex-publish PYPI_ENV_FILE=~/.config/claude-code-tools/pypi.env
 make visual-brief-publish PYPI_ENV_FILE=~/.config/claude-code-tools/pypi.env
 ```
 

@@ -1,21 +1,21 @@
 ---
 title: "voxtype — Type with your voice"
 description: >
-  Local voice dictation for macOS: fully on-device
-  speech-to-text that types wherever your cursor is.
-  Parakeet/Moonshine engines, wake word, spoken
-  submit, filler removal, and a talking-ghost
-  recording indicator.
+  A macOS command-line tool for voice dictation: it turns
+  speech into text on your Mac and types it wherever your
+  cursor is.
 ---
 
 import { Steps, Card, CardGrid } from
   "@astrojs/starlight/components";
 
-`voxtype` turns speech into text in whatever app
-has focus -- your editor, browser, terminal, or a
-coding agent's prompt box. Everything runs on your
-machine: no cloud, no accounts, no audio leaving
-your Mac.
+`voxtype` is a macOS command-line tool for voice
+dictation: you speak, and it types the text in whatever
+app has focus, such as your editor, browser, terminal, or
+a coding agent's prompt box. Speech recognition runs on
+your Mac, with no account, and your audio never leaves it.
+One optional cleanup setting, off by default, sends the
+transcribed text to a cloud service.
 
 :::caution[macOS only — Intel and Apple Silicon]
 voxtype relies on macOS APIs for typing (accessibility),
@@ -39,9 +39,10 @@ to do the rest:
 npx skills add pchalasani/claude-code-tools -s voxtype-install
 ```
 
-That one command (it needs Node.js 22.20 or newer for `npx`) installs only this skill (not the rest of this repo)
-into Claude Code, Codex, Cursor, Gemini CLI, and most other agents, for
-the current project; add `-g` for every project. Then say "install
+That one command (it needs Node.js 22.20 or newer for `npx`) installs
+only this skill (not the rest of this repo) into Claude Code, Codex,
+Cursor, Gemini CLI, and most other agents, for the current project; add
+`-g` for every project. Then say "install
 voxtype and set it up" — the agent installs the CLI, explains the config
 options, and walks you through the macOS permission prompts. Prefer to do
 it by hand? Read on.
@@ -78,8 +79,8 @@ Claude Code and Codex through their plugin marketplaces.
    voxtype first asks how you want to dictate, and
    explains both choices:
 
-   - **Toggle**: press `Ctrl+;` to start, speak (watch
-     the ghost), press `Ctrl+;` again to stop -- your
+   - **Toggle**: press `Ctrl+;` to start, speak (a small
+     ghost on screen shows it is recording), press `Ctrl+;` again to stop -- your
      speech is typed at the cursor. `Esc` cancels a take.
    - **Always-on**: just talk, pausing whenever you like,
      and end with "send it" to type and send it all
@@ -99,7 +100,7 @@ Claude Code and Codex through their plugin marketplaces.
 
 </Steps>
 
-## Why it's different
+## What it does
 
 <CardGrid>
   <Card title="One key to dictate" icon="pen">
@@ -111,11 +112,11 @@ Claude Code and Codex through their plugin marketplaces.
     results after a one-time warmup (the first take
     loads the model).
   </Card>
-  <Card title="Or go hands-free" icon="comment">
-    Prefer no keys at all? Say "hey claude"
-    (configurable, with alias spellings) to start
-    dictating; say "stop listening" or go quiet to
-    re-arm. The hotkey still works as an override.
+  <Card title="Or use a wake word" icon="comment">
+    Prefer no keys at all? Set `mode = "wake"`, then say
+    "hey claude" (configurable, with alias spellings) to start
+    dictating; say "stop listening" or go quiet, and
+    it waits for the wake word again. The hotkey still works as an override.
   </Card>
   <Card title="Spoken submit" icon="rocket">
     Say "go", "over", or "submit" as a standalone
@@ -151,7 +152,7 @@ Claude Code and Codex through their plugin marketplaces.
     from scratch around these open-source pieces --
     see the [engine comparison](./configuration/#engines).
   </Card>
-  <Card title="Nothing is ever lost" icon="random">
+  <Card title="Cancel or recover" icon="random">
     `Esc` cancels a recording outright (the default
     `cancel_hotkey`). Two optional rescues, **both off
     by default**: bind a
@@ -166,7 +167,7 @@ Claude Code and Codex through their plugin marketplaces.
 
 Almost everything is a choice: how dictation activates
 (hotkey, wake word, or always-on), how speech becomes
-text (whole-take vs. per-pause), which local engine
+text (the whole recording at once, or at each pause), which local engine
 runs it (Apple-GPU Parakeet, CPU Parakeet, or
 Moonshine), plus hotkeys, sounds, optional clipboard
 mirroring, and more. The complete reference -- every
@@ -192,9 +193,12 @@ turns on local cleanup for that run.
 | Stop dictating (vad segmentation) | say "stop listening" | `stop_phrase` |
 | Answer the large-paste prompt (hands-free) | `Enter` all / `L` last part / `Esc` none | `held_max_words` |
 
-In the default toggle + `hold` setup you stop by pressing the toggle
-hotkey again; the spoken `stop_phrase` only applies to per-utterance
-(vad) transcription — i.e. wake mode or `segmentation = "vad"`.
+By default (toggle mode with `segmentation = "hold"`), voxtype transcribes
+the whole recording when you press the toggle hotkey again. The spoken
+`stop_phrase` only works when voxtype transcribes at each pause: in wake
+mode, or with `segmentation = "vad"` ("vad" is short for voice-activity
+detection). "Hands-free" in the table means always-on dictation,
+`mode = "vad"`.
 
 ### Talk, then submit in one breath
 

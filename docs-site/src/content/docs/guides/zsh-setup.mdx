@@ -1,9 +1,9 @@
 ---
 title: "Zsh Setup"
 description: >
-  Full Zsh setup guide with Oh My Zsh, Starship
-  prompt, eza, history search, and productivity
-  aliases.
+  A guide to setting up the Zsh shell on macOS with
+  Oh My Zsh, the Starship prompt, eza, history search,
+  and aliases for git and tmux.
 ---
 
 import {
@@ -11,6 +11,13 @@ import {
   TabItem,
   Steps,
 } from '@astrojs/starlight/components';
+
+This guide sets up the Zsh shell on macOS with plugins,
+the Starship prompt, colored directory listings,
+history search, and short aliases for git and tmux. It
+is optional: none of the `claude-code-tools` commands
+need it. Each section stands alone after Oh My Zsh, so
+take only the parts you want.
 
 ## Prerequisites
 
@@ -75,18 +82,21 @@ export ZSH="$HOME/.oh-my-zsh"
 # Plugins configuration
 plugins=(
     git
-    zsh-autosuggestions
     zsh-syntax-highlighting
 )
 
-# Source autosuggestions
+# Load Oh My Zsh and the plugins listed above
+source $ZSH/oh-my-zsh.sh
+
+# Autosuggestions was cloned outside Oh My Zsh, so
+# source it directly
 source ~/.zsh/zsh-autosuggestions/zsh-autosuggestions.zsh
 ```
 
 ## Starship Prompt
 
-[Starship](https://starship.rs/) is a minimal,
-blazing-fast, and customizable prompt for any shell.
+[Starship](https://starship.rs/) is a customizable
+prompt that works in any shell.
 
 <Steps>
 
@@ -160,12 +170,12 @@ ISO timestamps and color-scaled file sizes.
   permissions
 - **Git integration** -- shows git status in listings
 - **Tree view** -- built-in tree view with `--tree`
-- **Sorting** -- groups directories first by default
+- **Sorting** -- `ls`, `ll` and `la` above list
+  directories first
 
 ## Terminal Title Management
 
-Add custom terminal title that shows the current
-directory:
+Make the terminal title show the current directory:
 
 ```bash
 # Disable auto-setting terminal title
@@ -215,7 +225,7 @@ modern shell history with sync, search, and stats.
 <TabItem label="HSTR">
 
 [HSTR](https://github.com/dvorka/hstr) is a simple
-but effective history search tool.
+history search tool.
 
 <Steps>
 
@@ -243,7 +253,7 @@ but effective history search tool.
 
 ## Useful Aliases
 
-Add these productivity aliases to your `~/.zshrc`:
+Add these aliases to your `~/.zshrc`:
 
 ```bash
 # Git aliases
@@ -252,9 +262,10 @@ alias gspu="git stash push -m"
 alias gspop="git stash pop"
 alias gsl="git stash list"
 
-# Quick git commit amend and push
+# Add tracked changes to the last commit and
+# force-push it to main
 function gcpq() {
-  ga -u
+  git add -u
   git commit --amend --no-edit
   git push origin main --force-with-lease
 }
@@ -272,9 +283,10 @@ alias tmd="tmux detach"
 Enable advanced tab completion:
 
 ```bash
-autoload -Uz compinit
-zstyle ':completion:*' menu select
 fpath+=~/.zfunc
+autoload -Uz compinit
+compinit
+zstyle ':completion:*' menu select
 ```
 
 ## Environment Variables
@@ -293,7 +305,8 @@ Your `~/.zshrc` should follow this general ordering:
 ```bash
 # 1. Oh My Zsh configuration
 export ZSH="$HOME/.oh-my-zsh"
-plugins=(git zsh-autosuggestions zsh-syntax-highlighting)
+plugins=(git zsh-syntax-highlighting)
+source $ZSH/oh-my-zsh.sh
 
 # 2. Source additional files
 source ~/.zsh/zsh-autosuggestions/zsh-autosuggestions.zsh
@@ -315,7 +328,9 @@ function preexec () { ... }
 eval "$(atuin init zsh)"
 
 # 7. Completion system
+fpath+=~/.zfunc
 autoload -Uz compinit
+compinit
 zstyle ':completion:*' menu select
 
 # 8. Starship prompt (must be last)

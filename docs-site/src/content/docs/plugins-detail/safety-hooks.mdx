@@ -1,39 +1,42 @@
 ---
 title: "Safety Hooks"
 description: >
-  Hooks that block or require approval for dangerous
-  operations in Claude Code, protecting files, git
-  history, and environment secrets.
+  A Claude Code plugin that blocks, or asks you to
+  approve, risky shell commands, git operations and
+  .env access.
 ---
 
 import { Tabs, TabItem, Steps, Card, CardGrid } from
   "@astrojs/starlight/components";
 
-The `safety-hooks` plugin provides a comprehensive
-set of hooks that enhance Claude Code's behavior and
-prevent dangerous operations. These hooks intercept
-commands before execution and either block them
-outright, require user approval, or suggest safer
-alternatives.
+`safety-hooks` is a Claude Code plugin that checks what
+the agent is about to do and stops risky operations:
+deleting files, discarding uncommitted git work,
+staging everything at once, or reading `.env` files. It
+uses hooks, which are scripts Claude Code runs before
+each tool call. A hook can block the call, ask you to
+approve it, or suggest a safer alternative.
 
-:::note[Installation]
-Part of the `claude-code-tools` package.
-See [Quick Start](../../getting-started/) for installation.
-:::
+## Install
 
-Install the plugin via the Claude Code marketplace:
+Add the marketplace once, then install the plugin:
 
 ```bash
+claude plugin marketplace add pchalasani/claude-code-tools
 claude plugin install safety-hooks@cctools-plugins
 ```
+
+The hooks need Python 3.9 or newer on your `PATH` as
+`python3`. They do not need the `claude-code-tools`
+package, but the `env-safe` command they suggest comes
+from it; see [Quick Start](../../getting-started/).
 
 ## Key Safety Features
 
 <CardGrid>
   <Card title="File Deletion Protection">
-    Blocks `rm -rf` on critical paths and enforces
-    a TRASH directory pattern. Requires approval
-    for other `rm` commands.
+    Blocks every `rm` command, and tells the agent to
+    move files to a `TRASH/` directory instead.
   </Card>
 
   <Card title="Git Commit Protection">
@@ -49,34 +52,36 @@ claude plugin install safety-hooks@cctools-plugins
   </Card>
 
   <Card title="Environment Security">
-    Blocks all `.env` file operations (read, write,
-    edit) and suggests the
+    Blocks the Read tool and common shell commands on
+    `.env` files, and suggests the
     [env-safe](../../tools/env-safe/) command for
     safe inspection.
   </Card>
 
-  <Card title="Context Management">
-    Blocks reading files longer than 500 lines to
-    prevent context bloat in Claude Code sessions.
+  <Card title="Git Discard Protection">
+    Blocks `git checkout`, `reset`, `clean` and
+    `restore` commands that would throw away
+    uncommitted work.
   </Card>
 
-  <Card title="Command Enhancement">
-    Enforces `rg` (ripgrep) over `grep` for better
-    search performance and output.
+  <Card title="File Length Limit">
+    Blocks the first Edit or Write that would leave a
+    source file longer than 10,000 lines.
   </Card>
 </CardGrid>
 
 ## How It Works
 
-Safety hooks intercept commands at different stages:
+The plugin uses two kinds of Claude Code hook:
 
-- **PreToolUse hooks** run before a tool executes,
-  allowing the hook to block, modify, or require
-  approval for the operation.
-- **PostToolUse hooks** run after a tool executes,
-  enabling follow-up actions like notifications.
+- **PreToolUse hooks** run before a tool executes, and
+  can block the operation or require approval for it.
+  They cover the Bash, Read, Edit and Write tools.
+- A **UserPromptSubmit hook** runs when you submit a
+  prompt. It handles the `>allow-git` trigger
+  described [below](#allowing-commits).
 
-Each hook returns one of three results:
+Each check gives one of three results:
 
 - **Allow** -- the command proceeds normally
 - **Block** -- the command is prevented, with
@@ -89,15 +94,27 @@ Each hook returns one of three results:
 | Hook File | What It Protects |
 |-----------|-----------------|
 | `bash_hook.py` | Main orchestrator for all bash command checks |
+| `rm_block_hook.py` | Blocks `rm`, and `find -delete` |
 | `git_commit_block_hook.py` | User permission prompt for `git commit` |
 | `git_add_block_hook.py` | Blocks bulk staging patterns (`git add -A`, `git add .`, wildcards) |
 | `git_checkout_safety_hook.py` | Blocks git checkout, reset, clean, restore discards |
-| `env_file_protection_hook.py` | Blocks all `.env` file operations (read/write/edit) |
-| `file_size_conditional_hook.py` | Prevents reading files over 500 lines |
-| `grep_block_hook.py` | Enforces ripgrep (`rg`) over `grep` |
-| `notification_hook.sh` | Sends ntfy.sh notifications on events |
+| `env_file_protection_hook.py` | Blocks shell commands that read, write, edit or search `.env` files |
+| `read_env_protection_hook.py` | Blocks the Read tool on `.env` and `.env.*` files |
+| `file_length_limit_hook.py` | Limits the length of source files changed with Edit or Write |
+| `allow_git_hook.py` | Handles the `>allow-git` trigger |
+
+`bash_hook.py` runs the `rm`, git and `.env` shell
+checks on each command.
 
 ## Protection Details
+
+### File Deletion Protection
+
+Every `rm` command is blocked, including `/bin/rm`, an
+`rm` chained after another command, and `find -delete`.
+The message tells the agent to move the files to a
+`TRASH/` directory in the current folder and to note
+each one in `TRASH-FILES.md`.
 
 ### Git Add Protection
 
@@ -120,14 +137,19 @@ Staging specific paths -- new files, modified
 files, a named directory -- is never gated and
 never prompts. The one exception is
 `--pathspec-from-file`, which stages an
-unreadable list of paths and so still asks.
+list of paths the hook cannot read, and so still asks.
+
+The same hook blocks `git commit -a` without a message,
+because it would open an editor.
 
 ### Git Discard Protection
 
 The git checkout hook
-(`git_checkout_safety_hook.py`) also blocks
+(`git_checkout_safety_hook.py`) blocks
 commands that throw away uncommitted work:
 
+- `git checkout -f`, `git checkout .`, and
+  `git checkout <branch> -- <file>`
 - `git reset --hard` and `git reset --merge`
 - every `git clean` that is not a dry run: `-f`,
   `-fdx`, `--force`, and a bare `git clean` too,
@@ -231,13 +253,21 @@ Dangerous operations like `git add -A`, `git add .`,
 
 ### Environment File Protection
 
-All operations on `.env` files are blocked:
+These operations on `.env` files are blocked:
 
-- Reading (e.g., `cat .env`, Read tool)
-- Writing (e.g., Write tool)
-- Editing (e.g., Edit tool)
+- Reading, with the Read tool or a command such as
+  `cat .env`
+- Writing from the shell, such as `echo ... > .env`,
+  `cp` or `tee`
+- Editing from the shell, such as `sed -i` or `vim`
+- Searching, with `grep`, `rg` or `find`
 
-The hook directs users to the
+:::caution
+The hooks do not check Claude Code's Edit and Write
+tools for `.env` files.
+:::
+
+The message directs the agent to the
 [env-safe](../../tools/env-safe/) CLI for safe
 inspection of environment variables.
 
@@ -288,16 +318,11 @@ manually outside of Claude Code. Use `env-safe`
 to verify the changes were applied correctly.
 :::
 
-### File Size Limits
+### File Length Limit
 
-Reading files longer than 500 lines is blocked to
-prevent context window bloat. When a large file is
-detected, the hook suggests reading specific line
-ranges or using search tools instead.
-
-### Command Enhancement
-
-When Claude Code attempts to use `grep`, the hook
-blocks the command and suggests using `rg` (ripgrep)
-instead. Ripgrep provides better performance,
-respects `.gitignore`, and produces cleaner output.
+An Edit or Write that would leave a source file longer
+than 10,000 lines is blocked the first time. The message
+tells the agent to ask you whether to split the file or
+go ahead. If you agree, the agent repeats the operation
+and it goes through. Only source code files, such as
+`.py`, `.ts` and `.rs`, are checked.

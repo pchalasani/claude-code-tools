@@ -1,8 +1,12 @@
 # jev-prose
 
-Check English prose for specific editorial patterns using Jev. The writer
-supplies a sentence or paragraph; the CLI evaluates a versioned question bank
-and returns probabilities and rewrite guidance. It does not infer authorship,
+`jev-prose` is a command-line tool that checks a short piece of English prose
+for specific writing patterns, many of them common in AI-written text, and
+gives rewrite guidance for each one it finds. Use it by hand, or let Claude
+Code or Codex run it while writing.
+
+It sends a versioned bank of narrow questions about the text to Jev, a model
+that answers yes/no questions with a probability. It does not infer authorship,
 generate rewrites, or certify factual accuracy.
 
 ## Install

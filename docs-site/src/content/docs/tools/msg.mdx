@@ -1,38 +1,53 @@
 ---
 title: "msg — Inter-Agent Messaging"
+description: >
+  A command that lets Claude Code and Codex sessions in the same tmux session
+  send each other messages.
 ---
 
-`msg` lets coding agent sessions talk to each other. A Claude Code session in
-one tmux pane can send a message to a Codex session in another, and get a
-reply — so you can hand work between agents instead of relaying it yourself.
+`msg` is a command that lets Claude Code and Codex sessions running in tmux
+send each other messages. A Claude Code session in one pane can ask a Codex
+session in another for a review and get a reply, so you do not have to relay
+it yourself.
 
-:::note[Installation]
+Messages are stored in a local SQLite database. A background process, the
+**watcher**, tells an idle agent that it has mail. If the agent is busy, hooks
+from the `msg` plugin tell it instead.
+
+## Install
+
 The `msg` and `msg-hook` commands are part of the `claude-code-tools` Python
 package. See [Quick Start](../../getting-started/) for installation.
 
-Claude Code watcher notifications and hook notices in either client require
-the companion `msg` plugin. Codex can receive the watcher's idle-prompt
-instruction with the CLI alone, but needs the plugin for notifications while
-it is busy or has text in its prompt. See
+Also install the companion `msg` plugin. Claude Code needs it for all
+notifications. Codex needs it only for notifications while it is busy or has
+text in its prompt. See
 [Plugin Installation](../../getting-started/plugins/) for marketplace setup,
 then install `msg@cctools-plugins` in Claude Code or
-`msg@cctools-codex-plugins` in Codex. (The `msg` skill alone, without the
-hooks, installs into Claude Code or Codex with
-`npx skills add pchalasani/claude-code-tools -s msg`; msg supports only
-those two agents.) Start a new agent
-session after installing it.
-:::
+`msg@cctools-codex-plugins` in Codex. Start a new agent session after
+installing it.
+
+The `msg` skill alone, without the hooks, installs into Claude Code or Codex
+with `npx skills add pchalasani/claude-code-tools -s msg`. msg supports only
+those two agents.
 
 ## Quick start
 
-From each agent session you want reachable, register a name:
+In each agent session, register a name. The agent can run these commands
+itself; just ask it to. In the Claude Code session:
 
 ```bash
 msg register my-claude
 ```
 
-The tmux pane and agent type are auto-detected. From another registered
-session, send a message:
+And in the Codex session, in another pane of the same tmux session:
+
+```bash
+msg register my-codex
+```
+
+The tmux pane and agent type are auto-detected. Now the Codex session can send
+a message:
 
 ```bash
 msg send my-claude "take a look at the auth module"

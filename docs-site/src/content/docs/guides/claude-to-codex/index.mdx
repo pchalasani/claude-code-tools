@@ -1,7 +1,8 @@
 ---
 title: "Codex Dynamic Workflows"
 description: >-
-  Run durable, JavaScript-orchestrated multi-agent workflows inside Codex.
+  A guide to installing and running dynamic workflows, which coordinate several
+  agents, in Codex.
 ---
 
 import {
@@ -11,15 +12,19 @@ import {
   Steps,
 } from "@astrojs/starlight/components";
 
-This is the Codex analog of Claude Code's
-[dynamic workflows](https://code.claude.com/docs/en/workflows), which Codex
-does not have natively. The `dynamic-workflow` plugin in this repository
-supplies that capability through an installable skill and a durable JavaScript
-runtime.
+This guide shows how to install and run dynamic workflows in Codex: small
+JavaScript programs that coordinate several agents on one task. Start here if
+you are new to them. Two other pages go deeper. The
+[`dynamic-workflow` plugin page][dynamic-workflow] is the reference for the
+plugin that runs the workflows: its API, commands and limits. The
+[`codex-dynamic` page][codex-dynamic] covers an optional command that starts
+Codex so a background workflow can message your session when it finishes.
 
-A dynamic workflow is a small JavaScript program that coordinates agents at
-runtime. JavaScript owns predictable control flow—fan-out, fan-in, loops,
-branches, and aggregation—while agents own reasoning and tool use.
+Claude Code has [dynamic workflows](https://code.claude.com/docs/en/workflows)
+built in. Codex does not, so the plugin adds them through a skill and a
+JavaScript runner that saves its progress to disk. The JavaScript handles
+predictable control flow: running agents in parallel, combining their results,
+loops and branches. The agents do the reasoning and tool use.
 
 <CardGrid>
   <Card title="What you get">
@@ -104,7 +109,8 @@ Outside a callback-ready session, a detached workflow is durable but the
 current Codex turn must poll or wait to learn that it finished. Passive
 supervision makes no model calls, but it cannot wake an idle thread. For the
 Claude-style behavior where you keep chatting and the original thread speaks
-up later, launch Codex through its shared app server.
+up later, launch Codex through its app server, a local background process that
+the Codex terminal interface (TUI) can connect to.
 
 Install the optional one-command helper:
 
@@ -168,15 +174,15 @@ $dynamic-workflow Run the approved workflow in the background. Let me keep
 using this thread, and notify me here when it finishes.
 ```
 
-The skill requests command-scoped approval for the exact trusted supervisor
-command. Every workflow `run` or `resume` needs this narrow host execution so
-durable state and headless workers do not inherit the outer tool sandbox. The
-same approval lets a callback notifier reach the host Unix socket. Workflow
-JavaScript stays in the restricted VM, and each worker retains its declared
-sandbox. If the thread is idle at completion, Codex starts a result-reporting
-turn. If a conversation turn is active, it steers the result into and extends
-that turn.
-You do not copy a thread ID, install MCP, run npm, or configure another API key.
+The skill asks you to approve the exact command that starts the workflow's
+supervisor, the process that manages the run. Every workflow `run` or `resume`
+needs this narrow host execution so durable state and headless workers do not
+inherit the outer tool sandbox. The same approval lets a callback notifier reach
+the host Unix socket. Workflow JavaScript stays in the restricted VM, and each
+worker retains its declared sandbox. If the thread is idle at completion, Codex
+starts a result-reporting turn. If a conversation turn is active, it steers the
+result into and extends that turn. You do not copy a thread ID, install MCP, run
+npm, or configure another API key.
 
 `codex-dynamic` makes callbacks the code-level default for detached workflow
 runs, so a forgotten `--notify-current-thread` flag does not silently lose the
@@ -255,13 +261,14 @@ agents instead.
 
 Runs support status inspection, logs, pause, resume, and cancellation. The
 skill handles those commands for ordinary use, while the
-[Dynamic Workflow plugin reference](/claude-code-tools/plugins-detail/dynamic-workflow/)
+[Dynamic Workflow plugin reference][dynamic-workflow]
 documents the JavaScript API, direct CLI, cache model, and safety boundaries.
 
 [codex-marketplace]:
   https://developers.openai.com/codex/build-plugins#add-a-marketplace-from-the-cli
 [codex-app-server]: https://developers.openai.com/codex/app-server
 [codex-dynamic]: /claude-code-tools/tools/codex-dynamic/
+[dynamic-workflow]: /claude-code-tools/plugins-detail/dynamic-workflow/
 [codex-dynamic-permissions]:
   /claude-code-tools/tools/codex-dynamic/#choose-a-permissions-mode
 [codex-workflows]:

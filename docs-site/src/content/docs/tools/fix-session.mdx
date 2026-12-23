@@ -1,14 +1,16 @@
 ---
 title: "fix-session — Session Repair"
+description: >
+  A command that repairs Claude Code session files whose
+  broken message links make a resumed session lose context.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-`fix-session` is a CLI tool that repairs broken parent
-chain references in Claude Code session files. It fixes
-the bug where progress/subagent UUIDs contaminate the
-conversation chain, resulting in lost context on session
-resume.
+`fix-session` is a command that repairs Claude Code
+session files in which the links between messages are
+broken. Use it when you resume a session and Claude Code
+has lost earlier parts of the conversation.
 
 :::note[Installation]
 Part of the `claude-code-tools` package.
@@ -23,7 +25,7 @@ each entry has a `uuid` and a `parentUuid` forming a
 linked chain. A
 [known bug](https://github.com/anthropics/claude-code/issues/22107)
 causes non-conversation entries (progress updates,
-subagent messages) to break into this chain. When that
+subagent messages) to end up in this chain. When that
 happens, resuming a session with `claude -r` loses
 context because the chain is severed.
 
@@ -66,7 +68,7 @@ entries, orphan parent references, and chain length.
 | `SESSION` | Partial ID, full UUID, or path to `.jsonl` |
 | `--fix` | Apply fixes (default is analyze only) |
 | `--in-place` | Fix in place with `.bak` backup |
-| `--output FILE` | Write fixed session to a new file |
+| `--output FILE, -o` | Write fixed session to a new file |
 | `--verbose, -v` | Show details about orphan entries |
 
 ## How It Works
@@ -90,14 +92,15 @@ from pathlib import Path
 
 # Auto-fix a session in place (creates .bak backup)
 needed_fix = check_and_fix_session(
-    Path("~/.claude/projects/.../session.jsonl")
+    Path("~/.claude/projects/.../session.jsonl").expanduser()
 )
 ```
 
 ## Related Make Targets
 
-Additional session maintenance utilities are available
-via `make`:
+Two more session maintenance utilities run through
+`make`, from a
+[checkout of the repository](../../development/):
 
 | Command | Description |
 |---------|-------------|
@@ -122,8 +125,8 @@ make fix-session-metadata-apply
 
 ### delete-helper-sessions
 
-Finds and removes helper/subagent sessions that are no
-longer needed.
+Finds and removes the helper sessions that `aichat`
+creates when it runs a smart trim or queries a session.
 
 ```bash
 # Dry-run: list sessions that would be deleted

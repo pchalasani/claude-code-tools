@@ -1,27 +1,35 @@
 ---
 title: "github-wake: wake on GitHub comment"
-description: Wake the originating agent session when a GitHub issue gets a reply.
+description: >
+  A command that wakes a waiting Claude Code or Codex session when a GitHub
+  issue gets its next comment.
 ---
 
-`github-wake` registers an existing GitHub issue and wakes the originating
-session when its first future comment arrives:
+`github-wake` is a command that wakes a waiting Claude Code or Codex session
+when a GitHub issue gets its next comment. Use it when an agent has asked a
+question on an issue and cannot go on until someone replies. The agent runs it
+with the issue's URL (Claude Code adds a flag, shown [below](#claude-code)):
 
 ```bash
 github-wake https://github.com/OWNER/REPOSITORY/issues/123
 ```
 
-Create the issue separately with `gh issue create` or another GitHub client.
-Run `github-wake` only when the current session is genuinely waiting for a
-reply. The command verifies the issue, records a durable watch, and starts one
-shared per-user watcher daemon.
+The issue must already exist; create it with `gh issue create` or another
+GitHub client. Run `github-wake` only when the session is really waiting for a
+reply. The command checks the issue, saves a watch for it on disk, and starts
+a background watcher, one per user, shared by all sessions. Only the first new
+comment wakes the session.
+
+## Install
 
 The `github-wake` command comes from the Python package
 (`uv tool install claude-code-tools`) and talks to GitHub through an
-installed, authenticated GitHub CLI (`gh auth login`). The skill that tells the agent how to
-use it works in Claude Code and Codex only (those are the two delivery
-paths) and installs with
-`npx skills add pchalasani/claude-code-tools -s github-wake` (it is also part
-of the `dynamic-workflow` plugin).
+installed, authenticated GitHub CLI (`gh auth login`).
+
+A skill tells the agent how to use the command. It works in Claude Code and
+Codex only, and installs with
+`npx skills add pchalasani/claude-code-tools -s github-wake`. It is also part
+of the [`dynamic-workflow` plugin](../../plugins-detail/dynamic-workflow/).
 
 ## Codex
 
@@ -64,9 +72,9 @@ session resumes.
 
 ## How it works
 
-The GitHub polling and durable state are agent-neutral. Separate delivery
-adapters send the event through either `codex queue` or Claude Code's live
-Monitor process without replacing the shared watcher.
+Polling GitHub and storing watches work the same for both agents. Only the
+delivery differs: `codex queue` for Codex, the running Monitor process for
+Claude Code.
 
 The daemon polls once per GitHub repository, even when many sessions have
 pending watches. It uses conditional GitHub requests, overlapping time windows,
@@ -78,6 +86,8 @@ the recorded session. The comment is wrapped as untrusted data, so its contents
 do not become trusted agent instructions.
 
 ## Watcher controls
+
+Show, start or stop the shared watcher, or cancel one watch by its ID:
 
 ```bash
 github-wake --status

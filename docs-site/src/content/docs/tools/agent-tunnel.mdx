@@ -1,25 +1,29 @@
 ---
 title: "agent-tunnel — Share Your Expert Sessions"
 description: >
-  Publish any local Claude Code session with >share and let teammates ask it
-  questions over Discord or Mattermost, or let programs ask it over HTTP,
-  answered against safe read-only forks.
+  A command and Claude Code plugin for sharing one of your Claude Code sessions,
+  so teammates can ask it questions over Discord or Mattermost, and programs
+  over HTTP. Answers come from copies that are read-only by default.
 ---
 
 import { Steps, Aside } from "@astrojs/starlight/components";
 
-A local Claude Code session accumulates large, valuable context over time —
-effectively a custom expert agent. `agent-tunnel` lets you **publish a
-specific session** with `>share`, hand the resulting **handle** to teammates,
-and have them ask it questions over Discord or Mattermost — each answered
-against a private, read-only **fork** of that session. Programs (a docs site's
-"Ask" button, a script) can ask the same sessions through an optional
-[HTTP front-end](#the-http-front-end-for-programs).
+`agent-tunnel` is a command and Claude Code plugin that lets your teammates ask
+questions of one of your Claude Code sessions, over Discord or Mattermost. Use
+it when a session on your Mac has built up knowledge that others need, such as
+how a codebase works.
 
-In short, it lets colleagues and programs talk to a Claude Code session running
-on your Mac — answered either by an interactive session driven through tmux or
-a headless `claude -p` run (details below). One `agent-tunnel serve` daemon runs
-Discord, Mattermost and HTTP front-ends, in any combination.
+You type `>share` in the session and get a **handle**, a short name to give to
+teammates. Their questions are answered by a **fork**, a private copy of the
+session that is read-only by default, so your own session is untouched.
+Programs (a docs site's "Ask" button, a script) can ask the same sessions
+through an optional [HTTP front-end](#the-http-front-end-for-programs).
+
+One background process on your Mac, `agent-tunnel serve`, runs the Discord,
+Mattermost and HTTP front-ends, in any combination. By default it answers each
+question with a **headless** `claude -p` run; it can instead drive interactive
+sessions in tmux
+(see [Server modes](#server-modes-headless-vs-tmux)).
 
 <Aside type="note" title="You need two installs">
 
@@ -31,14 +35,16 @@ Discord, Mattermost and HTTP front-ends, in any combination.
    Code.
 
 Both are required: the package runs the daemon, the plugin lets you `>share` a
-session from inside Claude Code. Full setup is below.
+session from inside Claude Code. The full steps are under
+[Setup](#setup--for-developers--self-hosters).
 
 </Aside>
 
 ## How it works
 
 - Inside any session, you type `>share`. A hook reads *that* session's own id
-  and folder and mints a short **handle** (e.g. `pay-7Q2`). A folder can hold
+  and folder and creates the **handle**: the label you give it (`>share
+  payments`), or else the first characters of the session id. A folder can hold
   many sessions, so the handle is pinned to the exact session you ran it in —
   not the folder.
 - You give the handle to colleagues. In the watched Discord or Mattermost
@@ -78,7 +84,7 @@ Nothing to install. You hand them a handle; they:
 1. Not sure what's shared? Post **`!list`** (or `!handles`) in the channel to
    see every available handle.
 
-2. Post `<handle> <question>` — e.g. `pay-7Q2 how does token refresh work?`
+2. Post `<handle> <question>` — e.g. `payments how does token refresh work?`
 
 3. The bot opens a **thread** (named `<handle>: <question>`) and answers there.
    They keep asking **in that thread** — no handle needed again.
@@ -99,138 +105,12 @@ without the bot chiming in. On Mattermost the "thread" is the reply thread
 under the post that named the handle; the bot answers there. Direct messages
 to the bot work only on Discord (and only if the owner enables them).
 
-## The `agent-tunnel` command group
-
-Installing the package adds a single console command, **`agent-tunnel`** — a
-command group (like `aichat`) whose subcommands are:
-
-| Subcommand | What it does |
-| --- | --- |
-| `agent-tunnel serve` | Run the chat daemon (Discord and/or Mattermost) — the long-lived bridge that answers questions |
-| `agent-tunnel published` | List the sessions you've shared (handles in the registry) |
-| `agent-tunnel status` | Show active conversation threads and their forks |
-| `agent-tunnel forks [<handle>]` | Table of fork sessions (handle, access, asker, last active, turns, live/idle, fork id); `--json` to script, `--manage` to select-and-clear |
-| `agent-tunnel resume <handle>` | Resume a colleague-accumulated fork in Claude Code (most recent, or `--fork <id>`) |
-| `agent-tunnel rename <old> <new>` | Rename a shared handle (registry + bound forks + live tmux windows) |
-| `agent-tunnel watch` | Attach to the private tmux server to watch live forks |
-| `agent-tunnel doctor` | Readiness check (tokens found, channels set, `claude`/`tmux` on PATH; Mattermost when configured) |
-| `agent-tunnel ask "Q" --handle H` | Ask one question through the full pipeline, no chat (local test) |
-| `agent-tunnel forget --thread T \| --all` | Drop thread bindings and kill their tmux windows |
-| `agent-tunnel init` | Write a commented sample config |
-| `agent-tunnel help` | Extensive help — overview, where-to-run, and every command's details |
-
-The one piece that is **not** a subcommand is **`>share`** (and `!list` /
-`!done`): `>share` runs *inside* a Claude session as a hook, and `!list` /
-`!done` are typed by colleagues in chat.
-
-## Where to run each command
-
-Most commands are plain CLI; only two care about tmux:
-
-| Command | Where to run it |
-| --- | --- |
-| `agent-tunnel serve` | Anywhere it stays alive — a tmux pane is handy. It drives its **own** private tmux server, so it never touches your main one. |
-| `agent-tunnel watch` | Best from a **plain terminal tab (outside tmux)** to avoid nesting. It works inside tmux too (it warns you), just with awkward prefix keys. |
-| `>share` | **Inside** the Claude session you want to publish — it's a hook from the plugin, not a subcommand. |
-| `agent-tunnel resume` | A **normal terminal** where you want the Claude session — it `exec`s `claude --resume`, dropping you into the fork. |
-| `ask` · `published` · `status` · `forks` · `doctor` · `forget` · `init` | Anywhere — tmux context is irrelevant. |
-
-`agent-tunnel help` prints all of this plus every command's details.
-
-## Publishing & closing
-
-Type these as a prompt **inside the session you want to expose** (the prompt
-is intercepted — it never reaches the model; you just see the handle):
-
-| Command | Effect |
-| --- | --- |
-| `>share` | Publish this session; mint/show a handle |
-| `>share <label>` | Publish under a friendly handle, e.g. `>share payments` |
-| `>share --write <label>` | Publish with **write access** (file edits); read-only otherwise |
-| `>share --dangerously-allow-bash <label>` | Write **plus shell commands** (for real PDFs/docx) — trusted people only |
-| `>share --dangerously-skip-permissions <label>` | **Full access**: any tool/MCP (web, browser, shell) with no prompts — needs `[claude] allow_skip_permissions`; fully-trusted only |
-| `>share --read <label>` | Downgrade a handle back to read-only |
-| `>share status` | Show this session's handle, if any |
-| `>share off` | Stop sharing (revoke the handle) |
-
-Access is **per handle** and escalates **read ⊂ write ⊂ bash ⊂ all**: read-only
-by default, `--write` adds file edits (but still **never** `Bash`),
-`--dangerously-allow-bash` additionally allows shell commands, and
-`--dangerously-skip-permissions` (the **all** level) drops every restriction so
-the fork can use any tool or MCP server (web, the browser, shell) with no
-prompts. The **all** level is gated: it does nothing unless the owner also sets
-`[claude] allow_skip_permissions = true` (double opt-in), or the daemon refuses
-the turn. Re-sharing without a flag keeps the current level. `agent-tunnel
-published` tags writable handles with ✍️, bash with 💥, and full with 🚨.
-
-Re-sharing **with** a level flag changes a **live** thread's access on its next
-message (same fork, full context kept), not just new threads: the daemon
-re-reads the handle's access each turn. So `>share --write payments` upgrades an
-in-flight read-only conversation, and `>share --read payments` pulls it back,
-with no need to close the thread (`!done`) and reopen it. Upgrading to **all**
-still honors the gate: without `allow_skip_permissions` the next turn is refused
-rather than silently granted.
-
-A labeled handle also makes the chat thread and the tmux window readable
-(`payments-…` instead of a cryptic id). Colleagues end a conversation with
-`!done` in their thread; that tears the fork down immediately.
-
-## Sharing files both ways (attachments)
-
-A thread can move files in both directions — hand the expert a document, get a
-generated deliverable back.
-
-**Inbound — a colleague attaches a file (any handle).** Drop a PDF, image,
-CSV, or markdown file onto a message (with or without text) and the agent reads
-it: the bot saves it to a contained per-thread folder and points the fork's
-`Read` tool at it. Works for every handle, since reading is always allowed.
-Per-file size and count caps apply (`limits.max_attachment_mb` /
-`max_attachments`); anything over is skipped with a note.
-
-**Office files** (`.docx` / `.pptx` / `.xlsx`) can't be opened by `Read`
-directly, so they're **best-effort auto-converted** — to PDF if LibreOffice is
-on the host (highest fidelity), otherwise to Markdown (pandoc) or text. It's
-purely opportunistic: nothing needs installing, and if no converter is present
-the bot just asks the colleague to send a PDF. Toggle with `[attachments]
-convert = "auto" | "off"`. **PDF is the universal "attach this and it works"
-format** — it needs no converter and `Read` renders its pages visually.
-
-**Outbound — the agent hands a file back (write/bash handles).** A
-write-or-bash fork is told to drop anything it wants to deliver into an
-**outbox** inside the project — `.agent-tunnel-out/` — and the bot posts
-whatever appears there back into the thread as attachments. That folder carries
-a `.gitignore` of `*`, so deliverables never show up in your `git status`.
-
-<Aside type="note">
-Without shell access a fork can only deliver what it can write directly —
-Markdown, CSV, text, code, HTML. To get a real **PDF or .docx** (e.g. built
-with pandoc), publish the handle with `>share --dangerously-allow-bash`, which
-also lets that fork run shell commands. Read-only handles produce nothing
-outbound (they can't write).
-</Aside>
-
-## Multiple Claude config dirs (e.g. work vs personal)
-
-If you run separate `CLAUDE_CONFIG_DIR`s — say `~/.claude` for personal and
-`~/.claude-rja` for work — agent-tunnel handles it **automatically**: `>share`
-detects which config dir the session lives under (from its transcript path),
-and the daemon forks each session under *that* config dir. So a work session
-forks with your work config and account, a personal one with your personal —
-nothing to configure, even though the daemon itself runs under one of them.
-`agent-tunnel published` tags each handle with its config dir
-(`[.claude-rja]` vs `[.claude]`) so you can tell them apart at a glance.
-
-<Aside type="note">
-**First-time folders:** before forking, the tmux backend pre-trusts the shared
-folder in the right config dir, so you don't hit Claude's "Do you trust this
-folder?" dialog (which would otherwise block the fork). Disable with
-`[claude] auto_trust = false`.
-</Aside>
-
 ## Setup — for developers / self-hosters
 
 One `agent-tunnel serve` can run **Discord, Mattermost, or both**. Do Part A
-for Discord and/or Part A′ for Mattermost.
+for Discord and/or Part A′ for Mattermost. If only programs will ask, skip
+both and set up the [HTTP front-end](#the-http-front-end-for-programs) in the
+config file from Part B.
 
 ### Part A: create the Discord bot (one-time)
 
@@ -368,8 +248,136 @@ channels or DMs are set) and Mattermost when `[mattermost] url` is set. If
 Mattermost is set but lacks a token or channels, `serve` logs a warning and
 runs Discord alone, and the HTTP front-end when `[http] port` is set; it
 exits with an error only when nothing can run. All front-ends share one
-concurrency cap. Your Mac must be awake and online; both
-front-ends reconnect after sleep.
+concurrency cap. Your Mac must be awake and online; both chat front-ends
+reconnect after sleep.
+
+## The `agent-tunnel` command group
+
+Installing the package adds a single console command, **`agent-tunnel`** — a
+command group (like `aichat`) whose subcommands are:
+
+| Subcommand | What it does |
+| --- | --- |
+| `agent-tunnel serve` | Run the chat daemon (Discord and/or Mattermost) — the long-lived bridge that answers questions |
+| `agent-tunnel published` | List the sessions you've shared (handles in the registry) |
+| `agent-tunnel status` | Show active conversation threads and their forks |
+| `agent-tunnel forks [<handle>]` | Table of fork sessions (handle, access, asker, last active, turns, live/idle, fork id); `--json` to script, `--manage` to select-and-clear |
+| `agent-tunnel resume <handle>` | Resume a colleague-accumulated fork in Claude Code (most recent, or `--fork <id>`) |
+| `agent-tunnel rename <old> <new>` | Rename a shared handle (registry + bound forks + live tmux windows) |
+| `agent-tunnel watch` | Attach to the private tmux server to watch live forks |
+| `agent-tunnel doctor` | Readiness check (tokens found, channels set, `claude`/`tmux` on PATH; Mattermost when configured) |
+| `agent-tunnel ask "Q" --handle H` | Ask one question through the full pipeline, no chat (local test) |
+| `agent-tunnel forget --thread T \| --all` | Drop thread bindings and kill their tmux windows |
+| `agent-tunnel init` | Write a commented sample config |
+| `agent-tunnel help` | Extensive help — overview, where-to-run, and every command's details |
+
+The one piece that is **not** a subcommand is **`>share`** (and `!list` /
+`!done`): `>share` runs *inside* a Claude session as a hook, and `!list` /
+`!done` are typed by colleagues in chat.
+
+## Where to run each command
+
+Most commands are plain CLI; only two care about tmux:
+
+| Command | Where to run it |
+| --- | --- |
+| `agent-tunnel serve` | Anywhere it stays alive — a tmux pane is handy. It drives its **own** private tmux server, so it never touches your main one. |
+| `agent-tunnel watch` | Best from a **plain terminal tab (outside tmux)** to avoid nesting. It works inside tmux too (it warns you), just with awkward prefix keys. |
+| `>share` | **Inside** the Claude session you want to publish — it's a hook from the plugin, not a subcommand. |
+| `agent-tunnel resume` | A **normal terminal** where you want the Claude session — it `exec`s `claude --resume`, dropping you into the fork. |
+| `ask` · `published` · `status` · `forks` · `rename` · `doctor` · `forget` · `init` | Anywhere — tmux context is irrelevant. |
+
+`agent-tunnel help` prints all of this plus every command's details.
+
+## Publishing & closing
+
+Type these as a prompt **inside the session you want to expose** (the prompt
+is intercepted — it never reaches the model; you just see the handle):
+
+| Command | Effect |
+| --- | --- |
+| `>share` | Publish this session; mint/show a handle |
+| `>share <label>` | Publish under a friendly handle, e.g. `>share payments` |
+| `>share --write <label>` | Publish with **write access** (file edits); read-only otherwise |
+| `>share --dangerously-allow-bash <label>` | Write **plus shell commands** (for real PDFs/docx) — trusted people only |
+| `>share --dangerously-skip-permissions <label>` | **Full access**: any tool/MCP (web, browser, shell) with no prompts — needs `[claude] allow_skip_permissions`; fully-trusted only |
+| `>share --read <label>` | Downgrade a handle back to read-only |
+| `>share status` | Show this session's handle, if any |
+| `>share off` | Stop sharing (revoke the handle) |
+
+Access is **per handle** and escalates **read ⊂ write ⊂ bash ⊂ all**: read-only
+by default, `--write` adds file edits (but still **never** `Bash`),
+`--dangerously-allow-bash` additionally allows shell commands, and
+`--dangerously-skip-permissions` (the **all** level) drops every restriction so
+the fork can use any tool or MCP server (web, the browser, shell) with no
+prompts. The **all** level is gated: it does nothing unless the owner also sets
+`[claude] allow_skip_permissions = true` (double opt-in), or the daemon refuses
+the turn. Re-sharing without a flag keeps the current level. `agent-tunnel
+published` tags writable handles with ✍️, bash with 💥, and full with 🚨.
+
+Re-sharing **with** a level flag changes a **live** thread's access on its next
+message (same fork, full context kept), not just new threads: the daemon
+re-reads the handle's access each turn. So `>share --write payments` upgrades an
+in-flight read-only conversation, and `>share --read payments` pulls it back,
+with no need to close the thread (`!done`) and reopen it. Upgrading to **all**
+still honors the gate: without `allow_skip_permissions` the next turn is refused
+rather than silently granted.
+
+A labeled handle also makes the chat thread and the tmux window readable
+(`payments-…` instead of a cryptic id). Colleagues end a conversation with
+`!done` in their thread; that tears the fork down immediately.
+
+## Sharing files both ways (attachments)
+
+A thread can move files in both directions — hand the expert a document, get a
+generated deliverable back.
+
+**Inbound — a colleague attaches a file (any handle).** Drop a PDF, image,
+CSV, or markdown file onto a message (with or without text) and the agent reads
+it: the bot saves it to a contained per-thread folder and points the fork's
+`Read` tool at it. Works for every handle, since reading is always allowed.
+Per-file size and count caps apply (`limits.max_attachment_mb` /
+`max_attachments`); anything over is skipped with a note.
+
+**Office files** (`.docx` / `.pptx` / `.xlsx`) can't be opened by `Read`
+directly, so they're **best-effort auto-converted** — to PDF if LibreOffice is
+on the host (highest fidelity), otherwise to Markdown (pandoc) or text. It's
+purely opportunistic: nothing needs installing, and if no converter is present
+the bot just asks the colleague to send a PDF. Toggle with `[attachments]
+convert = "auto" | "off"`. **PDF is the universal "attach this and it works"
+format** — it needs no converter and `Read` renders its pages visually.
+
+**Outbound — the agent hands a file back (write/bash handles).** A
+write-or-bash fork is told to drop anything it wants to deliver into an
+**outbox** inside the project — `.agent-tunnel-out/` — and the bot posts
+whatever appears there back into the thread as attachments. That folder carries
+a `.gitignore` of `*`, so deliverables never show up in your `git status`.
+
+<Aside type="note">
+Without shell access a fork can only deliver what it can write directly —
+Markdown, CSV, text, code, HTML. To get a real **PDF or .docx** (e.g. built
+with pandoc), publish the handle with `>share --dangerously-allow-bash`, which
+also lets that fork run shell commands. Read-only handles produce nothing
+outbound (they can't write).
+</Aside>
+
+## Multiple Claude config dirs (e.g. work vs personal)
+
+If you run separate `CLAUDE_CONFIG_DIR`s — say `~/.claude` for personal and
+`~/.claude-rja` for work — agent-tunnel handles it **automatically**: `>share`
+detects which config dir the session lives under (from its transcript path),
+and the daemon forks each session under *that* config dir. So a work session
+forks with your work config and account, a personal one with your personal —
+nothing to configure, even though the daemon itself runs under one of them.
+`agent-tunnel published` tags each handle with its config dir
+(`[.claude-rja]` vs `[.claude]`) so you can tell them apart at a glance.
+
+<Aside type="note">
+**First-time folders:** before forking, the tmux backend pre-trusts the shared
+folder in the right config dir, so you don't hit Claude's "Do you trust this
+folder?" dialog (which would otherwise block the fork). Disable with
+`[claude] auto_trust = false`.
+</Aside>
 
 ## The HTTP front-end (for programs)
 
@@ -411,8 +419,8 @@ curl -s -X POST localhost:8766/ask \
 - `metadata` (optional) is a flat object of strings kept with the turn in the
   turn log (below); the fork does not see it.
 - Forks made over HTTP are **read-only whatever the handle's access** (a
-  `>share --write` or `--bash` handle answers with read tools here), because
-  the caller picks the handle. Custom `[claude] allowed_tools` and
+  `>share --write` or `--dangerously-allow-bash` handle answers with read tools
+  here), because the caller picks the handle. Custom `[claude] allowed_tools` and
   `disallowed_tools` do not widen them either, permission flags in
   `headless_extra_args`/`tmux_extra_args` are dropped for these forks, they
   run with `--permission-mode dontAsk` and `--strict-mcp-config` whatever the
@@ -426,9 +434,9 @@ curl -s -X POST localhost:8766/ask \
 
 It binds to loopback. To reach it from elsewhere put a tunnel in front (a
 Tailscale Funnel, a Cloudflare Tunnel) and keep the token secret; the caller
-should add its own access control for its users. The reference caller is the
-Jev wiki's `/api/ask` Pages Function, which verifies a Cloudflare Access
-identity before forwarding.
+should add its own access control for its users. For example, a docs site can
+call it from a server function that checks who is signed in before forwarding
+the question.
 
 ### Keeping a log of answered turns
 
@@ -488,7 +496,7 @@ then `d`.
 
 ## Resuming a fork (pick up colleague context)
 
-A fork keeps its JSONL transcript after the tmux window is reaped — so the
+A fork keeps its transcript file after the fork itself is shut down, so the
 **extra context your colleagues built up lives on**, and you can continue it
 yourself. The catch: a fork copies the *original* session's name, so multiple
 forks show the **same name** in Claude's `/resume` picker and you can't tell
@@ -518,8 +526,8 @@ The **turn count** is your "how much context" signal. `resume` runs
 personal), so you land in the right session — no `/resume` name ambiguity.
 
 <Aside type="caution">
-Prefer resuming forks that are **idle/reaped**. If you resume a fork whose
-tmux window is still live and a colleague asks in that thread at the same
+Prefer resuming forks that are idle or **reaped** (shut down). If you resume a
+fork whose tmux window is still live and a colleague asks in that thread at the same
 moment, both sessions write to the same transcript (interleaving). Once the
 window is reaped, it's completely safe.
 </Aside>

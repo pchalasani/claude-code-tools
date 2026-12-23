@@ -1,17 +1,25 @@
 ---
-title: "Command Reference"
+title: "tmux-cli Command Reference"
+description: >
+  Every tmux-cli command and its options, for controlling programs in tmux
+  panes from Claude Code or a script.
 ---
 
-Complete reference for all `tmux-cli` commands.
+This page lists the commands of [`tmux-cli`](../), the tool that lets Claude
+Code, or any other command-line agent, control programs in tmux panes. Run
+inside tmux, it works in **local mode**, on the panes of your current window.
+Run outside tmux, it works in **remote mode**, on the windows of a separate
+tmux session that it manages.
 
 ## Target Identification
 
-In local mode, panes can be specified in two ways:
+In local mode, panes can be specified in three ways:
 
 - **Pane number only** -- e.g. `2` (refers to pane 2 in
   the current window).
 - **Full format** -- `session:window.pane`, e.g.
   `myapp:1.2` (for any pane in any session).
+- **tmux pane ID** -- e.g. `%12`.
 
 In remote mode, `launch` returns a window target such as
 `remote-cli-session:1`. Pass that returned target as `--pane` for subsequent
@@ -71,7 +79,8 @@ tmux-cli capture --pane=PANE_ID
 
 ### list_panes
 
-List all panes in the current window.
+List all panes in the current window (local mode) or all
+windows in the managed session (remote mode).
 
 ```bash
 tmux-cli list_panes
@@ -80,7 +89,9 @@ tmux-cli list_panes
 
 ### status
 
-Show current tmux status and all panes.
+Show your current tmux location and all panes in the
+window; `*` marks the active pane. In remote mode it
+prints only the name of the managed session.
 
 ```bash
 tmux-cli status
@@ -98,15 +109,16 @@ Panes in current window:
 
 ### kill
 
-Kill a pane.
+Kill a pane (local mode) or a window (remote mode).
 
 ```bash
 tmux-cli kill --pane=PANE_ID
 ```
 
 :::note
-You cannot kill your own pane -- this safety guard
-prevents accidentally terminating your session.
+In local mode, `kill` refuses the pane it runs in and
+exits with an error, so an agent cannot end its own
+session by mistake.
 :::
 
 ### interrupt
@@ -140,7 +152,7 @@ Options:
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--idle-time` | `2.0` | Seconds of silence before idle |
-| `--timeout` | `30` | Max seconds to wait |
+| `--timeout` | none | Max seconds to wait; without it, waits as long as needed |
 
 ```bash
 # Custom idle time and timeout
@@ -210,7 +222,7 @@ tmux-cli help
 ## Remote Mode Commands
 
 These commands are only available when running **outside
-tmux**:
+tmux**.
 
 The managed session is created by `launch` when needed. `status`,
 `list_panes`, and `list_windows` do not create it. You can address an
@@ -254,6 +266,4 @@ tmux-cli list_windows
   (`myapp:1.2`) or just indices (`1`, `2`).
 - In remote mode, bare numbers (`0`, `1`) are managed window indices; `launch`
   returns `session:window_index` (for example, `remote-cli-session:1`).
-- The tool prevents you from killing your own
-  pane/window to avoid accidentally terminating your
-  session.
+- In local mode, `kill` refuses to kill your own pane.

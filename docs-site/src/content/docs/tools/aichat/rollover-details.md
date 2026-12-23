@@ -1,10 +1,16 @@
 ---
 title: "Rollover Details"
+description: >-
+  How aichat rollover hands work from a full Claude Code or Codex session to a
+  fresh one that links back to its parents.
 ---
 
-This page is a deep dive into how the **rollover**
-resume strategy works. For a higher-level overview,
-see the [Resume](../resume/) page.
+`aichat rollover` is a command that hands work from a
+Claude Code or Codex session to a fresh session, which
+keeps links back to the earlier ones. This page explains
+how it works, and how those links (the *lineage*) are
+stored. To choose between rollover and the other ways to
+continue a session, see [Resume](../resume/).
 
 :::note[Installation]
 Part of the `claude-code-tools` package.
@@ -14,8 +20,8 @@ installation.
 
 ## How rollover works
 
-Rollover creates a fresh session with full context
-available while preserving the entire history chain.
+Rollover creates a fresh session and leaves the old ones
+untouched, so the agent can still read them.
 Here is the step-by-step flow:
 
 ```
@@ -39,20 +45,18 @@ Here is the step-by-step flow:
   │  2. BUILD PROMPT                       │
   │     - Chronological list of all        │
   │       ancestor session files           │
-  │     - Instructions to extract context  │
-  │     - Optional: work summary from      │
-  │       another agent                    │
+  │     - Context rollover only:           │
+  │       instructions to extract context  │
   └────────────────────────────────────────┘
               |
               v
   ┌────────────────────────────────────────┐
   │  3. CREATE NEW SESSION (jkl012)        │
-  │     - Work summary already in prompt,  │
-  │       OR                               │
-  │     - User asks agent to recover       │
-  │       specific parts of prior work     │
-  │       (using session-search skill or   │
-  │       session-searcher sub-agent)      │
+  │     Runs headless with that prompt.    │
+  │     - Quick: agent waits for you       │
+  │     - Context: agent reads the old     │
+  │       sessions and states where the    │
+  │       work stands                      │
   └────────────────────────────────────────┘
               |
               v
@@ -83,8 +87,8 @@ Here is the step-by-step flow:
 ## The result: a linked chain
 
 After rollover, sessions form a linked list. Each
-child points back to its parent via
-`continue_metadata.parent_session_file`:
+child points back to its parent
+([see below](#parent-pointers)):
 
 ```
 abc123.jsonl <-- def456.jsonl <-- ghi789.jsonl <-- jkl012.jsonl
@@ -94,49 +98,45 @@ abc123.jsonl <-- def456.jsonl <-- ghi789.jsonl <-- jkl012.jsonl
      Agent can read any ancestor on demand
 ```
 
-The agent can traverse this chain to find any prior
-context. It does this using the `session-search`
-skill or the `session-searcher` sub-agent (both
-available via the `aichat`
+The agent can follow this chain to find any prior
+context, by reading the files itself or with the
+`session-search` skill or the `session-searcher`
+sub-agent (both available via the `aichat`
 [plugin](../../../getting-started/plugins/)).
 
 ## Lineage injection
 
-When a rollover session is created, two types of
-lineage information are injected:
+Derived sessions get up to two kinds of lineage text:
 
 ### Session lineage
 
 A chronological listing of all ancestor sessions is
-injected into the first user message of the new
-session. This gives the agent immediate visibility
+injected into the first user message of a rolled-over
+or trimmed session. This gives the agent immediate visibility
 into the full history chain:
 
 - Which sessions came before
 - The file path of each ancestor
-- When each session was created
+- Whether each one was trimmed or rolled over
 
 ### Truncated-message pointers
 
 When using **trim** or **smart-trim** (rather than
-rollover), each truncated message carries a pointer
-to the specific message index in the parent session.
-This means full details can always be looked up if
-needed:
+rollover), each truncated message carries a pointer to
+its line in the parent session file. This means full
+details can always be looked up if needed. A truncated
+tool result ends like this:
 
-```json
-{
-  "truncated": true,
-  "original_session": "/path/to/parent.jsonl",
-  "original_index": 42
-}
+```text
+[...truncated - original content was 12,345 characters,
+showing first 500. See line 42 of /path/to/parent.jsonl
+for full content]
 ```
 
-## Parent pointers (`continue_metadata`)
+## Parent pointers
 
-Every derived session (whether trimmed or rolled
-over) carries a `continue_metadata` block as the
-first line of its JSONL file:
+Every rolled-over session carries a `continue_metadata`
+block in the first line of its JSONL file:
 
 ```json
 {
@@ -148,16 +148,23 @@ first line of its JSONL file:
 }
 ```
 
+A trimmed session carries a `trim_metadata` block
+instead, whose `parent_file` field names the parent.
+
 This metadata is used by:
 
 - `aichat lineage` to trace the full chain
 - `aichat find-original` to find the root session
-- `aichat find-derived` to find children of a session
+- `aichat find-derived` to find sessions trimmed from a
+  given one (it does not list rollovers)
 - The search index to understand session relationships
 
 ## Quick vs. context rollover
 
-There are two rollover modes:
+There are two rollover modes. `aichat rollover` with no
+options opens a menu where you pick one. The options
+below skip that menu, though you may still be asked
+which agent should take over.
 
 ### Quick rollover
 
@@ -179,15 +186,16 @@ context the agent retrieves.
 ### Context rollover
 
 ```bash
-aichat rollover abc123
+aichat rollover abc123  # then pick Resume with Context Recovery
 ```
 
-Before starting the new session, a headless agent
-reads the parent session and extracts a work summary.
-This summary is injected into the new session's first
-message so the agent has immediate context.
+The new session first runs headless: its agent uses
+sub-agents to read the earlier sessions and states what
+was being worked on and where it stands. The session then
+opens interactively with that context already in it.
 
-You can customize what gets extracted:
+You can customize what gets extracted. This starts a
+context rollover directly:
 
 ```bash
 aichat rollover abc123 \

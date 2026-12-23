@@ -1,141 +1,49 @@
 ---
 title: "aichat — Session Management"
+description: >-
+  A command-line tool for finding, continuing, trimming and moving Claude Code
+  and Codex sessions.
 ---
 
-
-`aichat` is your unified CLI command-group for managing
-Claude Code and Codex sessions. It provides session
-continuation with better control than compaction alone,
-and fast full-text search across all your sessions.
+`aichat` is a command-line tool for working with your saved Claude Code and
+Codex sessions: search them, continue them, trim them, and move them around.
+Use it when a session is running out of context, or when you want to find and
+pick up work from an older one.
 
 :::note[Installation]
 Part of the `claude-code-tools` package.
-See [Quick Start](../../../getting-started/) for
+See [Quick Start](../../getting-started/) for
 installation.
 :::
 
-<details>
-<summary><strong>Why I built this</strong></summary>
+## What it does
 
-This section explains the thought process and motivation
-behind `aichat`. Knowing the "why" helps understand what
-the command-group does and why it might be useful.
+A *session* is one saved conversation, stored on disk as a JSONL file (one JSON
+record per line). `aichat` has two main uses:
 
-#### Compaction limits your active context
+1. **Resume with lineage** -- Continue a session when its context fills up, by
+   trimming it or by handing the work to a fresh session. The new session keeps
+   a *lineage*: links back to the sessions it came from, so the agent can look
+   up details. See [Resume](./resume/), and
+   [Rollover Details](./rollover-details/) for how the hand-off works.
 
-Session compaction preserves the full conversation history
-in the session file on disk, but replaces it with a
-**lossy summary** in the active API context. The agent
-can no longer recall details that didn't make it into the
-summary -- unless it explicitly reads the session file.
-A typical scenario: you are at 90% context usage and wish
-you could go a bit longer to finish the current work-phase.
+2. **Search** -- *Full-text search* across your sessions, with a terminal UI
+   (TUI) for you and JSONL output (`--json`) for agents. Claude Code's built-in
+   search is not full-text; it only searches session titles. See
+   [Search](./search/), which needs a separately installed search engine.
 
-> I wish I could **truncate** some long tool results
-> (e.g. file reads or API results) or older assistant
-> messages and clear out some context to continue my work.
+The other pages cover:
 
-This led to the `aichat trim` utility, which provides two
-variants:
-
-- A "blind" **trim** mode that truncates all tool-results
-  longer than a threshold (default 500 chars), and
-  optionally all-but-recent assistant messages -- all
-  user-configurable. This can free up 40-60% context.
-  `--keep-last N` (or `-k N`) keeps the last N **user turns**
-  untrimmed: each user prompt plus all following assistant,
-  thinking, tool-call and tool-result records, until the next
-  prompt. Earlier turns follow the normal trim rules. This
-  applies to Claude and Codex trim, including `trim-in-place`
-  for Claude; rollover is unchanged.
-
-- A **smart-trim** mode that uses a headless Claude/Codex
-  agent to determine which messages can be safely
-  truncated in order to continue the current work.
-
-Both modes *clone* the current session before truncation,
-and inject two types of *lineage*:
-
-- *Session-lineage* is injected into the first user
-  message: a chronological listing of sessions from which
-  the current session was derived.
-- Each truncated message also carries a pointer to the
-  specific message index in the parent session so full
-  details can always be looked up.
-
-#### A cleaner alternative: start new session with lineage
-
-Session trimming can be a quick way to clear out context,
-but after a couple of trims it does not yield as much
-benefit. The lineage-injection led to a different idea:
-
-> Create a fresh session, inject parent-session lineage
-> into the first user message, along with instructions to
-> extract context of the latest task from the parent
-> session.
-
-This is the idea behind the `aichat rollover`
-functionality, which is the variant used most frequently
--- instead of first trimming a session. The new session
-starts quickly and the agent can extract needed context
-(usually from the latest chat session shown in the
-lineage).
-
-#### A hook to simplify continuing work from a session
-
-To make it seamless to pick any of the above continuation
-modes from within a Claude Code session, a
-`UserPromptSubmit` hook (via the `aichat` plugin) is
-triggered when you type `>resume` (or `>continue` or
-`>handoff`). The hook copies the current session id into
-the clipboard and shows instructions to run
-`aichat resume <pasted-session-id>`.
-
-#### Fast full-text search for humans and agents
-
-The above session resumption methods are useful to
-continue from the *current* session, but often you want
-to continue work from an *older* session. This is why
-fast full-text search was added:
-
-> Super-fast Rust/Tantivy-based full-text search of all
-> sessions across Claude Code and Codex CLI, with a
-> pleasant TUI for humans, and a CLI mode for agents to
-> find past work.
-
-Users can launch the search TUI using `aichat search`,
-and agents can run `aichat search --json` to get results
-in JSONL format for quick analysis and filtering with
-`jq`.
-
----
-
-> The Rust/Tantivy-based search TUI was inspired by
-> [zippoxer/recall](https://github.com/zippoxer/recall).
-> See also
-> [clicodelog](https://github.com/monk1337/clicodelog)
-> for a browsable HTML view of sessions.
-
-</details>
-
-## Overview
-
-`aichat` is your unified CLI command-group for managing
-Claude Code and Codex sessions. Two main capabilities
-are available:
-
-1. **Resume with lineage** -- Continue sessions when
-   context fills up, preserving links to parent sessions
-   with on-demand context recovery. See the
-   [Resume](./resume/) page for details.
-
-2. **Search** -- *Full-text search* across all sessions
-   with a fast Rust/Tantivy-based TUI for humans, and
-   CLI (with `--json` flag for JSONL output) for Codex
-   or Claude (sub) Agent to search for past work. Note
-   that Claude Code's built-in search is not full-text;
-   it only searches the ad-hoc session titles. See the
-   [Search](./search/) page for details.
+- [Port](./port/) -- turn a Codex session into a Claude Code session, or the
+  reverse, or switch a Codex session to another model provider.
+- [Move Account](./move-account/) -- move a session between two config
+  directories of the same agent, such as personal and work.
+- [Resolve](./resolve/) -- how commands find a session from a name, ID or
+  fragment.
+- [Session Actions](./actions/) -- the action menu, plus export and
+  moving a session to another project.
+- [Agent Access](./agent-access/) -- how agents search past sessions, and the
+  full list of subcommands.
 
 ## Example Commands
 
@@ -150,7 +58,7 @@ aichat resume
 # Find sessions by keyword (human TUI)
 aichat search "topic"
 
-# Fast full-text search with JSONL output for agents
+# Full-text search with JSONL output for agents
 aichat search "langroid mcp" --json
 ```
 
@@ -202,3 +110,109 @@ holds, and still deletes the session.
 The exception is `aichat move`, which refuses
 paginated sessions (see the
 [Move action](./actions/#move-action)).
+
+## Background
+
+<details>
+<summary><strong>Why I built this</strong></summary>
+
+This section explains the thought process and motivation
+behind `aichat`. Knowing the "why" helps understand what
+the command-group does and why it might be useful.
+
+#### Compaction limits your active context
+
+Session compaction preserves the full conversation history
+in the session file on disk, but replaces it with a
+**lossy summary** in the active API context. The agent
+can no longer recall details that didn't make it into the
+summary -- unless it explicitly reads the session file.
+A typical scenario: you are at 90% context usage and wish
+you could go a bit longer to finish the current work-phase.
+
+> I wish I could **truncate** some long tool results
+> (e.g. file reads or API results) or older assistant
+> messages and clear out some context to continue my work.
+
+This led to the `aichat trim` utility, which provides two
+variants:
+
+- A "blind" **trim** mode that truncates all tool-results
+  longer than a threshold (default 500 chars), and
+  optionally all-but-recent assistant messages -- all
+  user-configurable. This can free up 40-60% context.
+  `--keep-last N` (or `-k N`) keeps the last N **user turns**
+  untrimmed: each user prompt plus all following assistant,
+  thinking, tool-call and tool-result records, until the next
+  prompt. Earlier turns follow the normal trim rules. This
+  applies to Claude and Codex trim, including `trim-in-place`
+  for Claude, but not to rollover.
+
+- A **smart-trim** mode that uses a headless Claude/Codex
+  agent to determine which messages can be safely
+  truncated in order to continue the current work.
+
+Both modes *clone* the current session before truncation,
+and inject two types of *lineage*:
+
+- *Session-lineage* is injected into the first user
+  message: a chronological listing of sessions from which
+  the current session was derived.
+- Each truncated message also carries a pointer to the
+  specific line in the parent session file so full
+  details can always be looked up.
+
+#### A cleaner alternative: start new session with lineage
+
+Session trimming can be a quick way to clear out context,
+but after a couple of trims it does not yield as much
+benefit. The lineage-injection led to a different idea:
+
+> Create a fresh session, inject parent-session lineage
+> into the first user message, along with instructions to
+> extract context of the latest task from the parent
+> session.
+
+This is the idea behind the `aichat rollover`
+functionality, which is the variant used most frequently.
+The new session
+starts quickly and the agent can extract needed context
+(usually from the latest chat session shown in the
+lineage).
+
+#### A hook to simplify continuing work from a session
+
+To make it easy to pick any of the above continuation
+modes from within a Claude Code session, a
+`UserPromptSubmit` hook (via the `aichat` plugin) is
+triggered when you type `>resume` (or `>continue` or
+`>handoff`). The hook copies the current session id into
+the clipboard and shows instructions to run
+`aichat resume <pasted-session-id>`.
+
+#### Fast full-text search for humans and agents
+
+The above session resumption methods are useful to
+continue from the *current* session, but often you want
+to continue work from an *older* session. This is why
+fast full-text search was added:
+
+> Rust/Tantivy-based full-text search of all
+> sessions across Claude Code and Codex CLI, with a
+> TUI for humans, and a CLI mode for agents to
+> find past work.
+
+Users can launch the search TUI using `aichat search`,
+and agents can run `aichat search --json` to get results
+in JSONL format for quick analysis and filtering with
+`jq`.
+
+---
+
+> The Rust/Tantivy-based search TUI was inspired by
+> [zippoxer/recall](https://github.com/zippoxer/recall).
+> See also
+> [clicodelog](https://github.com/monk1337/clicodelog)
+> for a browsable HTML view of sessions.
+
+</details>

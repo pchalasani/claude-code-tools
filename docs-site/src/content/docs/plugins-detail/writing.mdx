@@ -1,10 +1,10 @@
 ---
 title: "Writing Plugin"
 description: >
-  Prose-quality skills for Claude Code and Codex:
-  agent-style rules for formal technical prose, and
-  remove-ai-patterns for de-AI-ing text with a
-  deterministic detector, plus Jev-powered prose checks.
+  A plugin for Claude Code and Codex with three skills for
+  improving prose: agent-style for formal technical writing,
+  remove-ai-patterns for removing AI-writing patterns, and
+  jev-prose for checks with the Jev model.
 ---
 
 import { Tabs, TabItem } from "@astrojs/starlight/components";
@@ -16,10 +16,12 @@ import { Tabs, TabItem } from "@astrojs/starlight/components";
   }
 `}</style>
 
-The `writing` plugin bundles three prose-quality skills and works in both
-Claude Code and Codex. Invoke a skill for an editing pass, or ask the agent to
-use `jev-prose` while writing each paragraph. The original `agent-style` and
-`remove-ai-patterns` skills remain explicit-trigger only.
+The `writing` plugin gives Claude Code and Codex three skills for improving
+prose: one for formal technical writing, one for removing AI-writing patterns,
+and one that checks text with a separate model, Jev. Ask for a skill by name
+for an editing pass, or ask the agent to use `jev-prose` while writing each
+paragraph. The agent does not run `agent-style` or `remove-ai-patterns` unless
+you ask for it.
 
 ## Skills
 
@@ -27,7 +29,7 @@ use `jev-prose` while writing each paragraph. The original `agent-style` and
 |-------|--------------|
 | `agent-style` | 21 literature-backed rules for formal technical prose (papers, design docs, proposals, READMEs, commit messages) |
 | `remove-ai-patterns` | Remove AI-writing patterns ("AI-isms") from text at any register, with voice profiles and a deterministic detector |
-| `jev-prose` | Jev pattern checks and up to three guided revisions |
+| `jev-prose` | Checks text for narrow writing patterns with Jev, a model that answers yes/no questions with a probability, then makes up to three revisions |
 
 ## Installation
 
@@ -70,57 +72,13 @@ shows up.
 </TabItem>
 </Tabs>
 
-The original skills are self-contained; their deterministic detector needs
-Node.js. Jev checks require the separate CLI and backend setup below.
+`agent-style` and `remove-ai-patterns` need no other tools, except that the
+`remove-ai-patterns` detector needs Node.js. `jev-prose` needs its own CLI and
+a model backend; see [Jev feedback while writing](#jev-feedback-while-writing).
 
-## Jev feedback while writing
+## Choosing between agent-style and remove-ai-patterns
 
-Install the CLI from a checkout of this repository:
-
-```bash
-uv tool install ./packages/jev-prose
-jev-prose install-skill --target both
-```
-
-The second command is an alternative to installing the writing plugin: it
-places the same skill in both agents' global skill directories. New sessions
-can use it from any project.
-
-Configure `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`, or use an existing
-sysone account configuration and Wrangler login. Jev uses AI Gateway credit.
-For TypeSafe directly, use `--backend typesafe` and `TYPESAFE_API_KEY`.
-
-```bash
-jev-prose check paragraph.txt --profile general > findings.json
-jev-prose check paper.txt --profile formal --format text
-```
-
-The persistent bank has 118 narrow questions: 95 general, 117 with formal
-preferences, and 118 with the opt-in strict profile. Requests batch questions
-against the same prose. Output includes each probability and rewrite guidance
-for findings at or above the default 0.90 threshold. These are editorial flags,
-not proof of AI authorship or calibrated probabilities of bad writing.
-
-Ask: "Use jev-prose while writing each paragraph; preserve the facts and revise
-up to three times." The skill makes an initial check and at most three revisions,
-checking the last revision too. It stops on clean output, unhelpful or repeated
-feedback, errors, or the limit, and discloses remaining findings. No automatic
-per-keystroke hook is installed. The agent must not invent facts or delete
-necessary qualifications just to get a passing score.
-
-Exit 0 means a complete check with no findings; exit 1 means findings; exit 2
-means failure. Require `ran: true`, `ok: true`, and equal `answered`/`expected`
-counts before treating a result as valid. Inputs are sent to the chosen backend.
-The CLI leaves files unchanged and supports a custom bank and compatible endpoint.
-
-See the [CLI guide][jev-prose] for setup, source attribution, evaluation
-evidence, and limitations.
-
-[jev-prose]: https://github.com/pchalasani/claude-code-tools/tree/main/packages/jev-prose
-
-## Original writing skills
-
-The skills are complementary and deliberately kept apart:
+These two skills do different jobs and are kept apart:
 
 - **agent-style** is a clarity and composition ruleset for *formal*
   technical prose: passive voice, needless words, claim calibration,
@@ -163,7 +121,7 @@ vendored `references/RULES.md`.
 A skill is most useful as the **acceptance criterion** of a larger task:
 the agent keeps editing until the prose gate passes. Pick ONE skill as
 the final gate (interleaving both on the same document churns the same
-sentences, per the two-lanes note above); if you want both to weigh in,
+sentences, as noted above); if you want both to weigh in,
 run one as a single up-front pass and the other as the looping gate.
 Paired with the
 [dynamic-workflow](/claude-code-tools/plugins-detail/dynamic-workflow/)
@@ -248,10 +206,58 @@ returns `document_classification: "UNSCORED"` with no issues, which is a
 refused scan rather than a clean document, so the loop must require a
 scored result and split or trim over-long files.
 
+## Jev feedback while writing
+
+The `jev-prose` skill runs the `jev-prose` command. Install it from GitHub:
+
+```bash
+uv tool install "git+https://github.com/pchalasani/claude-code-tools#subdirectory=packages/jev-prose"
+jev-prose install-skill --target both
+```
+
+The second command is an alternative to installing the writing plugin: it
+places the same skill in both agents' global skill directories. New sessions
+can use it from any project.
+
+By default, Jev runs on Cloudflare Workers AI. Set `CLOUDFLARE_ACCOUNT_ID` and
+`CLOUDFLARE_API_TOKEN`; an existing Wrangler login can supply the token. Jev
+uses Cloudflare AI Gateway credit.
+For TypeSafe directly, use `--backend typesafe` and `TYPESAFE_API_KEY`.
+
+```bash
+jev-prose check paragraph.txt --profile general > findings.json
+jev-prose check paper.txt --profile formal --format text
+```
+
+The persistent bank has 118 narrow questions: 95 general, 117 with formal
+preferences, and 118 with the opt-in strict profile. Requests batch questions
+against the same prose. Output includes each probability and rewrite guidance
+for findings at or above the default 0.90 threshold. These are editorial flags,
+not proof of AI authorship or calibrated probabilities of bad writing.
+
+Ask: "Use jev-prose while writing each paragraph; preserve the facts and revise
+up to three times." The skill makes an initial check and at most three revisions,
+checking the last revision too. It stops on clean output, unhelpful or repeated
+feedback, errors, or the limit, and discloses remaining findings. No automatic
+per-keystroke hook is installed. The agent must not invent facts or delete
+necessary qualifications just to get a passing score.
+
+Exit 0 means a complete check with no findings; exit 1 means findings; exit 2
+means failure. Require `ran: true`, `ok: true`, and equal `answered`/`expected`
+counts before treating a result as valid. Inputs are sent to the chosen backend.
+The CLI leaves files unchanged and supports a custom bank and compatible endpoint.
+
+See the [jev-prose page](/claude-code-tools/tools/jev-prose/) for setup, every
+option, and limitations, and the [package README][jev-prose] for source
+attribution and evaluation evidence.
+
+[jev-prose]: https://github.com/pchalasani/claude-code-tools/tree/main/packages/jev-prose
+
 ## Updating the vendored catalogs
 
-Both skills derive from third-party GitHub repos, and the plugin vendors
-a **pinned snapshot** of each (rule bodies, pattern catalog, detector)
+`agent-style` and `remove-ai-patterns` derive from third-party GitHub
+repos, and the plugin vendors a **pinned snapshot** of each (rule bodies,
+pattern catalog, detector)
 rather than fetching at install or run time. That makes the skills work
 offline and behave identically on every machine. The exact upstream
 commit is recorded next to the vendored content:

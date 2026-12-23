@@ -1,16 +1,20 @@
 ---
 title: "jev-prose — Jev Prose Checks"
 description: >-
-  Check a sentence, paragraph, or short section for narrow editorial patterns
-  with Jev, and get rewrite guidance for each finding.
+  A command-line tool that checks a sentence, paragraph, or short section for
+  specific writing patterns with the Jev model, and gives rewrite guidance.
 ---
 
-`jev-prose` checks a short piece of English prose against a versioned bank of
-narrow editorial questions, such as "Does the prose announce that a fact is
-important to note or worth noting before stating it, where deleting that
-announcement would preserve the information?" Each question goes to Jev, a
-decision model that answers with a probability. Questions at or above a threshold become
-findings, each with rewrite guidance.
+`jev-prose` is a command-line tool that checks a short piece of English prose
+for specific writing patterns, many of them common in AI-written text, and
+gives rewrite guidance for each one it finds. Use it by hand, or let Claude
+Code or Codex run it while writing.
+
+It works from a fixed list of narrow questions, such as "Does the prose announce
+that a fact is important to note or worth noting before stating it, where
+deleting that announcement would preserve the information?" Each question goes
+to Jev, a model that answers yes/no questions with a probability. Questions at
+or above a threshold become findings.
 
 The CLI only reports. It does not rewrite the text, judge whether a person or a
 model wrote it, or check facts. It never edits the input file.
@@ -47,13 +51,14 @@ into reports.
 |---------|------------------|-------------|
 | Jev on Cloudflare Workers AI (default) | no flag, or `--backend cloudflare` | `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` |
 | TypeSafe API | `--backend typesafe` | `TYPESAFE_API_KEY` |
-| Compatible System One server | `--url https://host/v1/systemone` | `JEV_PROSE_API_KEY` (optional) |
+| Another server with the same (System One) API | `--url https://host/v1/systemone` | `JEV_PROSE_API_KEY` (optional) |
 
 For the Cloudflare default, both values have fallbacks:
 
 - **Account ID.** Without `CLOUDFLARE_ACCOUNT_ID`, the CLI reads `account_id`
-  from the `[cloudflare]` section of the sysone config file,
-  `~/.config/sysone/config.toml` (or the path in `SYSONE_CONFIG`). The ID must be
+  from the `[cloudflare]` section of the config file of `sysone`, a separate
+  client for such models, if you use it: `~/.config/sysone/config.toml` (or the
+  path in `SYSONE_CONFIG`). The ID must be
   32 hexadecimal characters.
 - **API token.** Without `CLOUDFLARE_API_TOKEN`, the CLI asks an existing
   Wrangler login for a token (`wrangler auth token`, or `npx wrangler` if it is

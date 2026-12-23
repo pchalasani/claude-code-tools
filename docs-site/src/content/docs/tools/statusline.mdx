@@ -1,31 +1,38 @@
 ---
 title: "Status Line"
+description: >
+  A status line script for Claude Code that shows the
+  model, directory, git state, context usage, and
+  session and weekly limits.
 ---
 
 import { Steps } from '@astrojs/starlight/components';
 
-The Claude Code status line shows live session context
-usage directly in your terminal status bar. It uses a
-powerline-style display with color-coded context
-indicators so you always know how much context remains.
+This is a status line script for Claude Code: a shell
+script that Claude Code runs to draw two lines at the
+bottom of its screen. The first line shows the model,
+directory, git state, and time.
 
-A second line shows **context-window usage** plus --
+The second line shows **context-window usage** plus --
 for Claude.ai Pro/Max subscribers -- your **session
 (5h) and weekly (7d) limit usage**, so you can see how
-close you are to each limit at a glance.
+close you are to each limit.
 
 :::note[Installation]
-Part of the `claude-code-tools` package.
-See [Quick Start](../../getting-started/) for
-installation.
+The script is in the
+[claude-code-tools repository][repo], not in the
+`claude-code-tools` Python package. See [Setup](#setup).
 :::
+
+[repo]: https://github.com/pchalasani/claude-code-tools
 
 ## What It Does
 
 The status line is a shell script
 (`scripts/statusline.sh`) that reads JSON input from
-Claude Code (available since v2.1.6+) and renders a
-compact, color-coded display of up to two lines.
+Claude Code and prints a color-coded display of two
+lines. It needs Claude Code 2.1.6 or later, which
+reports context usage.
 
 ![two-line status line](/claude-code-tools/assets/statusline-limits.png)
 
@@ -90,6 +97,8 @@ attention. Resume immediately.
 1. **Copy the script** to your Claude config directory:
 
    ```bash
+   git clone https://github.com/pchalasani/claude-code-tools
+   cd claude-code-tools
    cp scripts/statusline.sh ~/.claude/
    chmod +x ~/.claude/statusline.sh
    ```
@@ -155,5 +164,6 @@ It then:
    segment whose data is unavailable.
 
 The model segment background is **green** when git is
-clean and **yellow** when there are uncommitted changes,
-giving you a quick visual indicator of repository state.
+clean and **yellow** when tracked files have uncommitted
+changes or the branch is ahead of or behind its upstream.
+Untracked files do not change the color.
