@@ -109,6 +109,8 @@ def test_gemini_tells_look_alike_sessions_apart() -> None:
 
 class _Echo(http.server.BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # the name http.server calls
+        # Unread bytes at close would reset the connection.
+        self.rfile.read(int(self.headers["Content-Length"]))
         key = self.headers["x-goog-api-key"]
         body = {"answers": {"p1": {"error": f"Invalid key {key}"}}}
         self.send_response(200)

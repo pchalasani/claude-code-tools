@@ -191,13 +191,13 @@ def cmd_focus(cfg: Config, args: argparse.Namespace) -> int:
     host = host_named(cfg, card.host)
     try:
         window = rexio.focus(host, card.session_id, card.block_id)
+        if args.app:
+            rexio.show(host, args.app, card.session_id, window)
         if args.type:
             # Only the agent the card is about, not another one started since.
             # --pid pins the agent the person saw, should the card change.
             rexio.type_text(host, card.session_id, card.block_id, args.type,
                             card.app, args.pid or card.owner_pid)
-        if args.app:
-            rexio.show(host, args.app, card.session_id, window)
     except rexio.RexError as e:
         out = {"ran": True, "error": str(e)}
         print(json.dumps(out) if args.json else f"rexpane: {e}")
