@@ -13,8 +13,8 @@ reached installed plugins until now.
   allowed (#268)
 - fix: the uncommitted-changes warning no longer suggests `git restore` (#311)
 - fix: `rm` is found behind wrappers such as `sudo` and `env` (#249)
-- fix: quoted searches and heredoc text that only mention a guarded command
-  are no longer blocked (#198, #248)
+- fix: fewer false alarms when a quoted search or heredoc text only mentions a
+  guarded command (#198, #248)
 - fix: tool names are compared case-insensitively (#197)
 - fix: the hooks run on Python 3.9 (#259)
 
