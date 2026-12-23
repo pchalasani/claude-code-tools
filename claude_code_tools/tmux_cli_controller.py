@@ -556,8 +556,9 @@ class TmuxCLIController:
             # Ask tmux which pane it means: it reads %01 and %+1 as %1.
             meant, code = self._run_tmux_command(
                 ['display-message', '-t', target, '-p', '#{pane_id}'])
-            if code == 0 and meant:
-                target = meant
+            if code != 0 or not meant:
+                raise ValueError(f"Could not find pane: {target}")
+            target = meant
             if current_pane and target == current_pane:
                 raise ValueError("Error: Cannot kill own pane! This would terminate your session.")
         
