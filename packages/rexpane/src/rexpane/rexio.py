@@ -117,6 +117,49 @@ def focus(host: Host, session_id: str, block_id: str) -> str:
     return str(run_lua(host, code).get("window_id") or "")
 
 
+SHOW_LUA = """
+local found
+for _, c in ipairs((rex.call('client.list', {}) or {}).clients or {}) do
+  local info = c.info or {}
+  if info.kind == 'app' and info.label == a.app
+      and c.connection_state == 'connected' then
+    if found then error('two connected Rex apps are called ' .. a.app, 0) end
+    found = c.client_id
+  end
+end
+if not found then
+  error('the Rex app ' .. a.app .. ' is not connected to this host', 0)
+end
+local _, err = rex.call('client.perform', { client_id = found,
+  action = 'session.select', timeout_ms = 5000,
+  args = { session_id = a.session_id, window_id = a.window_id } })
+if err then
+  error('the Rex app could not switch (is Remote Control on in its settings?): '
+    .. tostring(err), 0)
+end
+print(rex.json.encode({ ran = true }))
+"""
+
+
+def show(host: Host, app: str, session_id: str, window_id: str) -> None:
+    """Switch the Rex app named ``app`` to a tab of one of ``host``'s sessions.
+
+    An app's own config file can't do this: its ``session.select`` only finds
+    sessions of the app's own machine. The host the session is on can ask.
+
+    Args:
+        host: The host the session is on; the app must be connected to it.
+        app: The app's label, as ``rex client ls`` shows it.
+        session_id: The session to show.
+        window_id: The tab to show.
+
+    Raises:
+        RexError: If no single such app is connected, or it doesn't switch.
+    """
+    a = lua_value({"app": app, "session_id": session_id, "window_id": window_id})
+    run_lua(host, f"local a = {a}\n" + SHOW_LUA)
+
+
 def lua_string(text: str) -> str:
     """A Lua string literal holding ``text`` byte for byte (UTF-8 kept)."""
     level = ""

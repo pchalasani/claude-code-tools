@@ -191,6 +191,8 @@ def cmd_focus(cfg: Config, args: argparse.Namespace) -> int:
     host = host_named(cfg, card.host)
     try:
         window = rexio.focus(host, card.session_id, card.block_id)
+        if args.app:
+            rexio.show(host, args.app, card.session_id, window)
         if args.type:
             # Only the agent the card is about, not another one started since.
             # --pid pins the agent the person saw, should the card change.
@@ -282,6 +284,9 @@ def parser() -> argparse.ArgumentParser:
                    help="also paste TEXT into the pane, without Return")
     f.add_argument("--pid", type=int, default=0,
                    help="only type if this process is the pane's agent")
+    f.add_argument("--app", metavar="LABEL",
+                   help="also switch the Rex app LABEL (see `rex client ls`) "
+                   "to the pane; it must be connected to the pane's host")
     f.add_argument("--json", action="store_true")
 
     lu = sub.add_parser("lua", help="print or install the Rex key binding")
