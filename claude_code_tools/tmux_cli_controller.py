@@ -187,9 +187,7 @@ class TmuxCLIController:
             
         # If it's already a pane ID (%123), return as is
         if identifier.startswith('%'):
-            # tmux reads %01 as %1.
-            number = identifier[1:]
-            return f"%{int(number)}" if number.isdecimal() else identifier
+            return identifier
             
         # If it's just a number, treat as pane index in current window
         if identifier.isdigit():
@@ -555,6 +553,11 @@ class TmuxCLIController:
         # If using target_pane (a pane we created), it should be safe to kill
         if pane_id is not None:  # Only check when pane_id was explicitly provided
             current_pane = self.get_current_pane()
+            # Ask tmux which pane it means: it reads %01 and %+1 as %1.
+            meant, code = self._run_tmux_command(
+                ['display-message', '-t', target, '-p', '#{pane_id}'])
+            if code == 0 and meant:
+                target = meant
             if current_pane and target == current_pane:
                 raise ValueError("Error: Cannot kill own pane! This would terminate your session.")
         

@@ -38,7 +38,7 @@ def tmux() -> Iterator[Tmux]:
         shutil.rmtree(base, ignore_errors=True)
 
 
-@pytest.mark.parametrize("form", ["id", "padded", "index", "full"])
+@pytest.mark.parametrize("form", ["id", "padded", "signed", "index", "full"])
 @pytest.mark.parametrize("own", [True, False], ids=["own", "other"])
 def test_kill_refuses_only_the_callers_own_pane(
     tmux: Tmux, tmp_path: Path, form: str, own: bool
@@ -51,6 +51,7 @@ def test_kill_refuses_only_the_callers_own_pane(
     target = {
         "id": victim,
         "padded": f"%0{victim[1:]}",
+        "signed": f"%+{victim[1:]}",
         "index": index,
         "full": f"own:{window}.{index}",
     }[form]
