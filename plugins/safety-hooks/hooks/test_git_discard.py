@@ -1,4 +1,6 @@
 """git reset --hard, git clean -f and git restore discard work that git cannot recover."""
+import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -209,6 +211,23 @@ def test_blocks_when_git_option_list_cannot_be_read(monkeypatch):
     assert should_block
     assert reason is not None
     assert "Could not read git's option list" in reason
+
+
+@pytest.mark.parametrize("exit_code", [0, 129])
+def test_reads_git_help_whichever_way_it_exits(
+    exit_code: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`git restore -h` exits 129 in older Git and 0 in Git 2.56."""
+    git = tmp_path / "git"
+    git.write_text(f'#!/bin/sh\n"{shutil.which("git")}" "$@"\nexit {exit_code}\n')
+    git.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    git_checkout_safety_hook._git_options.cache_clear()
+    try:
+        assert not check_git_checkout_command("git restore --staged f")[0]
+        assert check_git_checkout_command("git restore f")[0]
+    finally:
+        git_checkout_safety_hook._git_options.cache_clear()
 
 
 def test_reads_each_option_and_its_value_from_git_help():

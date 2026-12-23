@@ -2,6 +2,11 @@
 
 ## 2026-12-22
 
+### safety-hooks 1.16.1
+
+- fix: with Git 2.56, whose `-h` exits 0 instead of 129, every `git restore`
+  and `git clean` was refused, even `git restore --staged`
+
 ### safety-hooks 1.16.0
 
 The version had not been raised since 1.15.2, so none of these changes
