@@ -187,7 +187,9 @@ class TmuxCLIController:
             
         # If it's already a pane ID (%123), return as is
         if identifier.startswith('%'):
-            return identifier
+            # tmux reads %01 as %1.
+            number = identifier[1:]
+            return f"%{int(number)}" if number.isdecimal() else identifier
             
         # If it's just a number, treat as pane index in current window
         if identifier.isdigit():
@@ -909,8 +911,7 @@ class CLI:
             if pane is not None:  # 0 is a pane
                 resolved_pane = self.controller.resolve_pane_identifier(pane)
                 if not resolved_pane:
-                    print(f"Could not resolve pane identifier: {pane}")
-                    return
+                    raise SystemExit(f"Could not resolve pane identifier: {pane}")
             else:
                 resolved_pane = None
             try:
@@ -918,7 +919,7 @@ class CLI:
                 self.controller.kill_pane(resolved_pane)
                 print("Pane killed")
             except ValueError as e:
-                print(str(e))
+                raise SystemExit(str(e)) from e
         else:
             # Remote mode - kill window
             self.controller.kill_window(window_id=pane)

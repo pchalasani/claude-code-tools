@@ -38,7 +38,7 @@ def tmux() -> Iterator[Tmux]:
         shutil.rmtree(base, ignore_errors=True)
 
 
-@pytest.mark.parametrize("form", ["id", "index", "full"])
+@pytest.mark.parametrize("form", ["id", "padded", "index", "full"])
 @pytest.mark.parametrize("own", [True, False], ids=["own", "other"])
 def test_kill_refuses_only_the_callers_own_pane(
     tmux: Tmux, tmp_path: Path, form: str, own: bool
@@ -48,12 +48,17 @@ def test_kill_refuses_only_the_callers_own_pane(
     victim = caller if own else active
     index = tmux("display-message", "-p", "-t", victim, "#{pane_index}")
     window = tmux("display-message", "-p", "-t", victim, "#{window_index}")
-    target = {"id": victim, "index": index, "full": f"own:{window}.{index}"}[form]
+    target = {
+        "id": victim,
+        "padded": f"%0{victim[1:]}",
+        "index": index,
+        "full": f"own:{window}.{index}",
+    }[form]
     out = tmp_path / "out"
     code = "from claude_code_tools.tmux_cli_controller import main; main()"
     command = shlex.join([sys.executable, "-c", code, "kill", f"--pane={target}"])
     log = shlex.quote(str(out))
-    typed = f"{command} > {log} 2>&1; echo done >> {log}"
+    typed = f"{command} > {log} 2>&1; echo done $? >> {log}"
     tmux("send-keys", "-t", caller, "-l", typed)
     tmux("send-keys", "-t", caller, "Enter")
     deadline = time.monotonic() + 20
@@ -66,7 +71,9 @@ def test_kill_refuses_only_the_callers_own_pane(
     left = tmux("list-panes", "-t", "own", "-F", "#{pane_id}").split()
     if own:
         assert "Cannot kill own pane" in out.read_text()
+        assert "done 1" in out.read_text()
         assert left == [active, caller]
     else:
         assert "Pane killed" in out.read_text()
+        assert "done 0" in out.read_text()
         assert left == [caller]
