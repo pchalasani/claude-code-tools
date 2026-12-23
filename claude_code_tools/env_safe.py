@@ -34,7 +34,7 @@ def parse_env_file(filepath: Path) -> List[Tuple[str, bool]]:
     if not filepath.exists():
         raise FileNotFoundError(f"File not found: {filepath}")
     
-    variables = []
+    variables: dict[str, bool] = {}  # the last assignment of a key wins
     
     with open(filepath, 'r', encoding='utf-8') as f:
         for line_num, line in enumerate(f, 1):
@@ -49,13 +49,13 @@ def parse_env_file(filepath: Path) -> List[Tuple[str, bool]]:
                 key = match.group(1)
                 value = match.group(2).strip()
                 has_value = bool(value and value != '""' and value != "''")
-                variables.append((key, has_value))
+                variables[key] = has_value
             elif '=' in line:
                 # Has = but sets no variable. Its text may be a secret.
                 print(f"Warning: Line {line_num} appears malformed",
                       file=sys.stderr)
     
-    return variables
+    return list(variables.items())
 
 
 def list_keys(filepath: Path, show_status: bool = False) -> None:

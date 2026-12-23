@@ -45,3 +45,11 @@ def test_exported_variables_are_variables(config: Path) -> None:
     """``export KEY=value`` counts as a definition of KEY."""
     assert run(config, "list").stdout.split() == ["EMPTY", "EXPORTED", "PLAIN"]
     assert run(config, "check", "EXPORTED").returncode == 0
+
+
+def test_the_last_assignment_of_a_key_wins(tmp_path: Path) -> None:
+    """As when a shell or dotenv loads the file."""
+    path = tmp_path / "config.txt"
+    path.write_text("export KEY=\nKEY=value\n")
+    assert run(path, "list").stdout.split() == ["KEY"]
+    assert "defined with a value" in run(path, "check", "KEY").stdout
