@@ -20,6 +20,10 @@ from typing import List, Tuple, Optional
 import re
 
 
+# A line that sets a variable, as a shell or dotenv would read it.
+_ASSIGNMENT = re.compile(r"^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
+
+
 def parse_env_file(filepath: Path) -> List[Tuple[str, bool]]:
     """
     Parse a .env file and extract variable names.
@@ -30,7 +34,7 @@ def parse_env_file(filepath: Path) -> List[Tuple[str, bool]]:
     if not filepath.exists():
         raise FileNotFoundError(f"File not found: {filepath}")
     
-    variables = []
+    variables: dict[str, bool] = {}  # the last assignment of a key wins
     
     with open(filepath, 'r', encoding='utf-8') as f:
         for line_num, line in enumerate(f, 1):
@@ -40,18 +44,18 @@ def parse_env_file(filepath: Path) -> List[Tuple[str, bool]]:
                 continue
             
             # Match KEY=value pattern
-            match = re.match(r'^([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$', line)
+            match = _ASSIGNMENT.match(line)
             if match:
                 key = match.group(1)
                 value = match.group(2).strip()
                 has_value = bool(value and value != '""' and value != "''")
-                variables.append((key, has_value))
+                variables[key] = has_value
             elif '=' in line:
-                # Malformed line - has = but doesn't match pattern
-                print(f"Warning: Line {line_num} appears malformed: {line[:50]}...", 
+                # Has = but sets no variable. Its text may be a secret.
+                print(f"Warning: Line {line_num} appears malformed",
                       file=sys.stderr)
     
-    return variables
+    return list(variables.items())
 
 
 def list_keys(filepath: Path, show_status: bool = False) -> None:
@@ -146,7 +150,7 @@ def validate_syntax(filepath: Path) -> None:
                     continue
                 
                 # Check for valid KEY=value pattern
-                if not re.match(r'^[A-Za-z_][A-Za-z0-9_]*\s*=.*$', line):
+                if not _ASSIGNMENT.match(line):
                     if '=' in line:
                         issues.append(f"Line {line_num}: Invalid key format")
                     else:
@@ -180,7 +184,7 @@ Examples:
   env-safe check API_KEY           # Check if API_KEY exists
   env-safe count                   # Count variables
   env-safe validate                # Check syntax
-  env-safe list --file config.env  # Use different file
+  env-safe --file config.env list  # Use different file
 
 This tool is designed to be safe for automated tools like Claude Code,
 preventing accidental exposure of sensitive environment values.
