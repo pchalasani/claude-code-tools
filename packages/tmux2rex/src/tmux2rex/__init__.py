@@ -6,4 +6,6 @@ agent's resume command typed, unsubmitted, at the prompt, and ``start``
 runs chosen queued commands once their tmux copies have exited.
 """
 
-__version__ = "0.1.0"
+from importlib.metadata import version
+
+__version__ = version("tmux2rex")
