@@ -47,7 +47,8 @@ end
 local LOCAL = [[
 unset REX_SERVER REX_SESSION REX_BLOCK REX_CLIENT
 PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin"
-PATH="$PATH:$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current"
+app="$HOME/Library/Application Support/com.superlogical.rex/RexServer"
+PATH="$PATH:$app/Versions/Current/Rex Server.app/Contents/MacOS"
 exec rex --autostart=false do -e '
 local c, cerr = rex.call("client.list", {})
 if not c then error(cerr, 0) end
