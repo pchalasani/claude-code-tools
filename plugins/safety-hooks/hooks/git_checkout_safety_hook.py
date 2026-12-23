@@ -686,7 +686,8 @@ def _git_options(
     except (OSError, subprocess.SubprocessError):
         return None
     usage = f"usage: git {subcommand} "
-    if result.returncode != 129 or not result.stdout.startswith(usage):
+    # `git <subcommand> -h` exits 129; since Git 2.56 or so, 0.
+    if result.returncode not in (0, 129) or not result.stdout.startswith(usage):
         return None
     long_options, short_options = _parse_git_help(result.stdout)
     if not long_options and not short_options:
