@@ -115,6 +115,13 @@ def test_a_relative_path_names_the_same_dangerous_file(header: str) -> None:
     "cat > notes.md <<'EOF'", "cat > README.md <<'EOF'",
     "cat > docs/makefile-guide.md <<'EOF'", "cat > src/cronjobs.md <<'EOF'",
     "tee docs/profile.md <<'EOF'", "cat > ~/notes/today.md <<'EOF'",
+    # A `hooks/` directory and the word "crontab" are ordinary in docs; only
+    # a real git hook name and a real crontab path are dangerous.
+    "cat > docs/hooks/overview.md <<'EOF'", "cat > src/hooks/useThing.ts <<'EOF'",
+    "cat > hooks/readme.md <<'EOF'", "cat > a/hooks/guide.md <<'EOF'",
+    "cat > notes/crontabs.md <<'EOF'", "cat > my-crontab-notes.txt <<'EOF'",
+    "cat > plugins/safety-hooks/README.md <<'EOF'",
+    "cat > docs/fish-shell.md <<'EOF'",
 ])
 def test_an_ordinary_note_is_still_text(header: str) -> None:
     assert "git add -A" not in without_documents(f"{header}\ngit add -A\nEOF")

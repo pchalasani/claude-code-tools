@@ -970,8 +970,13 @@ _RUNS_ONCE_SAVED = re.compile(
     |zprofile|zlogin|bash_aliases|envrc)
     |(?<![\w.-])profile\.d/|(?<![\w.-])config/fish/
     |(?<![\w.-])etc/cron|(?<![\w.-])cron\.[a-z]+/
-    |(?<![\w.-])\.git/hooks\b|(?<![\w.-])hooks/[a-z][a-z-]*\b
-    |(?<![\w.-])crontabs?(?![\w-])
+    |(?<![\w.-])\.git/hooks\b
+    |(?<![\w.-])hooks/(?:applypatch-msg|pre-applypatch|post-applypatch
+    |pre-commit|pre-merge-commit|prepare-commit-msg|commit-msg|post-commit
+    |pre-rebase|post-checkout|post-merge|pre-push|pre-receive|proc-receive
+    |post-receive|post-update|push-to-checkout|pre-auto-gc|post-rewrite
+    |sendemail-validate|reference-transaction|update)(?![\w-])
+    |(?<![\w.-])crontabs?(?:/|$|(?=[\s;|&'"]))
     |(?<![\w./-])(?:GNUmakefile|[Mm]akefile)(?![\w-])
     |(?<![\w.-])(?:systemd|LaunchAgents|LaunchDaemons)/
     """, re.VERBOSE)
