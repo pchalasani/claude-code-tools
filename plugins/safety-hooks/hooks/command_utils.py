@@ -927,9 +927,11 @@ def extract_all_commands(command: str) -> list[str]:
 # itself on `_TEXT_SUBCOMMANDS`.
 _CAN_RUN_TEXT = re.compile(
     r"""(?<![\w-])(?:sh|bash|zsh|dash|ksh|mksh|oksh|pdksh|posh|yash|xonsh
-    |elvish|pwsh|fish|ash|csh|tcsh|busybox|shell
+    |elvish|pwsh|fish|ash|csh|tcsh|busybox|shell|osh|ysh|nu
+    |rbash|rksh|rzsh|rsh
     |eval|source|xargs|parallel|chmod|at|batch
-    |exec|sudo|su|make|python[\d.]*|perl|ruby|node)(?![\w-])
+    |exec|sudo|su|make|python[\d.]*|perl|ruby|node
+    |lua|php|tclsh|deno|bun|julia|osascript|Rscript|npx|uv|uvx)(?![\w-])
     |(?:^|[\s;&|(='"])\.{1,2}[\s/]
     """, re.IGNORECASE | re.VERBOSE)
 
@@ -966,17 +968,20 @@ _LARGEST_COMMAND = 128 * 1024
 # and git runs the hooks in a repository.
 #
 # This NAMES dangerous destinations, so one it does not name reads as inert:
-# `/etc/profile`, a `core.hooksPath` directory, `justfile`, `build.mk`,
 # `.git/config` and `~/.gitconfig` (an `[alias] x = !...`), a workflow file,
-# `~/.claude/settings.json` (this plugin's own wiring), an existing
-# executable on PATH, and any target the hook cannot resolve statically
-# (`cat >> "$RC"`) all still get blanked. Covering those needs an allowlist
-# of destinations known inert, which would refuse far more than it allows --
-# a call for the maintainer, not this fix.
+# `~/.claude/settings.json` (this plugin's own wiring), `.pre-commit-config
+# .yaml`, a `Dockerfile`, `~/.inputrc`, an existing executable on PATH, and
+# any target the hook cannot resolve statically (`cat >> "$RC"`) all still
+# get blanked. Covering those needs an allowlist of destinations known
+# inert, which would refuse far more than it allows -- a call for the
+# maintainer, not this fix.
 #
 # A name here must match however the path is spelled. `cat >> .bashrc` after
-# a `cd` names the same file as `cat >> ~/.bashrc`, and `cd` only reads text,
-# so requiring a leading `/` would let the relative spelling through.
+# a `cd` names the same file as `cat >> ~/.bashrc`, so requiring a leading
+# `/` would let the relative spelling through. (`cd` itself is not provable
+# text -- see `_TEXT_READERS` -- but a path pattern must not rely on that.)
+# The hooks directory likewise carries any prefix, because `core.hooksPath`
+# and husky point git at `githooks/` and `.husky/` rather than `hooks/`.
 _RUNS_ONCE_SAVED = re.compile(
     r"""(?<![\w.-])\.?(?:ba|z|k|c|a|fi)?sh(?:rc|_profile|_login|env|_logout)
     |(?<![\w.-])\.(?:profile|bashrc|zshrc|kshrc|cshrc|tcshrc|zshenv
@@ -986,13 +991,14 @@ _RUNS_ONCE_SAVED = re.compile(
     |(?<![\w.-])etc/cron|(?<![\w.-])cron\.[a-z]+/
     |(?<![\w.-])spool/cron/|(?<![\w.-])cron/tabs/
     |(?<![\w.-])\.git/hooks\b
-    |(?<![\w.-])hooks/(?:applypatch-msg|pre-applypatch|post-applypatch
+    |[\w.-]*(?:hooks|husky)/(?:applypatch-msg|pre-applypatch|post-applypatch
     |pre-commit|pre-merge-commit|prepare-commit-msg|commit-msg|post-commit
     |pre-rebase|post-checkout|post-merge|pre-push|pre-receive|proc-receive
     |post-receive|post-update|push-to-checkout|pre-auto-gc|post-rewrite
     |sendemail-validate|reference-transaction|update)(?![\w-])
     |(?<![\w.-])crontabs?(?:/|$|(?=[\s;|&'"]))
-    |(?<![\w.-])(?:GNUmakefile|[Mm]akefile)(?![\w-])
+    |(?<![\w.-])(?:GNUmakefile|[Mm]akefile)(?![\w-])|\.mk(?![\w-])
+    |(?<![\w.-])\.?[Jj]ustfile(?![\w-])|(?<![\w.-])etc/profile
     |(?<![\w.-])(?:systemd|LaunchAgents|LaunchDaemons)/
     """, re.VERBOSE)
 

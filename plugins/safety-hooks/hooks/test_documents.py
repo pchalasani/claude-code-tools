@@ -169,6 +169,39 @@ def test_a_glob_destination_is_not_provable(destination: str) -> None:
     assert "git add -A" in without_documents(command)
 
 
+# `core.hooksPath` and husky point git at a hooks directory that is not
+# named `hooks/`, so the name list has to match whatever prefix it carries.
+@pytest.mark.parametrize("destination", [
+    ".husky/pre-commit", "githooks/pre-commit", ".githooks/pre-commit",
+    "my-hooks/pre-push", "husky/commit-msg", "hooks/pre-commit",
+    ".git/hooks/pre-commit",
+])
+def test_a_hooks_directory_under_any_name_still_runs(destination: str) -> None:
+    command = f"cat > {destination} <<'EOF'\ngit add -A\nEOF"
+    assert "git add -A" in without_documents(command)
+
+
+# A shell keeps running the saved file under a restricted or renamed
+# spelling, and a build file or an interpreter runs it just as surely.
+@pytest.mark.parametrize("runner", [
+    "'rbash a'", "'rksh a'", "'osh a'", "'ysh a'", "'lua a'", "'php a'",
+    "'tclsh a'", "'deno run a'", "'bun a'", "'osascript a'", "'npx a'",
+])
+def test_another_runner_still_runs_the_saved_file(runner: str) -> None:
+    command = f"cat > a <<'EOF'\ngit add -A\nEOF\ngit -c core.pager={runner} log"
+    assert "git add -A" in without_documents(command)
+
+
+# A build file the next `just` or `make` run reads is as live as a makefile.
+@pytest.mark.parametrize("destination", [
+    "justfile", "Justfile", ".justfile", "build.mk", "mk/all.mk",
+    "/etc/profile",
+])
+def test_a_build_file_is_still_checked(destination: str) -> None:
+    command = f"cat > {destination} <<'EOF'\ngit add -A\nEOF"
+    assert "git add -A" in without_documents(command)
+
+
 # An ordinary note must still go through, or the fix buys nothing.
 @pytest.mark.parametrize("header", [
     "cat > notes.md <<'EOF'", "cat > README.md <<'EOF'",
