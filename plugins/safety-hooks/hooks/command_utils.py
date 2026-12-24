@@ -912,14 +912,28 @@ def extract_all_commands(command: str) -> list[str]:
 
 
 # Anything that could run a document's text, now or after it is saved. A git
-# subcommand that is not known to read text can be an alias that runs its input.
+# subcommand that is not known to read text can be an alias that runs its
+# input; `_only_reads_text` rejects those, with shell-aware tokenization that
+# a regex over the whole line cannot do.
 _CAN_RUN_TEXT = re.compile(
     r"""(?<![\w-])(?:\w*sh|shell|eval|source|xargs|parallel|chmod|at|batch
     |exec|sudo|su|make|python[\d.]*|perl|ruby|node)(?![\w-])
     |(?:^|[\s;&|(])\.{1,2}[\s/]
-    |\bgit\s+(?:-[cC]\s+\S+\s+|-(?![cC]\s)\S+\s+)*
-     (?!(?:commit|commit-tree|tag|notes|apply|hash-object|interpret-trailers)\s)[a-z][\w-]*[^\n;|&]*<<
     """, re.IGNORECASE | re.VERBOSE)
+
+
+# Saving a document to one of these runs it later with nobody executing it:
+# a shell reads its startup files, cron reads a table, make reads a makefile,
+# and git runs the hooks in a repository.
+_RUNS_ONCE_SAVED = re.compile(
+    r"""/\.?(?:ba|z|k|c|a|fi)?sh(?:rc|_profile|_login|env|_logout)
+    |/\.(?:profile|bashrc|zshrc|kshrc|cshrc|tcshrc|zshenv|zprofile|zlogin)
+    |/profile\.d/|/config/fish/|/etc/cron|/cron\.[a-z]+/
+    |(?<![\w.-])\.git/hooks/
+    |(?<![\w./-])crontab(?![\w-])
+    |(?<![\w./-])(?:GNUmakefile|[Mm]akefile)(?![\w-])
+    |/(?:systemd|LaunchAgents|LaunchDaemons)/
+    """, re.VERBOSE)
 
 
 # Programs that only read, store or print their input. Any other program can run
@@ -956,13 +970,16 @@ def _only_reads_text(command: str) -> bool:
 def without_documents(command: str) -> str:
     """Blank heredoc bodies that are only text, such as a commit message.
 
-    Returns the command unchanged when a body has expansions the shell runs, or
-    when any program in the command is not known to treat its input as text.
+    Returns the command unchanged when a body has expansions the shell runs,
+    when it is saved where something runs it later, or when any program in the
+    command is not known to treat its input as text.
     """
     if "<<" not in command:
         return command
     stripped, expanded = strip_heredoc_bodies(command)
     if expanded or _CAN_RUN_TEXT.search(stripped):
+        return command
+    if _RUNS_ONCE_SAVED.search(stripped):
         return command
     if not all(map(_only_reads_text, extract_all_commands(stripped))):
         return command
