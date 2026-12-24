@@ -4,6 +4,7 @@ import os
 import re
 import shlex
 import subprocess
+from functools import lru_cache
 
 from shell_scan import (
     _end_of_balanced,
@@ -929,7 +930,7 @@ _CAN_RUN_TEXT = re.compile(
     |elvish|pwsh|fish|ash|csh|tcsh|busybox|shell
     |eval|source|xargs|parallel|chmod|at|batch
     |exec|sudo|su|make|python[\d.]*|perl|ruby|node)(?![\w-])
-    |(?:^|[\s;&|(])\.{1,2}[\s/]
+    |(?:^|[\s;&|(='"])\.{1,2}[\s/]
     """, re.IGNORECASE | re.VERBOSE)
 
 # Proving that a body is data costs work proportional to the command's
@@ -943,9 +944,15 @@ _CAN_RUN_TEXT = re.compile(
 # The bounds count only what is left to parse once the bodies are blanked, so
 # a long note is unaffected. A hundred heredocs or fifty substitutions in one
 # command is already absurd; the blow-up needs thousands.
+# `_LONGEST_PROVABLE` counts non-blank characters, because a blanked body is
+# still whitespace of its original length and a long note must stay provable.
+# `_LARGEST_COMMAND` bounds the RAW length as well: `extract_all_commands`
+# walks the blanks too, so `cat > f <<'EOF'` with a 2 MB body cost 10s --
+# past the timeout -- while the non-blank count saw 19 characters.
 _MOST_DOCUMENTS = 100
 _MOST_SUBSTITUTIONS = 50
 _LONGEST_PROVABLE = 20_000
+_LARGEST_COMMAND = 128 * 1024
 
 
 # Saving a document to one of these runs it later with nobody executing it:
@@ -967,9 +974,11 @@ _LONGEST_PROVABLE = 20_000
 _RUNS_ONCE_SAVED = re.compile(
     r"""(?<![\w.-])\.?(?:ba|z|k|c|a|fi)?sh(?:rc|_profile|_login|env|_logout)
     |(?<![\w.-])\.(?:profile|bashrc|zshrc|kshrc|cshrc|tcshrc|zshenv
-    |zprofile|zlogin|bash_aliases|envrc)
+    |zprofile|zlogin|zlogout|bash_aliases|bash_completion|envrc)
+    |(?<![\w.-])\.ssh/rc(?![\w-])|(?<![\w.-])bash_completion\.d/
     |(?<![\w.-])profile\.d/|(?<![\w.-])config/fish/
     |(?<![\w.-])etc/cron|(?<![\w.-])cron\.[a-z]+/
+    |(?<![\w.-])spool/cron/|(?<![\w.-])cron/tabs/
     |(?<![\w.-])\.git/hooks\b
     |(?<![\w.-])hooks/(?:applypatch-msg|pre-applypatch|post-applypatch
     |pre-commit|pre-merge-commit|prepare-commit-msg|commit-msg|post-commit
@@ -977,7 +986,7 @@ _RUNS_ONCE_SAVED = re.compile(
     |post-receive|post-update|push-to-checkout|pre-auto-gc|post-rewrite
     |sendemail-validate|reference-transaction|update)(?![\w-])
     |(?<![\w.-])crontabs?(?:/|$|(?=[\s;|&'"]))
-    |(?<![\w./-])(?:GNUmakefile|[Mm]akefile)(?![\w-])
+    |(?<![\w.-])(?:GNUmakefile|[Mm]akefile)(?![\w-])
     |(?<![\w.-])(?:systemd|LaunchAgents|LaunchDaemons)/
     """, re.VERBOSE)
 
@@ -1013,6 +1022,10 @@ def _only_reads_text(command: str) -> bool:
     return index < len(words) and words[index] in _TEXT_SUBCOMMANDS[words[0]]
 
 
+# bash_hook.py runs all three guards in one process and each calls this, so
+# without the cache the proof is paid three times over for one command, which
+# is what took a command just inside every bound past the 10-second timeout.
+@lru_cache(maxsize=16)
 def without_documents(command: str) -> str:
     """Blank heredoc bodies that are only text, such as a commit message.
 
@@ -1029,7 +1042,8 @@ def without_documents(command: str) -> str:
         return command
     # Blanked bodies are still whitespace of the same length, so the bound
     # counts what is left to parse, not what the note weighed.
-    if (stripped.count("<<") > _MOST_DOCUMENTS
+    if (len(stripped) > _LARGEST_COMMAND
+            or stripped.count("<<") > _MOST_DOCUMENTS
             or stripped.count("$(") > _MOST_SUBSTITUTIONS
             or len("".join(stripped.split())) > _LONGEST_PROVABLE):
         return command

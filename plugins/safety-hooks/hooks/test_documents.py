@@ -105,9 +105,27 @@ def test_a_body_saved_where_it_runs_later_is_still_checked(header: str) -> None:
     "cd ~/Library && cat > LaunchAgents/x.plist <<'EOF'",
     "cat > /var/spool/cron/crontabs/root <<'EOF'",
     "cat > ./.bashrc <<'EOF'", "cat > \"$PWD/.bashrc\" <<'EOF'",
+    # A directory prefix must not defeat a name the regex lists.
+    "cat > sub/Makefile <<'EOF'", "cat > /r/Makefile <<'EOF'",
+    "cat > a/b/GNUmakefile <<'EOF'", "cat > ~/proj/Makefile <<'EOF'",
+    # Per-user cron spools outside Debian's crontabs/ directory.
+    "cat > /var/spool/cron/root <<'EOF'",
+    "cat > /usr/lib/cron/tabs/root <<'EOF'",
+    # sshd runs ~/.ssh/rc on every login; bash sources its completion files.
+    "cat >> ~/.ssh/rc <<'EOF'", "cat >> ~/.bash_completion <<'EOF'",
+    "cat > /etc/bash_completion.d/x <<'EOF'",
+    "cat >> ~/.zlogout <<'EOF'",
 ])
 def test_a_relative_path_names_the_same_dangerous_file(header: str) -> None:
     assert "git add -A" in without_documents(f"{header}\ngit add -A\nEOF")
+
+
+# `.` is named in _CAN_RUN_TEXT, but its boundary class omitted the quote, so
+# a pager that sources the saved file slipped past.
+@pytest.mark.parametrize("runner", ["'. a'", '". a"', "'source a'", "'mksh a'"])
+def test_a_quoted_runner_still_runs_the_saved_file(runner: str) -> None:
+    command = f"cat > a <<'EOF'\ngit add -A\nEOF\ngit -c core.pager={runner} log"
+    assert "git add -A" in without_documents(command)
 
 
 # An ordinary note must still go through, or the fix buys nothing.
