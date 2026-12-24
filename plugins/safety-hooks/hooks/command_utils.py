@@ -949,6 +949,12 @@ _CAN_RUN_TEXT = re.compile(
 # `_LARGEST_COMMAND` bounds the RAW length as well: `extract_all_commands`
 # walks the blanks too, so `cat > f <<'EOF'` with a 2 MB body cost 10s --
 # past the timeout -- while the non-blank count saw 19 characters.
+# A command substitution, a backtick, or a glob in a path: each names a
+# program or a destination that is only known once the shell expands it, so
+# the proof cannot see what it would have to check. `$((` is arithmetic rather
+# than a substitution, and strip_heredoc_bodies excludes it for that reason.
+_NOT_SPELLED_OUT = re.compile(r"\$\((?!\()|`|[?*\[]")
+
 _MOST_DOCUMENTS = 100
 _MOST_SUBSTITUTIONS = 50
 _LONGEST_PROVABLE = 20_000
@@ -1042,7 +1048,12 @@ def without_documents(command: str) -> str:
         return command
     # Blanked bodies are still whitespace of the same length, so the bound
     # counts what is left to parse, not what the note weighed.
-    if "$(" in stripped or "`" in stripped:
+    # A runner fetched by a substitution is never spelled, so no list can
+    # name it: `git -c diff.external="$(cat f)" diff` runs the saved body
+    # through the shell. A glob hides a destination the same way -- bash
+    # expands a redirection target, so `cat > ~/.bashr?` truncates
+    # `~/.bashrc` while matching no literal name in `_RUNS_ONCE_SAVED`.
+    if _NOT_SPELLED_OUT.search(stripped):
         return command
     if (len(stripped) > _LARGEST_COMMAND
             or stripped.count("<<") > _MOST_DOCUMENTS

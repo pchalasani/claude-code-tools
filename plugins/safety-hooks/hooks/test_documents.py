@@ -154,6 +154,21 @@ def test_a_quoted_runner_still_runs_the_saved_file(runner: str) -> None:
     assert "git add -A" in without_documents(command)
 
 
+# A glob reaches a dangerous destination without ever spelling it out, so
+# the name the patterns look for is never in the command: `cat > .bashr?`
+# truncates `.bashrc` all the same. A glob anywhere ends the proof.
+@pytest.mark.parametrize("destination", [
+    "~/.bashr?", "~/.zshr?", "~/.ssh/r?", "/etc/cron.?/job",
+    ".git/hook?/pre-commit", ".gi?/hook?/pre-commi?",
+    "~/Library/LaunchAgent?/x.plist",
+    # A glob in a bare filename has no slash to anchor on.
+    "Makefil?", "*rc", "[M]akefile", ".bashr*", "sub/*/Makefile",
+])
+def test_a_glob_destination_is_not_provable(destination: str) -> None:
+    command = f"cat > {destination} <<'EOF'\ngit add -A\nEOF"
+    assert "git add -A" in without_documents(command)
+
+
 # An ordinary note must still go through, or the fix buys nothing.
 @pytest.mark.parametrize("header", [
     "cat > notes.md <<'EOF'", "cat > README.md <<'EOF'",
