@@ -995,7 +995,7 @@ _RUNS_ONCE_SAVED = re.compile(
 # it: `sqlite3` runs a `.shell` line, and `psql` runs a `\!` line.
 _TEXT_READERS = {
     "cat", "tee", "echo", "printf", "grep", "rg", "wc", "head", "tail",
-    "cd", "mkdir", "ls", "true",
+    "mkdir", "ls", "true",
 }
 # Other subcommands can be a git alias or a gh extension, which run anything.
 _TEXT_SUBCOMMANDS = {
@@ -1042,6 +1042,8 @@ def without_documents(command: str) -> str:
         return command
     # Blanked bodies are still whitespace of the same length, so the bound
     # counts what is left to parse, not what the note weighed.
+    if "$(" in stripped or "`" in stripped:
+        return command
     if (len(stripped) > _LARGEST_COMMAND
             or stripped.count("<<") > _MOST_DOCUMENTS
             or stripped.count("$(") > _MOST_SUBSTITUTIONS

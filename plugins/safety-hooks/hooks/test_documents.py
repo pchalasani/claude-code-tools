@@ -120,6 +120,32 @@ def test_a_relative_path_names_the_same_dangerous_file(header: str) -> None:
     assert "git add -A" in without_documents(f"{header}\ngit add -A\nEOF")
 
 
+# A path pattern can only see one token, so `cd <dir> && cat > <basename>`
+# splits a dangerous directory from its file and defeats every one of them.
+@pytest.mark.parametrize("command", [
+    "cd .git && cd hooks && cat > pre-commit <<'EOF'\ngit add -A\nEOF",
+    "cd hooks && cat > pre-commit <<'EOF'\ngit add -A\nEOF",
+    "cd ~/Library/LaunchAgents && cat > x.plist <<'EOF'\ngit add -A\nEOF",
+    "cd /etc/profile.d && cat > x.conf <<'EOF'\ngit add -A\nEOF",
+    "cd /var/spool/cron && cat > root <<'EOF'\ngit add -A\nEOF",
+    "cd ~/.ssh && cat > rc <<'EOF'\ngit add -A\nEOF",
+    "cd /etc/bash_completion.d && cat > x <<'EOF'\ngit add -A\nEOF",
+])
+def test_changing_directory_is_not_provable(command: str) -> None:
+    assert "git add -A" in without_documents(command)
+
+
+# A runner fetched by a substitution is never spelled, so no list can name it.
+@pytest.mark.parametrize("setting", [
+    'diff.external="$(cat f)" diff', 'core.editor="$(cat f)" commit',
+    'core.pager="$(cat f)" log', 'core.pager="`cat f`" show',
+    'core.pager="$(tail -n1 f)" status',
+])
+def test_a_runner_from_a_substitution_is_not_provable(setting: str) -> None:
+    command = f"cat > f <<'EOF'\ngit add -A\nEOF\ngit -c {setting}"
+    assert "git add -A" in without_documents(command)
+
+
 # `.` is named in _CAN_RUN_TEXT, but its boundary class omitted the quote, so
 # a pager that sources the saved file slipped past.
 @pytest.mark.parametrize("runner", ["'. a'", '". a"', "'source a'", "'mksh a'"])
