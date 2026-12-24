@@ -980,6 +980,9 @@ _LARGEST_COMMAND = 128 * 1024
 # a `cd` names the same file as `cat >> ~/.bashrc`, so requiring a leading
 # `/` would let the relative spelling through. (`cd` itself is not provable
 # text -- see `_TEXT_READERS` -- but a path pattern must not rely on that.)
+# The match is case-insensitive, because the filesystem often is: on macOS
+# `.Husky/pre-commit` IS `.husky/pre-commit`, and git runs it all the same.
+#
 # The hooks directory likewise carries any prefix, because `core.hooksPath`
 # and husky point git at `githooks/` and `.husky/` rather than `hooks/`. It
 # needs no wildcard to do that: `githooks/` CONTAINS `hooks/`, and a leading
@@ -1001,10 +1004,10 @@ _RUNS_ONCE_SAVED = re.compile(
     |post-receive|post-update|push-to-checkout|pre-auto-gc|post-rewrite
     |sendemail-validate|reference-transaction|update)(?![\w-])
     |(?<![\w.-])crontabs?(?:/|$|(?=[\s;|&'"]))
-    |(?<![\w.-])(?:GNUmakefile|[Mm]akefile)(?![\w-])|\.mk(?![\w-])
-    |(?<![\w.-])\.?[Jj]ustfile(?![\w-])|(?<![\w.-])etc/profile
+    |(?<![\w.-])(?:GNUmakefile|makefile)(?![\w.-])|\.mk(?![\w.-])
+    |(?<![\w.-])\.?justfile(?![\w.-])|(?<![\w.-])etc/profile(?![\w.-])
     |(?<![\w.-])(?:systemd|LaunchAgents|LaunchDaemons)/
-    """, re.VERBOSE)
+    """, re.IGNORECASE | re.VERBOSE)
 
 
 # Programs that only read, store or print their input. Any other program can run

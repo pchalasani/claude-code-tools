@@ -202,6 +202,29 @@ def test_a_build_file_is_still_checked(destination: str) -> None:
     assert "git add -A" in without_documents(command)
 
 
+# The filesystem is often case-insensitive: on macOS `.Husky/pre-commit`
+# IS `.husky/pre-commit`, and git runs it on the next commit regardless.
+@pytest.mark.parametrize("destination", [
+    ".Husky/pre-commit", "HOOKS/pre-commit", "GitHooks/pre-commit",
+    "JUSTFILE", "Justfile", "MAKEFILE", "~/.BASHRC", "BUILD.MK",
+])
+def test_a_destination_in_another_case_is_still_checked(
+    destination: str,
+) -> None:
+    command = f"cat > {destination} <<'EOF'\ngit add -A\nEOF"
+    assert "git add -A" in without_documents(command)
+
+
+# A destination name needs a trailing boundary, or a note whose path merely
+# starts with one is refused: `docs/etc/profile-guide.md` is a document.
+@pytest.mark.parametrize("header", [
+    "cat > docs/justfile.md <<'EOF'", "cat > docs/etc/profile-guide.md <<'EOF'",
+    "cat > notes/a.mk.md <<'EOF'", "cat > docs/makefile.md <<'EOF'",
+])
+def test_a_note_named_after_a_destination_is_still_text(header: str) -> None:
+    assert "git add -A" not in without_documents(f"{header}\ngit add -A\nEOF")
+
+
 # An ordinary note must still go through, or the fix buys nothing.
 @pytest.mark.parametrize("header", [
     "cat > notes.md <<'EOF'", "cat > README.md <<'EOF'",
