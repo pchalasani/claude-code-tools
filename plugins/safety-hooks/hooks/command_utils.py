@@ -1004,8 +1004,8 @@ _RUNS_ONCE_SAVED = re.compile(
     |post-receive|post-update|push-to-checkout|pre-auto-gc|post-rewrite
     |sendemail-validate|reference-transaction|update)(?![\w-])
     |(?<![\w.-])crontabs?(?:/|$|(?=[\s;|&'"]))
-    |(?<![\w.-])(?:GNUmakefile|makefile)(?![\w.-])|\.mk(?![\w.-])
-    |(?<![\w.-])\.?justfile(?![\w.-])|(?<![\w.-])etc/profile(?![\w.-])
+    |(?<![\w.-])(?:GNUmakefile|makefile)(?![\w-])|\.mk(?![\w-])
+    |(?<![\w.-])\.?justfile(?![\w-])|(?<![\w.-])etc/profile(?![\w-])
     |(?<![\w.-])(?:systemd|LaunchAgents|LaunchDaemons)/
     """, re.IGNORECASE | re.VERBOSE)
 

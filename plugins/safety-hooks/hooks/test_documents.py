@@ -215,11 +215,29 @@ def test_a_destination_in_another_case_is_still_checked(
     assert "git add -A" in without_documents(command)
 
 
-# A destination name needs a trailing boundary, or a note whose path merely
-# starts with one is refused: `docs/etc/profile-guide.md` is a document.
+# A DOT after a destination name must not end the match. `Makefile.local`
+# is what `-include Makefile.local` reads, `Makefile.am` and `Makefile.in`
+# BECOME the makefile that make runs, and `/etc/profile.local` is sourced
+# by `/etc/profile`. Letting a trailing `.` through traded a false deny for
+# a false allow, which is the wrong direction for a safety net.
+@pytest.mark.parametrize("destination", [
+    "Makefile.local", "Makefile.am", "Makefile.in", "Makefile.PL",
+    "GNUmakefile.am", "build.mk.local", "rules.mk.in", "justfile.local",
+    "/etc/profile.local",
+])
+def test_a_suffixed_build_file_is_still_checked(destination: str) -> None:
+    command = f"cat > {destination} <<'EOF'\ngit add -A\nEOF"
+    assert "git add -A" in without_documents(command)
+
+
+# The cost of that is a note NAMED after a destination. `docs/makefile.md`
+# and `docs/justfile.md` are documents and are refused anyway -- a false
+# deny, so safe. A hyphen still ends the name, which is why
+# `docs/makefile-guide.md` and `docs/etc/profile-guide.md` go through.
 @pytest.mark.parametrize("header", [
-    "cat > docs/justfile.md <<'EOF'", "cat > docs/etc/profile-guide.md <<'EOF'",
-    "cat > notes/a.mk.md <<'EOF'", "cat > docs/makefile.md <<'EOF'",
+    "cat > docs/etc/profile-guide.md <<'EOF'",
+    "cat > docs/makefile-guide.md <<'EOF'",
+    "cat > docs/just-recipes.md <<'EOF'",
 ])
 def test_a_note_named_after_a_destination_is_still_text(header: str) -> None:
     assert "git add -A" not in without_documents(f"{header}\ngit add -A\nEOF")
