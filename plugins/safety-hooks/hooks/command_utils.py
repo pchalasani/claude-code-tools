@@ -981,7 +981,11 @@ _LARGEST_COMMAND = 128 * 1024
 # `/` would let the relative spelling through. (`cd` itself is not provable
 # text -- see `_TEXT_READERS` -- but a path pattern must not rely on that.)
 # The hooks directory likewise carries any prefix, because `core.hooksPath`
-# and husky point git at `githooks/` and `.husky/` rather than `hooks/`.
+# and husky point git at `githooks/` and `.husky/` rather than `hooks/`. It
+# needs no wildcard to do that: `githooks/` CONTAINS `hooks/`, and a leading
+# `[\w.-]*` would only reintroduce defect 2's backtracking -- 3.2 s on 50 KB
+# of word characters, 51 s on 200 KB, which is past the 10-second timeout
+# because this check runs before the size bound below.
 _RUNS_ONCE_SAVED = re.compile(
     r"""(?<![\w.-])\.?(?:ba|z|k|c|a|fi)?sh(?:rc|_profile|_login|env|_logout)
     |(?<![\w.-])\.(?:profile|bashrc|zshrc|kshrc|cshrc|tcshrc|zshenv
@@ -991,7 +995,7 @@ _RUNS_ONCE_SAVED = re.compile(
     |(?<![\w.-])etc/cron|(?<![\w.-])cron\.[a-z]+/
     |(?<![\w.-])spool/cron/|(?<![\w.-])cron/tabs/
     |(?<![\w.-])\.git/hooks\b
-    |[\w.-]*(?:hooks|husky)/(?:applypatch-msg|pre-applypatch|post-applypatch
+    |(?:hooks|husky)/(?:applypatch-msg|pre-applypatch|post-applypatch
     |pre-commit|pre-merge-commit|prepare-commit-msg|commit-msg|post-commit
     |pre-rebase|post-checkout|post-merge|pre-push|pre-receive|proc-receive
     |post-receive|post-update|push-to-checkout|pre-auto-gc|post-rewrite
