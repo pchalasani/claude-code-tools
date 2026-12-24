@@ -5,7 +5,6 @@ import re
 import shlex
 import sys
 from pathlib import Path
-from command_utils import without_documents  # noqa: E402
 
 # Add plugin hooks directory to Python path for local imports
 PLUGIN_ROOT = os.environ.get('CLAUDE_PLUGIN_ROOT')
@@ -13,6 +12,8 @@ if PLUGIN_ROOT:
     hooks_dir = os.path.join(PLUGIN_ROOT, 'hooks')
     if hooks_dir not in sys.path:
         sys.path.insert(0, hooks_dir)
+
+from command_utils import without_documents  # noqa: E402
 
 # `git commit` options that consume a SEPARATE following token as their value,
 # so that token must not itself be read as an option.

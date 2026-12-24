@@ -4,7 +4,6 @@ Git commit hook that asks for user permission before allowing commits.
 Uses the "ask" decision type to prompt user in the UI.
 """
 from __future__ import annotations
-from command_utils import without_documents  # noqa: E402
 import json
 import os
 import re
@@ -17,6 +16,8 @@ if PLUGIN_ROOT:
     hooks_dir = os.path.join(PLUGIN_ROOT, 'hooks')
     if hooks_dir not in sys.path:
         sys.path.insert(0, hooks_dir)
+
+from command_utils import without_documents  # noqa: E402
 
 # git's own global options that consume the NEXT token as their value. They sit
 # between "git" and the subcommand, which is why the subcommand is not always

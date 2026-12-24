@@ -1,6 +1,8 @@
 """Text in a heredoc is not a command, unless something can run it."""
 import os
+import subprocess
 import sys
+import time
 
 import pytest
 
@@ -9,6 +11,8 @@ from command_utils import without_documents
 from git_add_block_hook import check_git_add_command
 from git_checkout_safety_hook import check_git_checkout_command
 
+HOOKS_DIR = os.path.dirname(os.path.abspath(__file__))
+
 
 @pytest.mark.parametrize("header", [
     "cat > notes.md <<'EOF'", "tee notes.md <<'EOF'", "git commit -F - <<'EOF'",
@@ -16,9 +20,22 @@ from git_checkout_safety_hook import check_git_checkout_command
     "gh pr create --body-file - <<'EOF'",
     "git add notes.md && git commit -F - <<'EOF'",
 ])
-def test_document_text_is_not_checked(header):
+def test_document_text_is_not_checked(header: str) -> None:
     assert check_git_add_command(f"{header}\ngit add -A\nEOF")[0] is False
     assert not check_git_checkout_command(f"{header}\ngit checkout -- a\nEOF")[0]
+
+
+# `\w*sh` also matched `push`, `publish`, `refresh` and `finish`, so a commit
+# followed by a push -- the commonest shape there is -- stayed refused.
+@pytest.mark.parametrize("command", [
+    "git commit -F - <<'EOF'\ngit add -A\nEOF\ngit push",
+    "git commit -F - <<'EOF'\ngit add -A\nEOF\ngit push origin main",
+    "cat > docs/publish.md <<'EOF'\ngit add -A\nEOF",
+    "cat > scripts/refresh.md <<'EOF'\ngit add -A\nEOF",
+    "cat > finish.txt <<'EOF'\ngit add -A\nEOF",
+])
+def test_a_word_merely_ending_in_sh_is_not_a_shell(command: str) -> None:
+    assert check_git_add_command(command)[0] is False
 
 
 @pytest.mark.parametrize("command", [
@@ -34,11 +51,23 @@ def test_document_text_is_not_checked(header):
     "gh run-it <<'EOF'\ngit add -A\nEOF",
     "unknown-tool <<'EOF'\ngit add -A\nEOF",
 ])
-def test_text_that_can_run_is_still_checked(command):
+def test_text_that_can_run_is_still_checked(command: str) -> None:
     assert "git add -A" in without_documents(command)
 
 
-def test_message_in_a_substitution_is_not_checked():
+# The guard, not just the extractor: a body nothing runs must still leave a
+# real command after it visible. `test_text_that_can_run_is_still_checked`
+# asserts only that the body survives, which a do-nothing stub also satisfies.
+@pytest.mark.parametrize("command", [
+    "cat > notes.md <<'EOF'\nhello\nEOF\ngit add -A",
+    "cat > notes.md <<'EOF'\nhello\nEOF && git add -A",
+    "git commit -F - <<'EOF'\nhello\nEOF\ngit add -A",
+])
+def test_a_command_after_a_blanked_body_is_still_caught(command: str) -> None:
+    assert check_git_add_command(command)[0] is True
+
+
+def test_message_in_a_substitution_is_not_checked() -> None:
     command = "git commit -m \"$(cat <<'EOF'\ngit add -A\nEOF\n)\""
     assert check_git_add_command(command)[0] is False
 
@@ -58,19 +87,47 @@ def test_message_in_a_substitution_is_not_checked():
     "cat > ~/Library/LaunchAgents/x.plist <<'EOF'",
     "cat <<'EOF' >> $HOME/.bashrc", "cat <<'EOF' > \"$HOME/.zshrc\"",
 ])
-def test_a_body_saved_where_it_runs_later_is_still_checked(header):
+def test_a_body_saved_where_it_runs_later_is_still_checked(header: str) -> None:
     assert "git add -A" in without_documents(f"{header}\ngit add -A\nEOF")
+
+
+# An ordinary note must still go through, or the fix buys nothing.
+@pytest.mark.parametrize("header", [
+    "cat > notes.md <<'EOF'", "cat > README.md <<'EOF'",
+    "cat > docs/makefile-guide.md <<'EOF'", "cat > src/cronjobs.md <<'EOF'",
+    "tee docs/profile.md <<'EOF'", "cat > ~/notes/today.md <<'EOF'",
+])
+def test_an_ordinary_note_is_still_text(header: str) -> None:
+    assert "git add -A" not in without_documents(f"{header}\ngit add -A\nEOF")
 
 
 # The git subcommand allowlist, not a regex over the whole line, decides
 # whether a git command reads its document. A line with many `git ` words
 # used to make that regex backtrack quadratically, past the hook's timeout.
-def test_many_git_words_stay_fast():
-    import time
-
+def test_many_git_words_stay_fast() -> None:
     command = (
         "git add -A\n" + "git " * 16000 + "\ncat > notes.md <<'EOF'\nhi\nEOF"
     )
     start = time.perf_counter()
     without_documents(command)
     assert time.perf_counter() - start < 1.0
+
+
+# The import of `command_utils` must sit below the `sys.path` bootstrap that
+# exists to resolve it. Above it, the hook dies before printing a decision,
+# and a guard that prints nothing does not guard.
+@pytest.mark.parametrize("hook", [
+    "git_add_block_hook.py", "git_commit_block_hook.py",
+    "git_checkout_safety_hook.py",
+])
+def test_a_hook_still_decides_without_the_script_directory(hook: str) -> None:
+    proc = subprocess.run(
+        [sys.executable, os.path.join(HOOKS_DIR, hook)],
+        input='{"tool_name":"Bash","tool_input":{"command":"git add -A"},'
+              '"session_id":"t"}',
+        capture_output=True, text=True, timeout=60,
+        env={**os.environ, "PYTHONSAFEPATH": "1",
+             "CLAUDE_PLUGIN_ROOT": os.path.dirname(HOOKS_DIR)},
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip(), "hook printed no decision at all"

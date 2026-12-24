@@ -911,12 +911,19 @@ def extract_all_commands(command: str) -> list[str]:
     return all_commands
 
 
-# Anything that could run a document's text, now or after it is saved. A git
-# subcommand that is not known to read text can be an alias that runs its
-# input; `_only_reads_text` rejects those, with shell-aware tokenization that
-# a regex over the whole line cannot do.
+# Anything that could run a document's text where it stands. A git subcommand
+# that is not known to read text can be an alias that runs its input;
+# `_only_reads_text` rejects those, with shell-aware tokenization that a regex
+# over the whole line cannot do.
+#
+# The shells are named rather than spelled `\w*sh`, which also matched `push`,
+# `publish`, `refresh` and `finish` -- so `git commit -F - <<'EOF' ... EOF;
+# git push`, the commonest shape there is, stayed refused. A shell this list
+# misses is still caught by `_only_reads_text`, which admits nothing it does
+# not recognize.
 _CAN_RUN_TEXT = re.compile(
-    r"""(?<![\w-])(?:\w*sh|shell|eval|source|xargs|parallel|chmod|at|batch
+    r"""(?<![\w-])(?:sh|bash|zsh|dash|ksh|fish|ash|csh|tcsh|busybox|shell
+    |eval|source|xargs|parallel|chmod|at|batch
     |exec|sudo|su|make|python[\d.]*|perl|ruby|node)(?![\w-])
     |(?:^|[\s;&|(])\.{1,2}[\s/]
     """, re.IGNORECASE | re.VERBOSE)
