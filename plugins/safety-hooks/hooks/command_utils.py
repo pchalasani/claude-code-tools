@@ -918,20 +918,44 @@ def extract_all_commands(command: str) -> list[str]:
 #
 # The shells are named rather than spelled `\w*sh`, which also matched `push`,
 # `publish`, `refresh` and `finish` -- so `git commit -F - <<'EOF' ... EOF;
-# git push`, the commonest shape there is, stayed refused. A shell this list
-# misses is still caught by `_only_reads_text`, which admits nothing it does
-# not recognize.
+# git push`, the commonest shape there is, stayed refused. When a shell is the
+# program of its command, `_only_reads_text` catches it whether or not it is
+# named here. In ARGUMENT position only this list applies, so a shell missing
+# from it -- `git -c core.pager='mksh f' log` -- reads its document unchecked.
 _CAN_RUN_TEXT = re.compile(
-    r"""(?<![\w-])(?:sh|bash|zsh|dash|ksh|fish|ash|csh|tcsh|busybox|shell
+    r"""(?<![\w-])(?:sh|bash|zsh|dash|ksh|mksh|oksh|pdksh|posh|yash|xonsh
+    |elvish|pwsh|fish|ash|csh|tcsh|busybox|shell
     |eval|source|xargs|parallel|chmod|at|batch
     |exec|sudo|su|make|python[\d.]*|perl|ruby|node)(?![\w-])
     |(?:^|[\s;&|(])\.{1,2}[\s/]
     """, re.IGNORECASE | re.VERBOSE)
 
+# Proving that a body is data costs work proportional to the command's
+# structure: `extract_all_commands` re-scans every heredoc header that
+# `strip_heredoc_bodies` leaves behind, and recurses through every command
+# substitution. Both are superlinear, and one command can carry thousands of
+# either. Past these bounds the proof is abandoned and the body is inspected
+# as before -- because otherwise the hook is killed at the 10-second timeout
+# in hooks.json having printed no decision at all, which guards nothing.
+#
+# The bounds count only what is left to parse once the bodies are blanked, so
+# a long note is unaffected. A hundred heredocs or fifty substitutions in one
+# command is already absurd; the blow-up needs thousands.
+_MOST_DOCUMENTS = 100
+_MOST_SUBSTITUTIONS = 50
+_LONGEST_PROVABLE = 20_000
+
 
 # Saving a document to one of these runs it later with nobody executing it:
 # a shell reads its startup files, cron reads a table, make reads a makefile,
 # and git runs the hooks in a repository.
+#
+# This NAMES dangerous destinations, so one it does not name reads as inert:
+# `/etc/profile`, `~/.bash_aliases`, a `core.hooksPath` directory, `.envrc`,
+# `justfile`, an existing executable on PATH, and any target the hook cannot
+# resolve statically (`cat >> "$RC"`) all still get blanked. Covering those
+# needs an allowlist of destinations known inert, which would refuse far more
+# than it allows -- a call for the maintainer, not this fix.
 _RUNS_ONCE_SAVED = re.compile(
     r"""/\.?(?:ba|z|k|c|a|fi)?sh(?:rc|_profile|_login|env|_logout)
     |/\.(?:profile|bashrc|zshrc|kshrc|cshrc|tcshrc|zshenv|zprofile|zlogin)
@@ -987,6 +1011,12 @@ def without_documents(command: str) -> str:
     if expanded or _CAN_RUN_TEXT.search(stripped):
         return command
     if _RUNS_ONCE_SAVED.search(stripped):
+        return command
+    # Blanked bodies are still whitespace of the same length, so the bound
+    # counts what is left to parse, not what the note weighed.
+    if (stripped.count("<<") > _MOST_DOCUMENTS
+            or stripped.count("$(") > _MOST_SUBSTITUTIONS
+            or len("".join(stripped.split())) > _LONGEST_PROVABLE):
         return command
     if not all(map(_only_reads_text, extract_all_commands(stripped))):
         return command

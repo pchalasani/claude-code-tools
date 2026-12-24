@@ -113,6 +113,44 @@ def test_many_git_words_stay_fast() -> None:
     assert time.perf_counter() - start < 1.0
 
 
+# Re-scanning the headers left behind is quadratic in their number, and a hook
+# killed at its timeout prints no decision, which guards nothing. Past the
+# bound the body is inspected instead of proved inert.
+@pytest.mark.parametrize("command", [
+    "git add -A\n"
+    + "".join(f"cat > f{i} <<'EOF'\nnote\nEOF\n" for i in range(4000)),
+    "git add -A\n" + "$(" * 800 + "x" + ")" * 800
+    + "\ncat > n <<'EOF'\nx\nEOF",
+])
+def test_an_absurd_structure_is_not_proved_inert(command: str) -> None:
+    start = time.perf_counter()
+    assert "git add -A" in without_documents(command)
+    assert time.perf_counter() - start < 1.0
+
+
+# The bound is measured without the bodies, so a genuinely long note still
+# goes through: it is one header, however big the message is.
+def test_a_very_long_note_is_still_text() -> None:
+    body = "a line of release notes\n" * 4000
+    command = f"git commit -F - <<'EOF'\n{body}git add -A\nEOF"
+    assert len(command) > 90_000
+    assert "git add -A" not in without_documents(command)
+
+
+# `\w*sh` used to catch any shell; the named list must still cover the ones a
+# document could be handed to in argument position.
+@pytest.mark.parametrize("shell", [
+    "mksh", "oksh", "pdksh", "posh", "yash", "xonsh", "pwsh", "bash", "zsh",
+])
+def test_a_shell_in_argument_position_still_reads_its_document(
+    shell: str,
+) -> None:
+    command = (
+        f"cat > a <<'EOF'\ngit add -A\nEOF\ngit -c core.pager='{shell} a' log"
+    )
+    assert "git add -A" in without_documents(command)
+
+
 # The import of `command_utils` must sit below the `sys.path` bootstrap that
 # exists to resolve it. Above it, the hook dies before printing a decision,
 # and a guard that prints nothing does not guard.
