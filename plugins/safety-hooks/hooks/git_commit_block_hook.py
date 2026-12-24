@@ -16,6 +16,11 @@ if PLUGIN_ROOT:
     hooks_dir = os.path.join(PLUGIN_ROOT, 'hooks')
     if hooks_dir not in sys.path:
         sys.path.insert(0, hooks_dir)
+else:
+    # Fallback for running outside plugin context, as bash_hook.py does. A
+    # guard that cannot import its helpers exits without printing a decision,
+    # and a guard that prints nothing does not guard.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from command_utils import without_documents  # noqa: E402
 

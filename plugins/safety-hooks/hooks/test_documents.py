@@ -91,6 +91,25 @@ def test_a_body_saved_where_it_runs_later_is_still_checked(header: str) -> None:
     assert "git add -A" in without_documents(f"{header}\ngit add -A\nEOF")
 
 
+# The same file, spelled without a leading path. `cd` only reads text, so a
+# gate that insisted on a leading `/` let every relative spelling through.
+@pytest.mark.parametrize("header", [
+    "cat >> .bashrc <<'EOF'", "cat > .zshrc <<'EOF'",
+    "cat >> .profile <<'EOF'", "cat > .bash_profile <<'EOF'",
+    "tee -a .zshenv <<'EOF'", "cat > .bash_aliases <<'EOF'",
+    "cat > .envrc <<'EOF'",
+    "cd ~ && cat >> .bashrc <<'EOF'",
+    "cd ~ && cat > .bash_profile <<'EOF'",
+    "cd .git/hooks && cat > pre-commit <<'EOF'",
+    "cd .git && cat > hooks/pre-commit <<'EOF'",
+    "cd ~/Library && cat > LaunchAgents/x.plist <<'EOF'",
+    "cat > /var/spool/cron/crontabs/root <<'EOF'",
+    "cat > ./.bashrc <<'EOF'", "cat > \"$PWD/.bashrc\" <<'EOF'",
+])
+def test_a_relative_path_names_the_same_dangerous_file(header: str) -> None:
+    assert "git add -A" in without_documents(f"{header}\ngit add -A\nEOF")
+
+
 # An ordinary note must still go through, or the fix buys nothing.
 @pytest.mark.parametrize("header", [
     "cat > notes.md <<'EOF'", "cat > README.md <<'EOF'",
@@ -159,13 +178,20 @@ def test_a_shell_in_argument_position_still_reads_its_document(
     "git_checkout_safety_hook.py",
 ])
 def test_a_hook_still_decides_without_the_script_directory(hook: str) -> None:
-    proc = subprocess.run(
-        [sys.executable, os.path.join(HOOKS_DIR, hook)],
-        input='{"tool_name":"Bash","tool_input":{"command":"git add -A"},'
-              '"session_id":"t"}',
-        capture_output=True, text=True, timeout=60,
-        env={**os.environ, "PYTHONSAFEPATH": "1",
-             "CLAUDE_PLUGIN_ROOT": os.path.dirname(HOOKS_DIR)},
-    )
-    assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.strip(), "hook printed no decision at all"
+    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PLUGIN_ROOT"}
+    for plugin_root in (os.path.dirname(HOOKS_DIR), None):
+        if plugin_root is not None:
+            env["CLAUDE_PLUGIN_ROOT"] = plugin_root
+        else:
+            env.pop("CLAUDE_PLUGIN_ROOT", None)
+        proc = subprocess.run(
+            [sys.executable, os.path.join(HOOKS_DIR, hook)],
+            input='{"tool_name":"Bash","tool_input":{"command":"git add -A"},'
+                  '"session_id":"t"}',
+            capture_output=True, text=True, timeout=60,
+            env={**env, "PYTHONSAFEPATH": "1"},
+        )
+        assert proc.returncode == 0, f"root={plugin_root}: {proc.stderr}"
+        assert proc.stdout.strip(), (
+            f"root={plugin_root}: hook printed no decision at all"
+        )

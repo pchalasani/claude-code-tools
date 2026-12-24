@@ -921,7 +921,9 @@ def extract_all_commands(command: str) -> list[str]:
 # git push`, the commonest shape there is, stayed refused. When a shell is the
 # program of its command, `_only_reads_text` catches it whether or not it is
 # named here. In ARGUMENT position only this list applies, so a shell missing
-# from it -- `git -c core.pager='mksh f' log` -- reads its document unchecked.
+# from it goes unnoticed: in `cat > f <<'EOF' ... EOF; git -c
+# core.pager='mksh f' log`, the pager runs the saved file, and `git log` is
+# itself on `_TEXT_SUBCOMMANDS`.
 _CAN_RUN_TEXT = re.compile(
     r"""(?<![\w-])(?:sh|bash|zsh|dash|ksh|mksh|oksh|pdksh|posh|yash|xonsh
     |elvish|pwsh|fish|ash|csh|tcsh|busybox|shell
@@ -951,19 +953,27 @@ _LONGEST_PROVABLE = 20_000
 # and git runs the hooks in a repository.
 #
 # This NAMES dangerous destinations, so one it does not name reads as inert:
-# `/etc/profile`, `~/.bash_aliases`, a `core.hooksPath` directory, `.envrc`,
-# `justfile`, an existing executable on PATH, and any target the hook cannot
-# resolve statically (`cat >> "$RC"`) all still get blanked. Covering those
-# needs an allowlist of destinations known inert, which would refuse far more
-# than it allows -- a call for the maintainer, not this fix.
+# `/etc/profile`, a `core.hooksPath` directory, `justfile`, `build.mk`,
+# `.git/config` and `~/.gitconfig` (an `[alias] x = !...`), a workflow file,
+# `~/.claude/settings.json` (this plugin's own wiring), an existing
+# executable on PATH, and any target the hook cannot resolve statically
+# (`cat >> "$RC"`) all still get blanked. Covering those needs an allowlist
+# of destinations known inert, which would refuse far more than it allows --
+# a call for the maintainer, not this fix.
+#
+# A name here must match however the path is spelled. `cat >> .bashrc` after
+# a `cd` names the same file as `cat >> ~/.bashrc`, and `cd` only reads text,
+# so requiring a leading `/` would let the relative spelling through.
 _RUNS_ONCE_SAVED = re.compile(
-    r"""/\.?(?:ba|z|k|c|a|fi)?sh(?:rc|_profile|_login|env|_logout)
-    |/\.(?:profile|bashrc|zshrc|kshrc|cshrc|tcshrc|zshenv|zprofile|zlogin)
-    |/profile\.d/|/config/fish/|/etc/cron|/cron\.[a-z]+/
-    |(?<![\w.-])\.git/hooks/
-    |(?<![\w./-])crontab(?![\w-])
+    r"""(?<![\w.-])\.?(?:ba|z|k|c|a|fi)?sh(?:rc|_profile|_login|env|_logout)
+    |(?<![\w.-])\.(?:profile|bashrc|zshrc|kshrc|cshrc|tcshrc|zshenv
+    |zprofile|zlogin|bash_aliases|envrc)
+    |(?<![\w.-])profile\.d/|(?<![\w.-])config/fish/
+    |(?<![\w.-])etc/cron|(?<![\w.-])cron\.[a-z]+/
+    |(?<![\w.-])\.git/hooks\b|(?<![\w.-])hooks/[a-z][a-z-]*\b
+    |(?<![\w.-])crontabs?(?![\w-])
     |(?<![\w./-])(?:GNUmakefile|[Mm]akefile)(?![\w-])
-    |/(?:systemd|LaunchAgents|LaunchDaemons)/
+    |(?<![\w.-])(?:systemd|LaunchAgents|LaunchDaemons)/
     """, re.VERBOSE)
 
 
