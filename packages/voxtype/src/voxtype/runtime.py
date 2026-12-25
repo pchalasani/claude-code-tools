@@ -203,8 +203,23 @@ class RuntimeMixin:
             self._status(f"WARNING: {warning}")
 
         candidates: list[tuple[str, tuple]] = [
-            ("toggle", (self.cfg.hotkey, self.toggle))
+            ("toggle", (self.cfg.hotkey, self.hotkey_pressed))
         ]
+        if self._keys_release():
+            # Hands-free: pause moves to its own key; showing is taken
+            # from other apps only while listening.
+            candidates.append(("pause", (self.cfg.pause_hotkey, self.toggle)))
+            if self.cfg.show_hotkey:
+                candidates.append(
+                    (
+                        "show",
+                        (
+                            self.cfg.show_hotkey,
+                            self.show_pressed,
+                            self._is_discardable,
+                        ),
+                    )
+                )
         if self.cfg.paste_hotkey:
             candidates.append(
                 ("paste", (self.cfg.paste_hotkey, self.paste_last))

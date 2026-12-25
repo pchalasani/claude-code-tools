@@ -567,19 +567,19 @@ class ParakeetEngine:
             self._commands.append(command)
 
     def request_flush(self) -> None:
-        """Ask the worker to finalize the in-flight VAD segment now.
-
-        Used on toggle-off so speech finished just before the toggle is
-        still delivered instead of waiting for trailing silence.
-        """
+        """Finalize the in-flight VAD segment now (toggle-off), so
+        speech just before it is delivered without waiting for silence."""
         self._request("flush")
 
-    def request_reset(self) -> None:
-        """Ask the worker to drop buffered audio and reset the VAD.
+    def request_flush_then(self, done: Callable[[], None]) -> None:
+        """``request_flush``, then call ``done`` on the worker once the
+        words in flight were delivered (the submit hotkey)."""
+        with self._cmd_lock:  # together: nothing can run between them
+            self._commands.extend(["flush", done])  # type: ignore[list-item]
 
-        Used on toggle-on so stale pre-activation audio never leaks
-        into the first dictated utterance.
-        """
+    def request_reset(self) -> None:
+        """Drop buffered audio and reset the VAD (toggle-on), so stale
+        pre-activation audio never leaks into the first utterance."""
         self._request("reset")
 
     def request_reset_then(self, done: Callable[[], None]) -> None:
@@ -1068,6 +1068,8 @@ class ParakeetEngine:
                 command = self._commands.popleft()
             if isinstance(command, tuple):  # see _confirm_resets
                 self._reset_acks.append(command)
+            elif callable(command):  # see request_flush_then
+                self._safe_call(command, "flush callback")
             elif command == "reset":
                 try:
                     self._vad.reset()
@@ -1085,11 +1087,8 @@ class ParakeetEngine:
                 except Exception as e:
                     self._report(f"vad flush error: {e}")
                 self._drain_segments(on_utterance)
-                # flush() leaves sherpa's internal circular buffer in
-                # a state that is NOT safe to keep streaming into
-                # (negative-size Get/Pop errors, then a scrambled
-                # detector). Reset to a clean state before feeding
-                # more audio.
+                # flush() leaves sherpa's buffer unsafe to stream into
+                # (negative-size Get/Pop errors): reset it first.
                 try:
                     self._vad.reset()
                 except Exception as e:
