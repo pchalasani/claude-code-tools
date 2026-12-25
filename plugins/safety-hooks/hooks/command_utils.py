@@ -2,6 +2,7 @@
 from __future__ import annotations
 import os
 import re
+import shlex
 import subprocess
 
 from shell_scan import (
@@ -908,3 +909,61 @@ def extract_all_commands(command: str) -> list[str]:
         all_commands.extend(extract_all_commands(subcmd))
 
     return all_commands
+
+
+# Anything that could run a document's text, now or after it is saved. A git
+# subcommand that is not known to read text can be an alias that runs its input.
+_CAN_RUN_TEXT = re.compile(
+    r"""(?<![\w-])(?:\w*sh|shell|eval|source|xargs|parallel|chmod|at|batch
+    |exec|sudo|su|make|python[\d.]*|perl|ruby|node)(?![\w-])
+    |(?:^|[\s;&|(])\.{1,2}[\s/]
+    |\bgit\s+(?:-[cC]\s+\S+\s+|-(?![cC]\s)\S+\s+)*
+     (?!(?:commit|commit-tree|tag|notes|apply|hash-object|interpret-trailers)\s)[a-z][\w-]*[^\n;|&]*<<
+    """, re.IGNORECASE | re.VERBOSE)
+
+
+# Programs that only read, store or print their input. Any other program can run
+# it: `sqlite3` runs a `.shell` line, and `psql` runs a `\!` line.
+_TEXT_READERS = {
+    "cat", "tee", "echo", "printf", "grep", "rg", "wc", "head", "tail",
+    "cd", "mkdir", "ls", "true",
+}
+# Other subcommands can be a git alias or a gh extension, which run anything.
+_TEXT_SUBCOMMANDS = {
+    "git": {"add", "apply", "branch", "commit", "commit-tree", "diff", "fetch",
+            "hash-object", "interpret-trailers", "log", "notes", "push",
+            "rev-parse", "show", "status", "switch", "tag"},
+    "gh": {"api", "gist", "issue", "pr", "release"},
+}
+
+
+def _only_reads_text(command: str) -> bool:
+    """Whether a simple command is an assignment or a known text reader."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return False
+    if words and all(re.match(r"[A-Za-z_]\w*=", word) for word in words):
+        return True
+    if not words or words[0] not in _TEXT_SUBCOMMANDS:
+        return bool(words) and words[0] in _TEXT_READERS
+    index = 1
+    while index < len(words) and words[index].startswith("-"):
+        index += 2 if words[index] in ("-C", "-c") else 1
+    return index < len(words) and words[index] in _TEXT_SUBCOMMANDS[words[0]]
+
+
+def without_documents(command: str) -> str:
+    """Blank heredoc bodies that are only text, such as a commit message.
+
+    Returns the command unchanged when a body has expansions the shell runs, or
+    when any program in the command is not known to treat its input as text.
+    """
+    if "<<" not in command:
+        return command
+    stripped, expanded = strip_heredoc_bodies(command)
+    if expanded or _CAN_RUN_TEXT.search(stripped):
+        return command
+    if not all(map(_only_reads_text, extract_all_commands(stripped))):
+        return command
+    return stripped

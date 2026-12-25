@@ -5,6 +5,7 @@ import re
 import shlex
 import sys
 from pathlib import Path
+from command_utils import without_documents  # noqa: E402
 
 # Add plugin hooks directory to Python path for local imports
 PLUGIN_ROOT = os.environ.get('CLAUDE_PLUGIN_ROOT')
@@ -527,7 +528,7 @@ def check_git_add_command(command):
     # Scan ALL subcommands to ensure blocks aren't hidden after asks
     first_ask_result = None
 
-    for subcmd in _split_compound_command(command):
+    for subcmd in _split_compound_command(without_documents(command)):
         result = _check_single_git_add_command(subcmd)
         decision, reason = result
 

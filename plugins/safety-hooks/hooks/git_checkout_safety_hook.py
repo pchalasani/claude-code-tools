@@ -14,7 +14,9 @@ if PLUGIN_ROOT:
     if hooks_dir not in sys.path:
         sys.path.insert(0, hooks_dir)
 
-from command_utils import strip_heredoc_bodies  # noqa: E402
+from command_utils import (  # noqa: E402
+    strip_heredoc_bodies, without_documents,
+)
 from git_recovery import safe_index_paths  # noqa: E402
 from shell_payloads import SHELL_QUOTED_SPANS
 from shell_scan import _split_command_lines
@@ -532,6 +534,7 @@ def check_git_checkout_command(command: str) -> Tuple[bool, Optional[str]]:
     # when the command is a lone git command: after an earlier `cd`, the
     # file names would be read against the wrong directory.
     # Comments end at the newline even when their text contains unmatched quotes.
+    command = without_documents(command)
     normalized = "\n".join(_split_command_lines(command))
     allow_recovery = normalized == command
     if "(" in command or ")" in command:
