@@ -172,7 +172,10 @@ class HeldNotesMixin:
         The engine first finishes the words being said, so they go with
         the message; engines that cannot do that release at once.
         """
-        if not self._ready.is_set() or not self._is_discardable():
+        if not self._ready.is_set():
+            self._status("still starting up — wait for the 'ready' message")
+            return
+        if not self._is_discardable():
             return
         now = time.monotonic()
         with self._lock:
@@ -186,14 +189,26 @@ class HeldNotesMixin:
             with self._order_lock:
                 with self._lock:
                     # A new list: the words in flight ended with a submit
-                    # or show phrase, or it was discarded or paused.
-                    if self._held is not held:
+                    # or show phrase, or it was discarded or paused. Only
+                    # a show key pressed just before still lets a submit
+                    # through (the later key wins).
+                    shown = enter and self._held is getattr(
+                        self, "_key_shown", None
+                    )
+                    if self._held is not held and not shown:
                         return
                     if not enter and not self._held:
                         return  # nothing to show
+                    words = len(" ".join(self._held).split())
+                    asking = self._asking is not None
                 if not self._hold_text(version, "", enter, not enter):
                     return
+                with self._lock:
+                    self._key_shown = None if enter else self._held
             self._status("submit hotkey" if enter else "show hotkey")
+            cap = self.cfg.held_max_words
+            if asking or 0 < cap < words:
+                return  # the large-paste prompt asks first, with its note
             note = "Sent." if enter else "Typed. Press Enter to send."
             self._deliver(None, lambda v, at: self._show_note(note, 3.0))
 

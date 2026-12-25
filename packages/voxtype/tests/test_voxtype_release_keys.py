@@ -203,3 +203,30 @@ def test_a_bad_pause_hotkey_leaves_the_hotkey_pausing(  # noqa: ANN001
     app.handle_utterance("half a thought")
     app.hotkey_pressed()
     assert app._state.name == "PAUSED"
+
+
+def test_submit_right_after_show_still_presses_enter(make_app) -> None:  # noqa: ANN001
+    """Both presses were read before the engine finished: the show types
+    the text, and the later submit still presses Enter."""
+    queued: list = []
+
+    class SlowEngine(FlushingEngine):
+        def request_flush_then(self, done) -> None:  # noqa: ANN001
+            queued.append(done)
+
+    app = make_app(SlowEngine())
+    app.handle_utterance("read this")
+    app.show_pressed()
+    app._last_release = 0.0
+    app.hotkey_pressed()
+    for done in queued:
+        done()
+    assert app.typist.events == ["read this ", "<ENTER>"]
+
+
+def test_no_sent_note_when_the_prompt_asks_first(make_app) -> None:  # noqa: ANN001
+    app = make_app(held_max_words=3)
+    app.handle_utterance("one two three four five")
+    app.hotkey_pressed()
+    assert app.typist.events == []
+    assert app.current_note() != "Sent."
