@@ -168,7 +168,9 @@ def test_keys_are_bound_only_when_configured(monkeypatch, make_app) -> None:  # 
     assert show[2]() is True  # taken from other apps while listening
     make_app(pause_hotkey="")._start_hotkey_listener()
     chords = [b[0] for b in seen[-1]]
-    assert "<ctrl>+." not in chords and "<ctrl>+<shift>+;" not in chords
+    assert "<ctrl>+." in chords and "<ctrl>+<shift>+;" not in chords
+    make_app(show_hotkey="", pause_hotkey="")._start_hotkey_listener()
+    assert "<ctrl>+." not in [b[0] for b in seen[-1]]
 
 
 def test_sample_config_documents_the_keys() -> None:
