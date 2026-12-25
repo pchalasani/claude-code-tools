@@ -99,7 +99,9 @@ def _is_rm_word(word: str) -> bool:
     A redirection can follow the word with no space, as in `/bin/rm>log`.
     """
     word = re.split(r'[<>]', word, maxsplit=1)[0]
-    return word == 'rm' or (word.startswith('/') and word.rsplit('/', 1)[-1] == 'rm')
+    # The directory may itself be an expansion: "$bin_dir/rm".
+    return word == 'rm' or (word.startswith(('/', '$', '`'))
+                            and word.rsplit('/', 1)[-1] == 'rm')
 
 
 def check_rm_command(command: str) -> tuple[bool, str | None]:
