@@ -264,6 +264,11 @@ double_tap_key = ""
 double_tap_ms = 400          # max gap between the two taps, press to press
 cancel_hotkey = "<esc>"      # cancel recording (only WHILE recording; never in vad mode)
 discard_hotkey = "<shift>+<esc>"  # vad mode: drop held text, keep listening
+# vad mode with wait_for_submit: once pause_hotkey is set, it pauses and
+# resumes listening, and the main hotkey submits instead (types what is
+# held, then Enter). show_hotkey types what is held without Enter.
+pause_hotkey = ""            # e.g. "<ctrl>+<shift>+;"
+show_hotkey = ""             # e.g. "<ctrl>+."
 paste_hotkey = ""            # re-type last transcript, e.g. "<cmd>+<ctrl>+v"
 
 # Wake mode

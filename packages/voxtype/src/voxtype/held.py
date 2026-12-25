@@ -1,4 +1,4 @@
-"""Hands-free safeguards: the word cap, the long-silence note, notes.
+"""Hands-free: the word cap, the long-silence note, notes, release keys.
 
 Split out of app.py to keep it readable; ``VoiceTypeApp`` inherits these
 methods, and they use its state (``_lock``, ``_session_texts``, ``cfg``,
@@ -137,11 +137,86 @@ class HeldNotesMixin:
             return ""
         return f"; saved to {path}"
 
-    def _show_note(self: VoiceTypeApp, text: str) -> None:
-        """Show ``text`` under the ghost for ``NOTE_SECONDS``."""
+    def _show_note(
+        self: VoiceTypeApp, text: str, seconds: float = NOTE_SECONDS
+    ) -> None:
+        """Show ``text`` under the ghost for ``seconds``."""
         with self._lock:
             self._note = text
-            self._note_until = time.monotonic() + NOTE_SECONDS
+            self._note_until = time.monotonic() + seconds
+
+    # -- keys that release the held message (pause_hotkey, show_hotkey) --
+
+    def _keys_release(self: VoiceTypeApp) -> bool:
+        """Whether the main hotkey submits (see ``Config.pause_hotkey``)."""
+        c = self.cfg
+        on = c.mode == "vad" and c.wait_for_submit and bool(c.pause_hotkey)
+        # A pause_hotkey that failed to bind leaves the main one pausing.
+        return on and getattr(self, "_pause_bound", True)
+
+    def hotkey_pressed(self: VoiceTypeApp) -> None:
+        """The main hotkey: submits while listening if ``pause_hotkey``
+        is set (that key pauses then), else pauses or resumes."""
+        if self._keys_release() and self._is_discardable():
+            self.release_held(enter=True)
+        else:
+            self.toggle()
+
+    def show_pressed(self: VoiceTypeApp) -> None:
+        """The show hotkey: type what is held, without Enter."""
+        self.release_held(enter=False)
+
+    def release_held(self: VoiceTypeApp, enter: bool) -> None:
+        """Type what is held, then press Enter if ``enter``.
+
+        The engine first finishes the words being said, so they go with
+        the message; engines that cannot do that release at once.
+        """
+        if not self._ready.is_set():
+            self._status("still starting up — wait for the 'ready' message")
+            return
+        if not self._is_discardable():
+            return
+        now = time.monotonic()
+        with self._lock:
+            # A chord fired twice (key repeat, macro keyboards) is one press.
+            if now - getattr(self, "_last_release", 0.0) < self.TOGGLE_DEBOUNCE:
+                return
+            self._last_release = now
+            version, held = self._state_version, self._held
+
+        def release() -> None:
+            with self._order_lock:
+                with self._lock:
+                    # A new list: the words in flight ended with a submit
+                    # or show phrase, or it was discarded or paused. Only
+                    # a show key pressed just before still lets a submit
+                    # through (the later key wins).
+                    shown = enter and self._held is getattr(
+                        self, "_key_shown", None
+                    )
+                    if self._held is not held and not shown:
+                        return
+                    if not enter and not self._held:
+                        return  # nothing to show
+                    words = len(" ".join(self._held).split())
+                    asking = self._asking is not None
+                if not self._hold_text(version, "", enter, not enter):
+                    return
+                with self._lock:
+                    self._key_shown = None if enter else self._held
+            self._status("submit hotkey" if enter else "show hotkey")
+            cap = self.cfg.held_max_words
+            if asking or 0 < cap < words:
+                return  # the large-paste prompt asks first, with its note
+            note = "Sent." if enter else "Typed. Press Enter to send."
+            self._deliver(None, lambda v, at: self._show_note(note, 3.0))
+
+        then = getattr(self._engine, "request_flush_then", None)
+        if then is None:
+            release()
+        else:
+            then(release)
 
     def _clear_note(self: VoiceTypeApp) -> None:
         """Hide the note: what it was about has been sent or dropped."""

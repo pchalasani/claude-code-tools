@@ -203,8 +203,15 @@ class RuntimeMixin:
             self._status(f"WARNING: {warning}")
 
         candidates: list[tuple[str, tuple]] = [
-            ("toggle", (self.cfg.hotkey, self.toggle))
+            ("toggle", (self.cfg.hotkey, self.hotkey_pressed))
         ]
+        if self._keys_release():  # hands-free: pause has its own key
+            candidates.append(("pause", (self.cfg.pause_hotkey, self.toggle)))
+        c = self.cfg
+        if c.show_hotkey and c.mode == "vad" and c.wait_for_submit:
+            # Taken from other apps only while listening.
+            show = (c.show_hotkey, self.show_pressed, self._is_discardable)
+            candidates.append(("show", show))
         if self.cfg.paste_hotkey:
             candidates.append(
                 ("paste", (self.cfg.paste_hotkey, self.paste_last))
@@ -239,6 +246,7 @@ class RuntimeMixin:
         # taken from other apps only while the prompt is up.
         candidates += [("prompt", b) for b in self._answer_keys()]
         bindings: list[tuple] = []
+        self._pause_bound = False
         for name, binding in candidates:
             try:
                 parse_hotkey(binding[0])
@@ -249,6 +257,7 @@ class RuntimeMixin:
                 )
                 continue
             bindings.append(binding)
+            self._pause_bound |= name == "pause"
         double_tap = None
         if self.cfg.double_tap_key:
             # Second toggle trigger: two taps of a lone modifier key
