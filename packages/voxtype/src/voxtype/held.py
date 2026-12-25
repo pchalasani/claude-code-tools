@@ -150,7 +150,9 @@ class HeldNotesMixin:
     def _keys_release(self: VoiceTypeApp) -> bool:
         """Whether the main hotkey submits (see ``Config.pause_hotkey``)."""
         c = self.cfg
-        return c.mode == "vad" and c.wait_for_submit and bool(c.pause_hotkey)
+        on = c.mode == "vad" and c.wait_for_submit and bool(c.pause_hotkey)
+        # A pause_hotkey that failed to bind leaves the main one pausing.
+        return on and getattr(self, "_pause_bound", True)
 
     def hotkey_pressed(self: VoiceTypeApp) -> None:
         """The main hotkey: submits while listening if ``pause_hotkey``
@@ -172,7 +174,12 @@ class HeldNotesMixin:
         """
         if not self._ready.is_set() or not self._is_discardable():
             return
+        now = time.monotonic()
         with self._lock:
+            # A chord fired twice (key repeat, macro keyboards) is one press.
+            if now - getattr(self, "_last_release", 0.0) < self.TOGGLE_DEBOUNCE:
+                return
+            self._last_release = now
             version, held = self._state_version, self._held
 
         def release() -> None:

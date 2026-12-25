@@ -574,12 +574,12 @@ class ParakeetEngine:
     def request_flush_then(self, done: Callable[[], None]) -> None:
         """``request_flush``, then call ``done`` on the worker once the
         words in flight were delivered (the submit hotkey)."""
+        self._last_command = time.monotonic()
         with self._cmd_lock:  # together: nothing can run between them
             self._commands.extend(["flush", done])  # type: ignore[list-item]
 
     def request_reset(self) -> None:
-        """Drop buffered audio and reset the VAD (toggle-on), so stale
-        pre-activation audio never leaks into the first utterance."""
+        """Drop buffered audio, reset the VAD (toggle-on)."""
         self._request("reset")
 
     def request_reset_then(self, done: Callable[[], None]) -> None:

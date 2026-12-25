@@ -179,3 +179,27 @@ def test_sample_config_documents_the_keys() -> None:
 def test_hotkey_settings_must_be_strings() -> None:
     with pytest.raises(ValueError, match="show_hotkey"):
         Config(show_hotkey=1).validate()  # type: ignore[arg-type]
+
+
+def test_a_chord_fired_twice_submits_once(make_app) -> None:  # noqa: ANN001
+    app = make_app()
+    app.handle_utterance("fix the build")
+    app.hotkey_pressed()
+    app.hotkey_pressed()  # the keyboard repeated the chord
+    assert app.typist.events == ["fix the build ", "<ENTER>"]
+
+
+def test_a_bad_pause_hotkey_leaves_the_hotkey_pausing(  # noqa: ANN001
+    monkeypatch, make_app
+) -> None:
+    import voxtype.hotkey as hotkey_mod
+
+    monkeypatch.setattr(
+        hotkey_mod, "start_hotkeys", lambda b, double_tap=None: object()
+    )
+    monkeypatch.setattr(hotkey_mod, "check_permissions", lambda: [])
+    app = make_app(pause_hotkey="<ctrl>+<shft>+;")
+    app._start_hotkey_listener()
+    app.handle_utterance("half a thought")
+    app.hotkey_pressed()
+    assert app._state.name == "PAUSED"

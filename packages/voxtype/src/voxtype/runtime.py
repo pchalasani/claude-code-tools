@@ -254,6 +254,7 @@ class RuntimeMixin:
         # taken from other apps only while the prompt is up.
         candidates += [("prompt", b) for b in self._answer_keys()]
         bindings: list[tuple] = []
+        self._pause_bound = False
         for name, binding in candidates:
             try:
                 parse_hotkey(binding[0])
@@ -264,6 +265,7 @@ class RuntimeMixin:
                 )
                 continue
             bindings.append(binding)
+            self._pause_bound |= name == "pause"
         double_tap = None
         if self.cfg.double_tap_key:
             # Second toggle trigger: two taps of a lone modifier key
