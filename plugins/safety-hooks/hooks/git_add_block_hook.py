@@ -12,6 +12,13 @@ if PLUGIN_ROOT:
     hooks_dir = os.path.join(PLUGIN_ROOT, 'hooks')
     if hooks_dir not in sys.path:
         sys.path.insert(0, hooks_dir)
+else:
+    # Fallback for running outside plugin context, as bash_hook.py does. A
+    # guard that cannot import its helpers exits without printing a decision,
+    # and a guard that prints nothing does not guard.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from command_utils import without_documents  # noqa: E402
 
 # `git commit` options that consume a SEPARATE following token as their value,
 # so that token must not itself be read as an option.
@@ -527,7 +534,7 @@ def check_git_add_command(command):
     # Scan ALL subcommands to ensure blocks aren't hidden after asks
     first_ask_result = None
 
-    for subcmd in _split_compound_command(command):
+    for subcmd in _split_compound_command(without_documents(command)):
         result = _check_single_git_add_command(subcmd)
         decision, reason = result
 

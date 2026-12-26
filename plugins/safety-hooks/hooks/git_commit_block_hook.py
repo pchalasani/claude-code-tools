@@ -16,6 +16,13 @@ if PLUGIN_ROOT:
     hooks_dir = os.path.join(PLUGIN_ROOT, 'hooks')
     if hooks_dir not in sys.path:
         sys.path.insert(0, hooks_dir)
+else:
+    # Fallback for running outside plugin context, as bash_hook.py does. A
+    # guard that cannot import its helpers exits without printing a decision,
+    # and a guard that prints nothing does not guard.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from command_utils import without_documents  # noqa: E402
 
 # git's own global options that consume the NEXT token as their value. They sit
 # between "git" and the subcommand, which is why the subcommand is not always
@@ -542,7 +549,7 @@ def check_git_commit_command(
     decision is one of: "allow", "ask", "block"
     """
     # Check each subcommand in compound commands
-    for subcmd in _split_shell_commands(command):
+    for subcmd in _split_shell_commands(without_documents(command)):
         if git_subcommand(subcmd) in COMMIT_SUBCOMMANDS:
             if commit_allowed(session_id):
                 return "allow", None
