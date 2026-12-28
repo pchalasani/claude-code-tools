@@ -29,6 +29,8 @@ _WRAPPERS = {
     'command': set(),
     'builtin': set(),
     'nohup': set(),
+    'noglob': set(),  # zsh; `alias find='noglob find'` is common
+    'nocorrect': set(),
 }
 # These modes do not execute the supplied command: lookup, policy queries,
 # or editing a file whose name may happen to be rm.
@@ -131,8 +133,9 @@ def _command_words(words: list[str]) -> list[str]:
     while i < len(words):
         word = words[i]
         name = word.rsplit('/', 1)[-1]
-        if '=' in word and not word.startswith('-') and re.match(r'^\w+=', word):
-            i += 1  # VAR=value prefix
+        if '=' in word and not word.startswith('-') and re.match(
+                r'^\w+(?:\[.*\])?\+?=', word):
+            i += 1  # VAR=value, VAR+=value or VAR[0]=value prefix
         elif name in _WRAPPERS:
             i += 1
             while i < len(words) and words[i].startswith('-'):
