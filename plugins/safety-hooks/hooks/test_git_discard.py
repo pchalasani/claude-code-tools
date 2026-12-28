@@ -174,7 +174,7 @@ def test_quote_in_comment_preserves_next_command(
     ("cat <<DOC", "", True),
     ("bash <<'DOC'", "", True),
     ("cat <<'DOC' | bash", "", True),
-    ("cat <<'DOC'", "\ngit status", True),
+    ("cat <<'DOC'", "\ngit status", False),
 ])
 def test_inspects_only_unproven_doc_bodies(
     header: str, tail: str, inspect_body: bool, monkeypatch: pytest.MonkeyPatch,

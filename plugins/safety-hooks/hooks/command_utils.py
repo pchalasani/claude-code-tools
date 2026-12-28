@@ -2,7 +2,9 @@
 from __future__ import annotations
 import os
 import re
+import shlex
 import subprocess
+from functools import lru_cache
 
 from shell_scan import (
     _end_of_balanced,
@@ -908,3 +910,169 @@ def extract_all_commands(command: str) -> list[str]:
         all_commands.extend(extract_all_commands(subcmd))
 
     return all_commands
+
+
+# Anything that could run a document's text where it stands. A git subcommand
+# that is not known to read text can be an alias that runs its input;
+# `_only_reads_text` rejects those, with shell-aware tokenization that a regex
+# over the whole line cannot do.
+#
+# The shells are named rather than spelled `\w*sh`, which also matched `push`,
+# `publish`, `refresh` and `finish` -- so `git commit -F - <<'EOF' ... EOF;
+# git push`, the commonest shape there is, stayed refused. When a shell is the
+# program of its command, `_only_reads_text` catches it whether or not it is
+# named here. In ARGUMENT position only this list applies, so a shell missing
+# from it goes unnoticed: in `cat > f <<'EOF' ... EOF; git -c
+# core.pager='mksh f' log`, the pager runs the saved file, and `git log` is
+# itself on `_TEXT_SUBCOMMANDS`.
+_CAN_RUN_TEXT = re.compile(
+    r"""(?<![\w-])(?:sh|bash|zsh|dash|ksh|mksh|oksh|pdksh|posh|yash|xonsh
+    |elvish|pwsh|fish|ash|csh|tcsh|busybox|shell|osh|ysh|nu
+    |rbash|rksh|rzsh|rsh
+    |eval|source|xargs|parallel|chmod|at|batch
+    |exec|sudo|su|make|python[\d.]*|perl|ruby|node
+    |lua|php|tclsh|deno|bun|julia|osascript|Rscript|npx|uv|uvx)(?![\w-])
+    |(?:^|[\s;&|(='"])\.{1,2}[\s/]
+    """, re.IGNORECASE | re.VERBOSE)
+
+# Proving that a body is data costs work proportional to the command's
+# structure: `extract_all_commands` re-scans every heredoc header that
+# `strip_heredoc_bodies` leaves behind, and recurses through every command
+# substitution. Both are superlinear, and one command can carry thousands of
+# either. Past these bounds the proof is abandoned and the body is inspected
+# as before -- because otherwise the hook is killed at the 10-second timeout
+# in hooks.json having printed no decision at all, which guards nothing.
+#
+# The bounds count only what is left to parse once the bodies are blanked, so
+# a long note is unaffected. A hundred heredocs or fifty substitutions in one
+# command is already absurd; the blow-up needs thousands.
+# `_LONGEST_PROVABLE` counts non-blank characters, because a blanked body is
+# still whitespace of its original length and a long note must stay provable.
+# `_LARGEST_COMMAND` bounds the RAW length as well: `extract_all_commands`
+# walks the blanks too, so `cat > f <<'EOF'` with a 2 MB body cost 10s --
+# past the timeout -- while the non-blank count saw 19 characters.
+# A command substitution, a backtick, or a glob in a path: each names a
+# program or a destination that is only known once the shell expands it, so
+# the proof cannot see what it would have to check. `$((` is arithmetic rather
+# than a substitution, and strip_heredoc_bodies excludes it for that reason.
+_NOT_SPELLED_OUT = re.compile(r"\$\((?!\()|`|[?*\[]")
+
+_MOST_DOCUMENTS = 100
+_MOST_SUBSTITUTIONS = 50
+_LONGEST_PROVABLE = 20_000
+_LARGEST_COMMAND = 128 * 1024
+
+
+# Saving a document to one of these runs it later with nobody executing it:
+# a shell reads its startup files, cron reads a table, make reads a makefile,
+# and git runs the hooks in a repository.
+#
+# This NAMES dangerous destinations, so one it does not name reads as inert:
+# `.git/config` and `~/.gitconfig` (an `[alias] x = !...`), a workflow file,
+# `~/.claude/settings.json` (this plugin's own wiring), `.pre-commit-config
+# .yaml`, a `Dockerfile`, `~/.inputrc`, an existing executable on PATH, and
+# any target the hook cannot resolve statically (`cat >> "$RC"`) all still
+# get blanked. Covering those needs an allowlist of destinations known
+# inert, which would refuse far more than it allows -- a call for the
+# maintainer, not this fix.
+#
+# A name here must match however the path is spelled. `cat >> .bashrc` after
+# a `cd` names the same file as `cat >> ~/.bashrc`, so requiring a leading
+# `/` would let the relative spelling through. (`cd` itself is not provable
+# text -- see `_TEXT_READERS` -- but a path pattern must not rely on that.)
+# The match is case-insensitive, because the filesystem often is: on macOS
+# `.Husky/pre-commit` IS `.husky/pre-commit`, and git runs it all the same.
+#
+# The hooks directory likewise carries any prefix, because `core.hooksPath`
+# and husky point git at `githooks/` and `.husky/` rather than `hooks/`. It
+# needs no wildcard to do that: `githooks/` CONTAINS `hooks/`, and a leading
+# `[\w.-]*` would only reintroduce defect 2's backtracking -- 3.2 s on 50 KB
+# of word characters, 51 s on 200 KB, which is past the 10-second timeout
+# because this check runs before the size bound below.
+_RUNS_ONCE_SAVED = re.compile(
+    r"""(?<![\w.-])\.?(?:ba|z|k|c|a|fi)?sh(?:rc|_profile|_login|env|_logout)
+    |(?<![\w.-])\.(?:profile|bashrc|zshrc|kshrc|cshrc|tcshrc|zshenv
+    |zprofile|zlogin|zlogout|bash_aliases|bash_completion|envrc)
+    |(?<![\w.-])\.ssh/rc(?![\w-])|(?<![\w.-])bash_completion\.d/
+    |(?<![\w.-])profile\.d/|(?<![\w.-])config/fish/
+    |(?<![\w.-])etc/cron|(?<![\w.-])cron\.[a-z]+/
+    |(?<![\w.-])spool/cron/|(?<![\w.-])cron/tabs/
+    |(?<![\w.-])\.git/hooks\b
+    |(?:hooks|husky)/(?:applypatch-msg|pre-applypatch|post-applypatch
+    |pre-commit|pre-merge-commit|prepare-commit-msg|commit-msg|post-commit
+    |pre-rebase|post-checkout|post-merge|pre-push|pre-receive|proc-receive
+    |post-receive|post-update|push-to-checkout|pre-auto-gc|post-rewrite
+    |sendemail-validate|reference-transaction|update)(?![\w-])
+    |(?<![\w.-])crontabs?(?:/|$|(?=[\s;|&'"]))
+    |(?<![\w.-])(?:GNUmakefile|makefile)(?![\w-])|\.mk(?![\w-])
+    |(?<![\w.-])\.?justfile(?![\w-])|(?<![\w.-])etc/profile(?![\w-])
+    |(?<![\w.-])(?:systemd|LaunchAgents|LaunchDaemons)/
+    """, re.IGNORECASE | re.VERBOSE)
+
+
+# Programs that only read, store or print their input. Any other program can run
+# it: `sqlite3` runs a `.shell` line, and `psql` runs a `\!` line.
+_TEXT_READERS = {
+    "cat", "tee", "echo", "printf", "grep", "rg", "wc", "head", "tail",
+    "mkdir", "ls", "true",
+}
+# Other subcommands can be a git alias or a gh extension, which run anything.
+_TEXT_SUBCOMMANDS = {
+    "git": {"add", "apply", "branch", "commit", "commit-tree", "diff", "fetch",
+            "hash-object", "interpret-trailers", "log", "notes", "push",
+            "rev-parse", "show", "status", "switch", "tag"},
+    "gh": {"api", "gist", "issue", "pr", "release"},
+}
+
+
+def _only_reads_text(command: str) -> bool:
+    """Whether a simple command is an assignment or a known text reader."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return False
+    if words and all(re.match(r"[A-Za-z_]\w*=", word) for word in words):
+        return True
+    if not words or words[0] not in _TEXT_SUBCOMMANDS:
+        return bool(words) and words[0] in _TEXT_READERS
+    index = 1
+    while index < len(words) and words[index].startswith("-"):
+        index += 2 if words[index] in ("-C", "-c") else 1
+    return index < len(words) and words[index] in _TEXT_SUBCOMMANDS[words[0]]
+
+
+# bash_hook.py runs all three guards in one process and each calls this, so
+# without the cache the proof is paid three times over for one command, which
+# is what took a command just inside every bound past the 10-second timeout.
+@lru_cache(maxsize=16)
+def without_documents(command: str) -> str:
+    """Blank heredoc bodies that are only text, such as a commit message.
+
+    Returns the command unchanged when a body has expansions the shell runs,
+    when it is saved where something runs it later, or when any program in the
+    command is not known to treat its input as text.
+    """
+    if "<<" not in command:
+        return command
+    stripped, expanded = strip_heredoc_bodies(command)
+    if expanded or _CAN_RUN_TEXT.search(stripped):
+        return command
+    if _RUNS_ONCE_SAVED.search(stripped):
+        return command
+    # Blanked bodies are still whitespace of the same length, so the bound
+    # counts what is left to parse, not what the note weighed.
+    # A runner fetched by a substitution is never spelled, so no list can
+    # name it: `git -c diff.external="$(cat f)" diff` runs the saved body
+    # through the shell. A glob hides a destination the same way -- bash
+    # expands a redirection target, so `cat > ~/.bashr?` truncates
+    # `~/.bashrc` while matching no literal name in `_RUNS_ONCE_SAVED`.
+    if _NOT_SPELLED_OUT.search(stripped):
+        return command
+    if (len(stripped) > _LARGEST_COMMAND
+            or stripped.count("<<") > _MOST_DOCUMENTS
+            or stripped.count("$(") > _MOST_SUBSTITUTIONS
+            or len("".join(stripped.split())) > _LONGEST_PROVABLE):
+        return command
+    if not all(map(_only_reads_text, extract_all_commands(stripped))):
+        return command
+    return stripped
